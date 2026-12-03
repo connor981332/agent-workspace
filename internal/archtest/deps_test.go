@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"os/exec"
-	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ const module = "github.com/connor981332/agent-workspace"
 
 // Leaves import only other leaves (rule 1).
 var leaves = []string{
-	"internal/config", "internal/state", "internal/workspace", "internal/gitx", "internal/gitx/run",
+	"internal/config", "internal/state", "internal/workspace", "internal/gitx/gitenv", "internal/gitx/run",
 	"internal/extproto", "internal/platform", "internal/ui", "internal/timing", "internal/problem",
 	"internal/harness/descriptor", "internal/subprocess", "internal/sessions",
 }
@@ -27,9 +26,9 @@ var leaves = []string{
 var (
 	hotPath = []string{
 		"internal/harness", "internal/policy", "internal/shell", "internal/config", "internal/state",
-		"internal/sessions", "internal/workspace", "internal/gitx", "internal/problem",
+		"internal/sessions", "internal/workspace", "internal/gitx/gitenv", "internal/problem",
 	}
-	hotPathExcluded = []string{"internal/harness/launch", "internal/gitx/run"}
+	hotPathExcluded = []string{"internal/harness/launch"}
 )
 
 // forbiddenOnHotPath may not be imported by a hot-path package, directly or transitively.
@@ -221,13 +220,13 @@ func TestRulesSeeTheTree(t *testing.T) {
 
 func TestClassification(t *testing.T) {
 	cases := map[string]bool{
-		"internal/gitx":           true,
-		"internal/gitx/run":       false,
-		"internal/harness/claude": true,
-		"internal/harness/launch": false,
-		"internal/harnessx":       false,
-		"internal/cli":            false,
-		"cmd/aw":                  false,
+		"internal/gitx/gitenv":        true,
+		"internal/gitx/run":           false,
+		"internal/harness/descriptor": true,
+		"internal/harness/launch":     false,
+		"internal/harnessx":           false,
+		"internal/cli":                false,
+		"cmd/aw":                      false,
 	}
 	for p, want := range cases {
 		if got := isHotPath(p); got != want {
@@ -295,10 +294,7 @@ func TestCLIGoesThroughApp(t *testing.T) {
 func TestListedPackagesExist(t *testing.T) {
 	exists := map[string]bool{}
 	for _, p := range modulePackages(listPackages(t)) {
-		// An entry covers its subpackages, so a directory of packages counts as one.
-		for r := rel(p.ImportPath); r != "." && r != ""; r = path.Dir(r) {
-			exists[r] = true
-		}
+		exists[rel(p.ImportPath)] = true
 	}
 	lists := map[string][]string{"leaves": leaves, "hotPath": hotPath, "hotPathExcluded": hotPathExcluded, "cliForbidden": cliForbidden}
 	for c := range cliComponents {
