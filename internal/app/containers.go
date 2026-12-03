@@ -101,6 +101,14 @@ func (w *App) Devcontainer(project string) (*runners.Devcontainer, error) {
 	return DevcontainerIn(w.WS, w.Cfg, project)
 }
 
+// ContainerFor is the dev container a project's commands run in, or nil when they run on the host.
+func (w *App) ContainerFor(project string) (*runners.Devcontainer, error) {
+	if p := w.Cfg.Projects[project]; p == nil || p.Runner != "devcontainer" {
+		return nil, nil
+	}
+	return w.Devcontainer(project)
+}
+
 // setEnv puts values in this process's environment, for the docker client to read by name.
 func setEnv(env []string) {
 	for _, e := range env {

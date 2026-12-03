@@ -7,21 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
-	"github.com/connor981332/agent-workspace/internal/harness/launch"
 	"github.com/connor981332/agent-workspace/internal/lanes"
-	"github.com/connor981332/agent-workspace/internal/mux"
-	"github.com/connor981332/agent-workspace/internal/platform"
-	"github.com/connor981332/agent-workspace/internal/runners"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -75,12 +69,10 @@ runs the project's [projects.<p>] run.`,
 			if leases, err := state.Leases(w.Store.DB()); err == nil {
 				where.Env = append(where.Env, app.SeatEnv(w.Cfg, w.Broker().Resources(), leases, m.CallerLane())...)
 			}
-			var d *runners.Devcontainer
-			if w.Cfg.Projects[args[0]].Runner == "devcontainer" {
-				if d, err = w.Devcontainer(args[0]); err != nil {
-					w.Close()
-					return err
-				}
+			d, err := w.ContainerFor(args[0])
+			if err != nil {
+				w.Close()
+				return err
 			}
 			w.Close() // the command may run for hours; hold nothing open
 			code, err := app.RunProject(cmd.Context(), d, where.Dir, where.Env, argv)
@@ -122,13 +114,13 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	if err := lanes.CheckName(harness); err != nil {
 		return fmt.Errorf("%q is not a harness name", harness)
 	}
-	path, err := harnessPath(harness)
+	path, err := app.HarnessPath(harness)
 	if err != nil {
 		return err
 	}
 	useMux := where.resolve(cmd.ErrOrStderr(), w.Cfg.User.Multiplexer, w.Cfg.Workspace.Namespace)
 	if useMux {
-		if err := mux.Check(w.Cfg.User.Multiplexer); err != nil {
+		if err := app.CheckMux(w.Cfg.User.Multiplexer); err != nil {
 			return err
 		}
 	} else if line := enclosingSessionWarning(w); line != "" {
@@ -157,12 +149,12 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "aw: lane %s %s, starting %s\n", c.Dir, c.Lane.Name, harnessLabel(harness))
 	printNotes(cmd.ErrOrStderr(), c.Notes)
-	if harness != shellHarness && !slices.Contains(knownHarnesses, harness) && w.Cfg.Harnesses[harness] == nil {
+	if harness != app.ShellHarness && !slices.Contains(knownHarnesses, harness) && w.Cfg.Harnesses[harness] == nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: %s has no hooks here, so nothing confines it to the lane. It gets the instructions in AGENTS.md, and bin/aw is its way in (docs/harnesses.md)\n", harness)
 	}
 	mx := w.Cfg.User.Multiplexer
 	var shellEnv []string
-	if harness == shellHarness {
+	if harness == app.ShellHarness {
 		shellEnv = laneShellEnv(m, c.Lane.Number) // before the state closes
 	}
 	t.Mark("claim")
@@ -174,11 +166,11 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 		t.Report(cmd.ErrOrStderr(), "new")
 	}
 	argv0 := harness
-	if harness == shellHarness {
+	if harness == app.ShellHarness {
 		argv0 = path
 		fmt.Fprintf(cmd.ErrOrStderr(), "aw: a shell in lane %s; exit it when you are done. The lane stays yours: bin/aw finish hands it off, and bin/aw resume %s --shell comes back.\n", c.Lane.Name, c.Lane.Name)
 	} else {
-		extra = append(launch.SandboxArgs(harness, m.SandboxRoots(c.Dir)), extra...)
+		extra = app.HarnessArgs(harness, m.SandboxRoots(c.Dir), extra)
 	}
 	if useMux {
 		return openInMux(cmd, mx, c.Lane.Name, c.Root, harness, id, append([]string{argv0}, extra...))
@@ -207,7 +199,7 @@ func enclosingSessionWarning(w *app.App) string {
 		return ""
 	}
 	rec, err := state.SessionByHarnessID(w.Store.DB(), ids[0].harness, ids[0].id)
-	if err != nil || rec.Pair || rec.Lane == 0 || rec.State != state.SessionActive || !rec.Alive() || !encloses(rec) {
+	if err != nil || rec.Pair || rec.Lane == 0 || rec.State != state.SessionActive || !rec.Alive() || !app.Encloses(rec) {
 		return ""
 	}
 	lane := fmt.Sprintf("lane %02d", rec.Lane)
@@ -217,7 +209,7 @@ func enclosingSessionWarning(w *app.App) string {
 		held = rec.Holds(l)
 	}
 	what := harnessLabel(rec.Harness) + " session"
-	if rec.Harness == shellHarness {
+	if rec.Harness == app.ShellHarness {
 		what = "shell session"
 	}
 	id := rec.HarnessSession
@@ -231,58 +223,8 @@ func enclosingSessionWarning(w *app.App) string {
 	return fmt.Sprintf("aw: warning: this terminal is inside %s's %s (%s), %s; the new lane's session starts inside it → exit that one first, or use aw new --mux to open the lane in its own tab", lane, what, ui.Clean(id), still)
 }
 
-// encloses reports whether one of the session's processes is an ancestor of this process. When the
-// ancestry cannot be read, a live session that AW_SESSION names counts as enclosing.
-func encloses(rec state.Session) bool {
-	procs := rec.Processes()
-	if pid, err := strconv.Atoi(os.Getenv("AW_SESSION_PID")); err == nil && pid > 0 {
-		procs = append(procs, state.Process{PID: pid})
-	}
-	if len(procs) == 0 {
-		return true
-	}
-	pid := os.Getpid()
-	for range 64 {
-		parent, err := platform.Parent(pid)
-		if err != nil {
-			return true
-		}
-		if parent <= 1 {
-			return false
-		}
-		for _, p := range procs {
-			if p.PID == parent {
-				return true
-			}
-		}
-		pid = parent
-	}
-	return true
-}
-
-// shellHarness stands for the user's own shell: aw new --shell and aw resume --shell set up the lane
-// and hand it to a person, with no agent and no hooks (plans/agent-feedback.md, 3.2).
-const shellHarness = ui.ShellSession
-
-// harnessPath finds the program to start for a harness: $SHELL for the shell.
-func harnessPath(harness string) (string, error) {
-	if harness == shellHarness {
-		if sh := os.Getenv("SHELL"); sh != "" {
-			if path, err := exec.LookPath(sh); err == nil {
-				return path, nil
-			}
-		}
-		return exec.LookPath("sh")
-	}
-	path, err := exec.LookPath(harness)
-	if err != nil {
-		return "", fmt.Errorf("the harness %s is not installed (not on PATH) → install it, or choose another with --harness or [user] harness", harness)
-	}
-	return path, nil
-}
-
 func harnessLabel(harness string) string {
-	if harness == shellHarness {
+	if harness == app.ShellHarness {
 		return "your shell"
 	}
 	return harness
@@ -339,7 +281,7 @@ environment, for working in the lane yourself.`,
 				if harness != "" {
 					return &usageError{errors.New("--shell starts your shell, so it takes no --harness")}
 				}
-				harness = shellHarness
+				harness = app.ShellHarness
 			}
 			if here && useMux {
 				return &usageError{errors.New("--here runs it in this terminal, so it takes no --mux")}
@@ -386,27 +328,16 @@ func (c muxChoice) resolve(out io.Writer, m config.Multiplexer, namespace string
 	if m.Command != "" || m.Name == "tmux" || m.Name == "herdr" {
 		return true
 	}
-	if in := insideMux(); in != "" {
+	if in := app.InsideMux(); in != "" {
 		fmt.Fprintf(out, "aw: note: this terminal is inside %s, but no multiplexer is set, so the lane takes over this terminal → set multiplexer = %q under [user] in %s, and aw new opens each lane in its own tab (aw new --mux does it once)\n",
 			in, in, config.IndividualFile(namespace))
 	}
 	return false
 }
 
-// insideMux names the built-in multiplexer this terminal runs inside, if any.
-func insideMux() string {
-	if os.Getenv("TMUX") != "" {
-		return "tmux"
-	}
-	if os.Getenv("HC_TERMINAL_ID") != "" || platform.HarnessAncestor(os.Getpid(), "herdr") != 0 {
-		return "herdr"
-	}
-	return ""
-}
-
 // openInMux starts a session in the multiplexer and says where it went.
 func openInMux(cmd *cobra.Command, m config.Multiplexer, name, dir, harness, id string, argv []string) error {
-	where, err := mux.Open(cmd.Context(), m, mux.Launch{Name: name, Dir: dir, Env: []string{"AW_SESSION=" + harness + ":" + id}, Argv: argv}, false)
+	where, err := app.OpenInMux(cmd.Context(), m, name, dir, []string{"AW_SESSION=" + harness + ":" + id}, argv, false)
 	if err != nil {
 		return err
 	}

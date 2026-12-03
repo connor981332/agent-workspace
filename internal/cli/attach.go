@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,7 +17,6 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
-	"github.com/connor981332/agent-workspace/internal/platform"
 	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
@@ -89,13 +87,13 @@ func sessionIdentity(harness, session string) (lanes.Identity, error) {
 	}
 	who := lanes.Identity{Harness: found[0].harness, Session: found[0].id}
 	if pid, err := strconv.Atoi(os.Getenv("AW_SESSION_PID")); err == nil && pid > 0 {
-		if _, err := platform.ProcessIdentity(pid); errors.Is(err, platform.ErrGone) {
+		if !app.Running(pid) {
 			return lanes.Identity{}, fmt.Errorf("AW_SESSION_PID is %d, which is not a running process, so this session cannot be verified → start the session again", pid)
 		}
 		who.PID = pid
 	} else {
 		// A harness's sandbox may hide it; then the session's first hook records it.
-		who.PID = platform.HarnessAncestor(os.Getpid(), who.Harness)
+		who.PID = app.HarnessAncestor(os.Getpid(), who.Harness)
 	}
 	return who, nil
 }

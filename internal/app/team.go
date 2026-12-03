@@ -9,7 +9,6 @@ import (
 	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/platform"
-	"github.com/connor981332/agent-workspace/internal/runners"
 	"github.com/connor981332/agent-workspace/internal/state"
 )
 
@@ -50,11 +49,9 @@ func (w *App) RunTeamCommand(ctx context.Context, h broker.Holder, name string, 
 	}
 	env := append(where.Env, SeatEnv(w.Cfg, b.Resources(), leases, h.Lane)...)
 	argv := append([]string{"sh", "-c", c.Run + ` "$@"`, name}, args...)
-	var d *runners.Devcontainer
-	if w.Cfg.Projects[c.Project] != nil && w.Cfg.Projects[c.Project].Runner == "devcontainer" {
-		if d, err = w.Devcontainer(c.Project); err != nil {
-			return 0, err
-		}
+	d, err := w.ContainerFor(c.Project)
+	if err != nil {
+		return 0, err
 	}
 	code, err := RunProject(ctx, d, where.Dir, env, argv)
 	if err != nil {

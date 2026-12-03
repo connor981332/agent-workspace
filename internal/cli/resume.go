@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,11 +16,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/connor981332/agent-workspace/internal/app"
-	"github.com/connor981332/agent-workspace/internal/harness/launch"
 	"github.com/connor981332/agent-workspace/internal/lanes"
-	"github.com/connor981332/agent-workspace/internal/mux"
-	"github.com/connor981332/agent-workspace/internal/platform"
-	"github.com/connor981332/agent-workspace/internal/runners"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
@@ -150,7 +145,7 @@ With --shell, it starts your own shell in the lane instead, with the lane's envi
 				return err
 			}
 			if useMux {
-				if err := mux.Check(w.Cfg.User.Multiplexer); err != nil {
+				if err := app.CheckMux(w.Cfg.User.Multiplexer); err != nil {
 					return err
 				}
 			}
@@ -176,7 +171,7 @@ With --shell, it starts your own shell in the lane instead, with the lane's envi
 				if c.lane == nil || useMux || all {
 					return &usageError{errors.New("--shell opens one lane in this terminal: name a lane, without --mux")}
 				}
-				return open(cmd, w, *c.lane, shellHarness)
+				return open(cmd, w, *c.lane, app.ShellHarness)
 			}
 			return resume(cmd, w, c, useMux)
 		}),
@@ -194,7 +189,7 @@ func resumeAll(cmd *cobra.Command, w *app.App, all []candidate) error {
 		if c.session.State != state.SessionInterrupted || (c.lane != nil && c.lane.State == state.LaneParked) {
 			continue
 		}
-		args, known := launch.ResumeArgs(c.session.Harness, c.session.HarnessSession)
+		args, known := app.ResumeArgs(c.session.Harness, c.session.HarnessSession)
 		if !known || neverIdentified(c.session) {
 			fmt.Fprintf(cmd.ErrOrStderr(), "aw: %s cannot be resumed: %s never reported its session ID → aw open %s\n", ui.Clean(c.label), ui.Clean(c.session.Harness), ui.Clean(c.label))
 			continue
@@ -218,8 +213,8 @@ func resumeInMux(cmd *cobra.Command, w *app.App, c candidate, args []string, bac
 	if c.lane != nil {
 		dir = w.Lanes().Root(c.lane.Number)
 	}
-	where, err := mux.Open(cmd.Context(), w.Cfg.User.Multiplexer, mux.Launch{Name: c.label, Dir: dir,
-		Env: []string{"AW_SESSION=" + s.Harness + ":" + s.HarnessSession}, Argv: append([]string{s.Harness}, args...)}, background)
+	where, err := app.OpenInMux(cmd.Context(), w.Cfg.User.Multiplexer, c.label, dir,
+		[]string{"AW_SESSION=" + s.Harness + ":" + s.HarnessSession}, append([]string{s.Harness}, args...), background)
 	if err != nil {
 		return err
 	}
@@ -250,7 +245,7 @@ func neverIdentified(s state.Session) bool {
 func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 	errOut := cmd.ErrOrStderr()
 	s := c.session
-	args, known := launch.ResumeArgs(s.Harness, s.HarnessSession)
+	args, known := app.ResumeArgs(s.Harness, s.HarnessSession)
 	if !known || neverIdentified(s) {
 		if c.lane == nil {
 			return fmt.Errorf("this pair session cannot be resumed, because %s never reported its session ID → aw pair starts a new one", ui.Clean(s.Harness))
@@ -261,7 +256,7 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 	if useMux {
 		return resumeInMux(cmd, w, c, args, false)
 	}
-	if _, err := exec.LookPath(s.Harness); err != nil {
+	if !app.Installed(s.Harness) {
 		return fmt.Errorf("the harness %s is not installed (not on PATH) → install it, or aw open starts a session with the default harness", ui.Clean(s.Harness))
 	}
 	dir := w.WS.Owner
@@ -269,7 +264,7 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 		dir = w.Lanes().Root(c.lane.Number)
 	}
 	// This process waits for the harness, and holds the session until it exits.
-	start, err := platform.ProcessIdentity(os.Getpid())
+	start, err := app.ProcessStart(os.Getpid())
 	if err != nil {
 		return err
 	}
@@ -279,7 +274,7 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 	fmt.Fprintf(errOut, "aw: resuming %s in %s\n", ui.Clean(s.Harness), ui.Clean(dir))
 	env := append(os.Environ(), "AW_SESSION="+s.Harness+":"+s.HarnessSession, fmt.Sprintf("AW_SESSION_PID=%d", os.Getpid()), "PWD="+dir)
 	began := time.Now()
-	code, err := runners.RunHost(dir, env, append([]string{s.Harness}, args...))
+	code, err := app.RunHost(dir, env, append([]string{s.Harness}, args...))
 	if err != nil {
 		return err
 	}
@@ -355,7 +350,7 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) erro
 	if err := lanes.CheckName(harnessName); err != nil {
 		return fmt.Errorf("%q is not a harness name", harnessName)
 	}
-	path, err := harnessPath(harnessName)
+	path, err := app.HarnessPath(harnessName)
 	if err != nil {
 		return err
 	}
@@ -382,8 +377,8 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) erro
 	fmt.Fprintf(cmd.ErrOrStderr(), "aw: opening lane %s with %s\n", ui.Clean(l.Name), harnessLabel(harnessName))
 	m := w.Lanes()
 	env := append(os.Environ(), "AW_SESSION="+harnessName+":"+id, fmt.Sprintf("AW_SESSION_PID=%d", os.Getpid()), "PWD="+root)
-	argv := append([]string{harnessName}, launch.PromptArgs(harnessName, openPrompt(l, handoff))...)
-	if harnessName == shellHarness {
+	argv := append([]string{harnessName}, app.PromptArgs(harnessName, openPrompt(l, handoff))...)
+	if harnessName == app.ShellHarness {
 		env = append(env, laneShellEnv(m, l.Number)...)
 		argv = []string{path}
 	}
@@ -396,7 +391,7 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) erro
 
 func claimForOpen(ctx context.Context, w *app.App, l state.Lane, h *state.Handoff, harnessName, id string) error {
 	pid := os.Getpid()
-	start, err := platform.ProcessIdentity(pid)
+	start, err := app.ProcessStart(pid)
 	if err != nil {
 		return err
 	}
