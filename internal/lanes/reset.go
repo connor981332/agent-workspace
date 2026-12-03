@@ -89,7 +89,8 @@ func (m *Manager) ResetBranch(ctx context.Context, l state.Lane, only []string, 
 	if len(targets) == 0 {
 		return nil, nil
 	}
-	if err := m.authorizeRefs(ctx); err != nil {
+	ctx, err = m.authorizeRefs(ctx)
+	if err != nil {
 		return nil, err
 	}
 	stamp := now.UTC().Format("20060102-150405")

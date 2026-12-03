@@ -837,7 +837,8 @@ func (d *Decision) fingerprint() string {
 // recycle resets every worktree to its base, deletes the lane's branches, and returns the lane to
 // the pool under its number. Untracked caches stay: stable paths keep them valid across reuse.
 func (m *Manager) recycle(ctx context.Context, d *Decision) error {
-	if err := m.authorizeRefs(ctx); err != nil {
+	ctx, err := m.authorizeRefs(ctx)
+	if err != nil {
 		return err
 	}
 	// Each repository is recorded as it is reset, so that a recycle that fails part way leaves a

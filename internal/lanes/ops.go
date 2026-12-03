@@ -60,7 +60,8 @@ func (m *Manager) setState(ctx context.Context, l state.Lane, s string) (state.L
 // refused, unless force says the human chose to lose it: committed work is still archived, and only
 // the uncommitted changes go.
 func (m *Manager) Discard(ctx context.Context, l state.Lane, now time.Time, force bool) ([]string, error) {
-	if err := m.authorizeRefs(ctx); err != nil {
+	ctx, err := m.authorizeRefs(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if l.State == state.LanePool || l.State == state.LaneClaiming {

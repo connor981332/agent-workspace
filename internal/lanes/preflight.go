@@ -163,7 +163,8 @@ var notRefWord = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 // DiscardOrphans archives each leftover branch, then removes it and its worktree. A worktree with
 // uncommitted files is left for the human, and said so.
 func (m *Manager) DiscardOrphans(ctx context.Context, now time.Time) ([]DiscardedOrphan, error) {
-	if err := m.authorizeRefs(ctx); err != nil {
+	ctx, err := m.authorizeRefs(ctx)
+	if err != nil {
 		return nil, err
 	}
 	all, err := state.Lanes(m.Store.DB())

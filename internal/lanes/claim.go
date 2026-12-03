@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/connor981332/agent-workspace/internal/compose"
@@ -38,6 +39,9 @@ type Manager struct {
 	forges        map[string]*forge.Client // by host, for one sweep
 	forgeDeadline time.Time
 	unrecognized  []string // hosts forge = "auto" did not recognize, in one sweep
+
+	refMu    sync.Mutex
+	refToken string // issued by authorizeRefs, for this Manager's Git commands
 }
 
 // Deps are what a Manager works with. Store may be nil, for the methods that only read the
@@ -138,7 +142,8 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 	if timing.Debug() {
 		defer t.Report(os.Stderr, "claim")
 	}
-	if err := m.authorizeRefs(ctx); err != nil {
+	ctx, err := m.authorizeRefs(ctx)
+	if err != nil {
 		return nil, err
 	}
 	t.Mark("authorize")

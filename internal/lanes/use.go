@@ -180,7 +180,8 @@ func (m *Manager) Use(ctx context.Context, n int, projects []string) (*Used, err
 	if len(plans) == 0 {
 		return u, nil
 	}
-	if err := m.authorizeRefs(ctx); err != nil {
+	ctx, err = m.authorizeRefs(ctx)
+	if err != nil {
 		return nil, err
 	}
 	made, err := m.buildRepos(ctx, lane, plans, false)
