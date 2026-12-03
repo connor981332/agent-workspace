@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/problem"
 )
 
 // writeJSON prints v as indented JSON.
@@ -37,12 +37,8 @@ func newJSONError(err error) jsonError {
 		j.Error.Problems = cerrs
 		return j
 	}
-	msg := err.Error()
-	if m, fix, ok := strings.Cut(msg, " → "); ok {
-		j.Error.Message, j.Error.Fix = m, fix
-	} else {
-		j.Error.Message = msg
-	}
+	p := problem.From(err)
+	j.Error.Message, j.Error.Fix = p.What, p.Fix
 	return j
 }
 

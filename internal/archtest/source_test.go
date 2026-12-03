@@ -98,7 +98,16 @@ type ratchet struct {
 	table map[string]int // package → the most it may have
 }
 
-var hardRules = []hardRule{}
+var hardRules = []hardRule{
+	{
+		name:    "text cut at the arrow",
+		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
+		allowed: []string{"internal/problem"},
+		find: calls(func(c *ast.CallExpr) bool {
+			return isCall(c, "strings", "Cut") && len(c.Args) == 2 && isStringLit(c.Args[1], " → ")
+		}),
+	},
+}
 
 var ratchets = []ratchet{
 	{
@@ -106,21 +115,13 @@ var ratchets = []ratchet{
 		why:  "a message and its fix are a problem.Problem, not text joined by an arrow (plans/architecture.md, phase 1)",
 		find: stringLiterals(func(s string) bool { return strings.Contains(s, " → ") }),
 		table: map[string]int{
-			"internal/cli": 136, "internal/lanes": 91, "internal/policy": 56, "internal/runners": 39,
-			"internal/providers": 24, "internal/harness": 16, "internal/state": 8, "internal/app": 9,
-			"internal/mux": 8, "internal/launcher": 6, "internal/doctor": 6, "internal/broker": 5,
+			"internal/cli": 135, "internal/lanes": 91, "internal/policy": 56, "internal/runners": 39,
+			"internal/providers": 24, "internal/harness": 15, "internal/state": 8, "internal/app": 9,
+			"internal/mux": 8, "internal/launcher": 6, "internal/broker": 5,
 			"internal/workspace": 4, "internal/modules": 3, "internal/lifecycle": 3, "internal/config": 3,
 			"internal/compose": 3, "internal/upgrade": 2, "internal/procs": 2, "internal/inspect": 2,
 			"internal/extproto": 1, "internal/problem": 1,
 		},
-	},
-	{
-		name: "text cut at the arrow",
-		why:  "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
-		find: calls(func(c *ast.CallExpr) bool {
-			return isCall(c, "strings", "Cut") && len(c.Args) == 2 && isStringLit(c.Args[1], " → ")
-		}),
-		table: map[string]int{"internal/cli": 1, "internal/harness": 1, "internal/doctor": 6},
 	},
 }
 

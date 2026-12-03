@@ -20,6 +20,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/platform"
 	"github.com/connor981332/agent-workspace/internal/policy"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
@@ -476,7 +477,7 @@ func attachment(s *state.Store, stateDir string, p Payload) (attached, error) {
 
 // waitingText is the start of a question for the human, short enough to show on the dashboard.
 func waitingText(msg string) string {
-	what, _, _ := strings.Cut(msg, " → ")
+	what := problem.Parse(msg, nil).What
 	if r := []rune(what); len(r) > 120 {
 		return string(r[:120]) + "…"
 	}
