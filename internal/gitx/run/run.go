@@ -17,9 +17,15 @@ import (
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
-// ExtraEnv is added to every Git command's environment. aw sets its ref token here, once, before it
-// starts work (lanes.Manager.authorizeRefs).
-var ExtraEnv []string
+// envKey carries, in a context, variables for every Git command run with it.
+type envKey struct{}
+
+// WithEnv is ctx with env added to the environment of every Git command run with it, such as the
+// ref token a lanes.Manager issues before it changes a lane's refs (lanes.Manager.authorizeRefs).
+func WithEnv(ctx context.Context, env ...string) context.Context {
+	prev, _ := ctx.Value(envKey{}).([]string)
+	return context.WithValue(ctx, envKey{}, append(append([]string(nil), prev...), env...))
+}
 
 // LogDir, when set, is where the whole of a failure's output is kept when its error shows only the
 // end, so that the first failure is never lost. aw sets it once it knows the workspace.
@@ -161,7 +167,8 @@ func (g Git) RunInput(ctx context.Context, stdin []byte, args ...string) (string
 	cmd.Dir = g.Dir
 	// Never prompt, never page, and read plain output.
 	cmd.Env = append(gitenv.Without(os.Environ()), "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0")
-	cmd.Env = append(cmd.Env, ExtraEnv...)
+	extra, _ := ctx.Value(envKey{}).([]string)
+	cmd.Env = append(cmd.Env, extra...)
 	cmd.Env = append(cmd.Env, g.Env...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)

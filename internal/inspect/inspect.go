@@ -21,6 +21,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/evidence"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/problem"
 )
 
@@ -352,7 +353,13 @@ func source(name string) bool {
 
 // harnessConfig are agent harnesses' own settings. A localhost URL in them is a permission or a tool
 // setting, never a port the application listens on.
-var harnessConfig = []string{".claude/", ".codex/", ".opencode/", ".grok/", ".agents/", "opencode.json", "opencode.jsonc"}
+var harnessConfig = func() []string {
+	var out []string
+	for _, d := range descriptor.All() {
+		out = append(out, d.Settings...)
+	}
+	return out
+}()
 
 func isHarnessConfig(file string) bool {
 	return slices.ContainsFunc(harnessConfig, func(p string) bool {

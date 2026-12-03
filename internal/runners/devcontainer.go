@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,6 +19,9 @@ import (
 	"golang.org/x/term"
 
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/procs"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -59,6 +61,9 @@ type Devcontainer struct {
 	// Entered, when set, runs under the start lock once the container is running and current, so
 	// that the use it records is seen by any other caller's replacement check.
 	Entered func() error
+	// Keeper is the host command that runs a keeper for spec: aw's own hidden command, which the
+	// application layer names.
+	Keeper func(spec procs.KeepSpec) ([]string, error)
 }
 
 // devcontainerJSON is what aw reads of devcontainer.json.
@@ -514,18 +519,16 @@ type inspected struct {
 }
 
 func docker(ctx context.Context, args ...string) (string, error) {
-	c := exec.CommandContext(ctx, "docker", args...)
-	var stderr bytes.Buffer
-	c.Stderr = &stderr
-	out, err := c.Output()
-	if err != nil {
-		var missing *exec.Error
-		if errors.As(err, &missing) {
-			return "", errors.New("docker is not installed or not on PATH → install Docker, or set the project's runner to host")
-		}
-		return "", fmt.Errorf("docker %s: %s → check that Docker is running", args[0], strings.TrimSpace(stderr.String()))
+	out, err := subprocess.New(append([]string{"docker"}, args...)...).Output(ctx)
+	var e *subprocess.Error
+	switch {
+	case err == nil:
+		return out, nil
+	case errors.As(err, &e) && e.Missing:
+		return "", problem.New("docker is not installed or not on PATH", "install Docker, or set the project's runner to host")
+	default:
+		return "", problem.Errorf("docker %s: %s", args[0], e.Stderr).WithFix("check that Docker is running")
 	}
-	return string(out), nil
 }
 
 func inspect(ctx context.Context, id string) (inspected, error) {
@@ -765,12 +768,10 @@ func (d *Devcontainer) Up(ctx context.Context, out io.Writer) (string, error) {
 		if d.overlay != nil {
 			args = append(args, "--config", filepath.Join(d.Dir, GeneratedConfig))
 		}
-		c := exec.CommandContext(ctx, d.cli[0], args...)
-		c.Dir, c.Stdout, c.Stderr = d.Dir, out, out
-		c.Env = append(os.Environ(), d.cliEnv...)
+		c := subprocess.Cmd{Argv: append([]string{d.cli[0]}, args...), Dir: d.Dir, Env: d.cliEnv, Stdout: out, Stderr: out}
 		fmt.Fprintf(out, "Starting the %s container with devcontainer up…\n", d.Project)
-		if err := c.Run(); err != nil {
-			return "", fmt.Errorf("devcontainer up failed for %s: %w → its output is above", d.Project, err)
+		if err := c.Run(ctx); err != nil {
+			return "", problem.Errorf("devcontainer up failed for %s: %w", d.Project, subprocess.Reason(err)).WithFix("its output is above")
 		}
 		if id, err = d.Running(ctx); err != nil {
 			return "", err

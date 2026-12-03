@@ -14,17 +14,32 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
-// Paths of the two files, relative to a lane root or the owner checkout.
-const (
-	ClaudeFile = ".claude/settings.local.json"
-	CodexFile  = ".codex/config.toml"
+// Paths of the two files, relative to a lane root or the owner checkout: the SandboxFile of Claude
+// Code and of Codex, whose formats this package writes.
+var (
+	ClaudeFile = sandboxFile("claude")
+	CodexFile  = sandboxFile("codex")
 )
 
 // Files are the sandbox files aw may leave in a lane root.
-var Files = []string{ClaudeFile, CodexFile}
+var Files = func() []string {
+	var out []string
+	for _, d := range descriptor.All() {
+		if d.SandboxFile != "" {
+			out = append(out, d.SandboxFile)
+		}
+	}
+	return out
+}()
+
+func sandboxFile(harness string) string {
+	d, _ := descriptor.Get(harness)
+	return d.SandboxFile
+}
 
 const codexMarker = "# Managed by aw: this checkout's sandbox roots."
 
@@ -155,8 +170,8 @@ func Remove(root string) {
 	if old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(CodexFile))); err == nil && bytes.HasPrefix(old, []byte(codexMarker)) {
 		os.Remove(filepath.Join(root, filepath.FromSlash(CodexFile)))
 	}
-	for _, dir := range []string{".claude", ".codex"} {
-		os.Remove(filepath.Join(root, dir)) // only if empty
+	for _, f := range Files {
+		os.Remove(filepath.Join(root, filepath.Dir(filepath.FromSlash(f)))) // only if empty
 	}
 }
 

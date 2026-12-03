@@ -49,11 +49,11 @@ func (w *App) RunTeamCommand(ctx context.Context, h broker.Holder, name string, 
 	}
 	env := append(where.Env, SeatEnv(w.Cfg, b.Resources(), leases, h.Lane)...)
 	argv := append([]string{"sh", "-c", c.Run + ` "$@"`, name}, args...)
-	d, err := w.ContainerFor(c.Project)
+	r, err := w.RunnerFor(c.Project, SetupLane{})
 	if err != nil {
 		return 0, err
 	}
-	code, err := RunProject(ctx, d, where.Dir, env, argv)
+	code, err := r.Run(ctx, where.Dir, env, argv)
 	if err != nil {
 		return 0, err
 	}

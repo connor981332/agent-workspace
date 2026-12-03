@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/policy"
 	"github.com/connor981332/agent-workspace/internal/problem"
 )
@@ -277,5 +278,20 @@ func TestOpenCodeRecorded(t *testing.T) {
 	p, _, err := Normalize("opencode", "", []byte(`{"hook_event_name":"pre-tool-use","sessionID":"s","cwd":"/w","tool":"shell","input":{"command":"ls","workdir":"sub"}}`))
 	if err != nil || p.Call.Cwd != "/w/sub" {
 		t.Errorf("workdir: %v, %q", err, p.Call.Cwd)
+	}
+}
+
+// TestEveryHarnessHasAnAdapter checks that each harness in the descriptor table has a hook adapter,
+// and that no adapter is for a harness the table does not list.
+func TestEveryHarnessHasAnAdapter(t *testing.T) {
+	for _, name := range descriptor.Names() {
+		if adapters[name] == nil {
+			t.Errorf("harness %s has no adapter in adapters", name)
+		}
+	}
+	for name := range adapters {
+		if _, ok := descriptor.Get(name); !ok {
+			t.Errorf("adapter %s is for a harness the descriptor table does not list", name)
+		}
 	}
 }

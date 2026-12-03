@@ -139,7 +139,7 @@ func (b *Broker) OwnerServer(r Resource) (port int, busy bool) {
 			continue
 		}
 		port := s.OwnerPort
-		if project, _, _ := strings.Cut(full, "."); b.Cfg.Projects[project].Runner == "devcontainer" && b.ListeningIn != nil {
+		if project, _, _ := strings.Cut(full, "."); b.Cfg.Projects[project].InContainer() && b.ListeningIn != nil {
 			// aw publishes the container's seat-zero ports with the workspace offset;
 			// a host server started outside aw listens on the explicit owner_port itself.
 			if b.ListeningIn(project, port+b.Cfg.Ports.Offset) {

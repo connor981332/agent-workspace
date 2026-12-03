@@ -16,7 +16,9 @@ import (
 	"strings"
 
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/shell"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 )
 
 // Launch is what to run, and where.
@@ -84,14 +86,11 @@ func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	if _, err := exec.LookPath(name); err != nil {
 		return nil, fmt.Errorf("the multiplexer %s is not installed (not on PATH) → install it, or change multiplexer in your individual layer", name)
 	}
-	var stderr strings.Builder
-	c := exec.CommandContext(ctx, name, args...)
-	c.Stderr = &stderr
-	out, err := c.Output()
+	out, err := subprocess.New(append([]string{name}, args...)...).Output(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%s %s failed: %v: %s", name, args[0], err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("%s %s failed: %v: %s", name, args[0], subprocess.Reason(err), stderrOf(err))
 	}
-	return out, nil
+	return []byte(out), nil
 }
 
 func openTmux(ctx context.Context, l Launch, background bool) (string, error) {
@@ -238,11 +237,17 @@ func rootPane(reply []byte) (string, error) {
 
 func openTemplate(ctx context.Context, template string, l Launch) (string, error) {
 	line := strings.NewReplacer("{name}", shell.Quote(l.Name), "{cmd}", "sh -c "+shell.Quote(l.shell())).Replace(template)
-	var stderr strings.Builder
-	c := exec.CommandContext(ctx, "sh", "-c", line)
-	c.Stderr = &stderr
-	if err := c.Run(); err != nil {
-		return "", fmt.Errorf("the multiplexer command failed: %v: %s → check multiplexer in your individual layer", err, strings.TrimSpace(stderr.String()))
+	if err := subprocess.New("sh", "-c", line).Run(ctx); err != nil {
+		return "", problem.Errorf("the multiplexer command failed: %v: %s", subprocess.Reason(err), stderrOf(err)).WithFix("check multiplexer in your individual layer")
 	}
 	return "your multiplexer", nil
+}
+
+// stderrOf is what a failed run wrote to standard error, or "".
+func stderrOf(err error) string {
+	var e *subprocess.Error
+	if errors.As(err, &e) {
+		return e.Stderr
+	}
+	return ""
 }

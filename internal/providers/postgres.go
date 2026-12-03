@@ -1,12 +1,11 @@
 package providers
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +13,8 @@ import (
 	"time"
 
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -98,8 +99,7 @@ func (p *postgres) psqlOnce(ctx context.Context, statement string) (string, erro
 		password, hasPassword = p.u.User.Password()
 	}
 	args := []string{"-v", "ON_ERROR_STOP=1", "-qAt", "-c", statement}
-	var cmd *exec.Cmd
-	env := os.Environ()
+	var argv, env []string
 	if hasPassword {
 		env = append(env, "PGPASSWORD="+password)
 	}
@@ -113,24 +113,22 @@ func (p *postgres) psqlOnce(ctx context.Context, statement string) (string, erro
 			execArgs = append(execArgs, "-e", "PGPASSWORD")
 		}
 		execArgs = append(execArgs, container, "psql", "-U", user, "-d", "postgres")
-		cmd = exec.CommandContext(ctx, "docker", append(execArgs, args...)...)
+		argv = append(append([]string{"docker"}, execArgs...), args...)
 	} else {
-		cmd = exec.CommandContext(ctx, "psql", args...)
+		argv = append([]string{"psql"}, args...)
 		env = append(env, "PGHOST="+p.u.Hostname(), "PGUSER="+user, "PGDATABASE=postgres")
 		if port := p.u.Port(); port != "" {
 			env = append(env, "PGPORT="+port)
 		}
 	}
-	cmd.Env = env
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		if len(stderr.Bytes()) == 0 {
-			return "", fmt.Errorf("psql: %w → check that the server is running and [lanes.data] url", err)
+	stdout, err := subprocess.Cmd{Argv: argv, Env: env}.Output(ctx)
+	if err != nil {
+		if e := (*subprocess.Error)(nil); errors.As(err, &e) && e.Stderr != "" {
+			return "", fmt.Errorf("psql: %s", e.Stderr)
 		}
-		return "", fmt.Errorf("psql: %s", strings.TrimSpace(stderr.String()))
+		return "", problem.Errorf("psql: %w", subprocess.Reason(err)).WithFix("check that the server is running and [lanes.data] url")
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return strings.TrimSpace(stdout), nil
 }
 
 // ensureTemplate runs build_template if the template does not exist. Lanes start together, so a lock
@@ -161,16 +159,10 @@ func (p *postgres) ensureTemplate(ctx context.Context) error {
 	if ok, err := p.exists(ctx, p.data.Template); err != nil || ok {
 		return err // another lane built it while this one waited
 	}
-	cmd := exec.CommandContext(ctx, "sh", "-c", p.data.BuildTemplate)
-	cmd.Dir = p.owner
-	cmd.Env = append(os.Environ(), "AW_TEMPLATE="+p.data.Template, "AW_PHASE=data", "AW_OWNER="+p.owner)
-	output, err := cmd.CombinedOutput()
+	output, err := subprocess.Cmd{Argv: []string{"sh", "-c", p.data.BuildTemplate}, Dir: p.owner, Combined: true,
+		Env: []string{"AW_TEMPLATE=" + p.data.Template, "AW_PHASE=data", "AW_OWNER=" + p.owner}}.Output(ctx)
 	if err != nil {
-		text := strings.TrimSpace(string(output))
-		if len(text) > 2000 {
-			text = "…" + text[len(text)-2000:]
-		}
-		return fmt.Errorf("build_template failed for %s (%v): %s → fix the command in [lanes.data]", p.data.Template, err, text)
+		return problem.Errorf("build_template failed for %s (%v): %s", p.data.Template, subprocess.Reason(err), subprocess.Tail(output, 2000)).WithFix("fix the command in [lanes.data]")
 	}
 	if ok, err := p.exists(ctx, p.data.Template); err != nil {
 		return err

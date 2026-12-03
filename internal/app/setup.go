@@ -1,12 +1,10 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -19,6 +17,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/shell"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -167,12 +166,11 @@ func CloneProjects(ctx context.Context, owner string, c *config.Config, out, std
 			continue
 		}
 		step := ui.NewOut(out).Step("Cloning " + p.Repo)
-		var said bytes.Buffer
-		clone := exec.CommandContext(ctx, "git", "clone", "--", p.Repo, dir)
-		clone.Stdout, clone.Stderr = &said, &said
-		if err := clone.Run(); err != nil {
+		said, err := subprocess.Cmd{Argv: []string{"git", "clone", "--", p.Repo, dir}, Combined: true}.Output(ctx)
+		if err != nil {
+			err = subprocess.Reason(err)
 			step.Fail(err.Error())
-			fmt.Fprint(stderr, said.String())
+			fmt.Fprint(stderr, said)
 			return problem.Errorf("cloning %s failed: %w", name, err).WithFix("check that you have access to it, then run aw setup again")
 		}
 		step.Done("into " + p.Directory)
@@ -196,4 +194,4 @@ func ApplySkills(owner string, take ...string) ([]string, []string, error) {
 }
 
 // PersonalPath is the harness's personal instructions file, which Git does not see.
-const PersonalPath = compose.PersonalPath
+var PersonalPath = compose.PersonalPath

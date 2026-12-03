@@ -1,6 +1,7 @@
 package run
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -39,5 +40,20 @@ func TestLongFailureKeepsItsWholeOutput(t *testing.T) {
 	short := &Error{Dir: "/r", Args: []string{"x"}, Stderr: "one line", Err: fmt.Errorf("exit status 1")}
 	if keepLog(short) != "" {
 		t.Error("a failure shown whole needs no log")
+	}
+}
+
+func TestWithEnvReachesOnlyItsCommands(t *testing.T) {
+	g := Git{Dir: t.TempDir()}
+	ctx := WithEnv(context.Background(), "AW_RUN_TEST=one")
+	ctx = WithEnv(ctx, "AW_RUN_TEST_TWO=two")
+	// A shell alias sees the environment git was given.
+	out, err := g.Run(ctx, "-c", "alias.env=!printf '%s|%s' \"$AW_RUN_TEST\" \"$AW_RUN_TEST_TWO\"", "env")
+	if err != nil || out != "one|two" {
+		t.Fatalf("with the context: %q, %v", out, err)
+	}
+	out, err = g.Run(context.Background(), "-c", "alias.env=!printf '%s' \"$AW_RUN_TEST\"", "env")
+	if err != nil || out != "" {
+		t.Fatalf("without it: %q, %v", out, err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/connor981332/agent-workspace/internal/platform"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 )
 
 // Proc is a started process group.
@@ -84,12 +85,11 @@ func Start(ctx context.Context, s Spec) (Proc, error) {
 	}
 	deadline := time.Now().Add(readyLimit)
 	for {
-		probe := exec.CommandContext(ctx, "sh", "-c", s.Ready)
+		probe := subprocess.Cmd{Argv: []string{"sh", "-c", s.Ready}, Dir: s.Dir, Env: s.Env}
 		if s.ReadyArgv != nil {
-			probe = exec.CommandContext(ctx, s.ReadyArgv[0], s.ReadyArgv[1:]...)
+			probe.Argv = s.ReadyArgv
 		}
-		probe.Dir, probe.Env = s.Dir, c.Env
-		if probe.Run() == nil {
+		if probe.Run(ctx) == nil {
 			return p, nil
 		}
 		select {

@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,11 +19,13 @@ import (
 	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/config"
 	gitrun "github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/inspect"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/state"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -148,15 +149,13 @@ func RehearseLane(ctx context.Context, m *lanes.Manager, l state.Lane, out, errO
 	env := rehearsalEnv(exe, copied.Owner)
 	infra := InfraOf(&workspace.Workspace{Owner: copied.Owner}, copied.Cfg)
 	if infra.Configured() {
-		c := exec.CommandContext(ctx, exe, "infra", "up")
-		c.Dir, c.Env, c.Stdout, c.Stderr = copied.Owner, env, errOut, errOut
-		if err := c.Run(); err != nil {
-			return nil, fmt.Errorf("the proposal's shared infrastructure did not start: %w", err)
+		c := subprocess.Cmd{Argv: []string{exe, "infra", "up"}, Dir: copied.Owner, Environ: env, Stdout: errOut, Stderr: errOut}
+		if err := c.Run(ctx); err != nil {
+			return nil, fmt.Errorf("the proposal's shared infrastructure did not start: %w", subprocess.Reason(err))
 		}
 	}
-	c := exec.CommandContext(ctx, exe, "rehearse")
-	c.Dir, c.Env, c.Stdout, c.Stderr = copied.Owner, env, out, errOut
-	ran := c.Run()
+	c := subprocess.Cmd{Argv: []string{exe, "rehearse"}, Dir: copied.Owner, Environ: env, Stdout: out, Stderr: errOut}
+	ran := subprocess.Reason(c.Run(ctx))
 	if changed := statusChanges(realBefore, ownerStatus(ctx, realRepos)); len(changed) > 0 {
 		fmt.Fprintf(errOut, "aw: warning: your real checkout changed during the rehearsal (you may have changed it yourself): %s\n", ui.Clean(strings.Join(changed, ", ")))
 	}
@@ -182,13 +181,10 @@ type rehearsal struct {
 }
 
 func (r *rehearsal) aw(ctx context.Context, dir string, args ...string) (string, error) {
-	c := exec.CommandContext(ctx, r.exe, args...)
-	c.Dir = dir
 	// The rehearsal's lanes are nobody's session: with the caller's identity, attach would return
 	// the caller's lane for both claims, and the hook would move the caller onto it.
-	c.Env = rehearsalEnv(r.exe, dir)
 	var buf, errBuf bytes.Buffer
-	c.Stdout, c.Stderr = &buf, &errBuf
+	c := subprocess.Cmd{Argv: append([]string{r.exe}, args...), Dir: dir, Environ: rehearsalEnv(r.exe, dir), Stdout: &buf, Stderr: &errBuf}
 	if r.progress != nil {
 		// A setup waiting on the human, such as for a prerequisite, says so at once (#110): the
 		// rest of what the step prints is only shown if it fails.
@@ -198,11 +194,11 @@ func (r *rehearsal) aw(ctx context.Context, dir string, args ...string) (string,
 		}
 		c.Stderr = io.MultiWriter(&errBuf, w)
 	}
-	if err := c.Run(); err != nil {
+	if err := c.Run(ctx); err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return buf.String(), fmt.Errorf("%s: stopped by the rehearsal's time limit (%s), so its own output may be cut short", strings.Join(args, " "), RehearsalLimit)
 		}
-		return buf.String(), &awError{text: fmt.Sprintf("%s: %s", strings.Join(args, " "), strings.TrimSpace(errBuf.String())), code: c.ProcessState.ExitCode()}
+		return buf.String(), &awError{text: fmt.Sprintf("%s: %s", strings.Join(args, " "), strings.TrimSpace(errBuf.String())), code: exitCode(err)}
 	}
 	return buf.String(), nil
 }
@@ -266,8 +262,8 @@ func parseEnv(text string) map[string]string {
 // rehearsalEnv runs aw in the copy as nobody's session, with this very binary.
 func rehearsalEnv(exe, dir string) []string {
 	drop := []string{"AW_SESSION=", "AW_SESSION_PID=", "AW_TOOL_PATH=", "AW_LAUNCHED=", "PWD="}
-	for _, e := range HarnessEnv {
-		drop = append(drop, e.Env+"=")
+	for _, d := range descriptor.All() {
+		drop = append(drop, d.SessionEnv+"=")
 	}
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return slices.ContainsFunc(drop, func(p string) bool { return strings.HasPrefix(kv, p) })
@@ -281,7 +277,7 @@ func destroyRehearsal(ctx context.Context, r *lanes.Rehearsal, out io.Writer) er
 	ws := &workspace.Workspace{Owner: r.Owner}
 	if r.Cfg != nil && r.Started {
 		for _, name := range slices.Sorted(maps.Keys(r.Cfg.Projects)) {
-			if r.Cfg.Projects[name].Runner != "devcontainer" {
+			if !r.Cfg.Projects[name].InContainer() {
 				continue
 			}
 			d, err := DevcontainerIn(ws, r.Cfg, name)
@@ -627,3 +623,12 @@ func ScanProjects(ws *workspace.Workspace, c *config.Config) ([]*inspect.Project
 const exitQueued = 3
 
 func (e *awError) Error() string { return e.text }
+
+// exitCode is a failed run's exit status, or -1 when it did not exit on its own.
+func exitCode(err error) int {
+	var e *subprocess.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return -1
+}

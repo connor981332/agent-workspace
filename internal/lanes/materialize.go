@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -13,14 +12,28 @@ import (
 	"strings"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
 // workspaceRoots are the paths in a workspace repository that a lane root needs: the launcher, the
-// configuration, the instructions and each harness's hooks. aw setup writes them, and they work
-// before anyone has committed them.
-var workspaceRoots = []string{"bin/aw", "workspace.toml", "AGENTS.md", "CLAUDE.md", ".aw", ".claude", ".codex", ".grok", ".opencode", ".agents"}
+// configuration, the instructions and each harness's own instructions file and directories, which
+// hold its hooks. aw setup writes them, and they work before anyone has committed them.
+var workspaceRoots = func() []string {
+	out := []string{"bin/aw", "workspace.toml", "AGENTS.md"}
+	for _, d := range descriptor.All() {
+		if d.Instructions != "" {
+			out = append(out, d.Instructions)
+		}
+	}
+	out = append(out, ".aw")
+	for _, d := range descriptor.All() {
+		out = append(out, d.Dirs...)
+	}
+	return out
+}()
 
 // plainRoot reports whether the lane root cannot be a worktree of the workspace repository: there
 // is none, or it has no commit yet.
@@ -264,13 +277,13 @@ func cloneFile(ctx context.Context, src, dst string) error {
 	if runtime.GOOS == "darwin" {
 		clone = "-c"
 	}
-	if exec.CommandContext(ctx, "cp", clone, "-pR", src, dst).Run() == nil {
+	if subprocess.New("cp", clone, "-pR", src, dst).Run(ctx) == nil {
 		return nil
 	}
 	os.RemoveAll(dst) // what a clone that failed partway left
-	out, err := exec.CommandContext(ctx, "cp", "-pR", src, dst).CombinedOutput()
+	out, err := subprocess.Cmd{Argv: []string{"cp", "-pR", src, dst}, Combined: true}.Output(ctx)
 	if err != nil {
-		return fmt.Errorf("%s: %w", strings.TrimSpace(string(out)), err)
+		return fmt.Errorf("%s: %w", strings.TrimSpace(out), subprocess.Reason(err))
 	}
 	return nil
 }

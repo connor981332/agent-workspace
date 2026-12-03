@@ -17,12 +17,11 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
-
-var knownHarnesses = []string{"claude", "codex", "grok", "opencode"}
 
 var harnessWord = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
@@ -33,7 +32,7 @@ func ensureIndividual(c *config.Config, harness string, in io.Reader, out io.Wri
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
-	installed := slices.DeleteFunc(slices.Clone(knownHarnesses), func(h string) bool { return !app.Installed(h) })
+	installed := slices.DeleteFunc(descriptor.Names(), func(h string) bool { return !app.Installed(h) })
 	suggested := "claude"
 	if len(installed) > 0 {
 		suggested = installed[0]
@@ -95,7 +94,7 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 	names := make([]string, 0, len(c.Projects))
 	for name, p := range c.Projects {
 		names = append(names, name)
-		if p.Runner == "devcontainer" {
+		if p.InContainer() {
 			containers = append(containers, name)
 		}
 	}
@@ -123,7 +122,7 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 	}
 	for _, name := range names {
 		p := c.Projects[name]
-		inContainer := p.Runner == "devcontainer"
+		inContainer := p.InContainer()
 		if inContainer && startContainers {
 			d, err := w.Devcontainer(name)
 			if err == nil {

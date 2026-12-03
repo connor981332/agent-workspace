@@ -1,6 +1,7 @@
 package lanes
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 
 // Every session that holds a lane is named, not only the first (#126).
 func TestAttachedLineNamesEverySession(t *testing.T) {
-	holders := describeHolders([]state.Session{
+	holders := describeHolders(context.Background(), []state.Session{
 		{HarnessSession: "4e7e27aa", Harness: "claude"},
 		{HarnessSession: "new-6d4a5b26", Harness: "shell"},
 	}, nil)

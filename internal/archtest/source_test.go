@@ -159,6 +159,23 @@ var hardRules = []hardRule{
 		find: uncommentedCalls("context", "Background"),
 	},
 	{
+		name:    "a list of harnesses or their directories",
+		why:     "what aw knows about each harness is in internal/harness/descriptor, so that adding one touches the table and harness/launch only (plans/architecture.md, phase 3)",
+		allowed: []string{"internal/harness/descriptor"},
+		find:    harnessLists,
+	},
+	{
+		name: "a program started with os/exec",
+		why:  "subprocess bounds a run, keeps its standard error and says how it failed, as gitx/run does for Git; only the files in execAllowed start processes it cannot (plans/architecture.md, phase 3)",
+		find: execCommands,
+	},
+	{
+		name:    "a project's runner compared by name",
+		why:     "config.Project.InContainer says where a project's commands run, and runners.Runner runs them there (plans/architecture.md, phase 3)",
+		allowed: []string{"internal/config", "internal/runners"},
+		find:    runnerComparisons,
+	},
+	{
 		name:    "text cut at the arrow",
 		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
 		allowed: []string{"internal/problem"},
@@ -174,9 +191,9 @@ var ratchets = []ratchet{
 		why:  "a message and its fix are a problem.Problem, not text joined by an arrow (plans/architecture.md, phase 1)",
 		find: stringLiterals(func(s string) bool { return strings.Contains(s, " → ") }),
 		table: map[string]int{
-			"internal/cli": 100, "internal/lanes": 91, "internal/runners": 39,
-			"internal/providers": 24, "internal/harness": 15, "internal/app": 9,
-			"internal/mux": 8, "internal/launcher": 6, "internal/broker": 5,
+			"internal/cli": 100, "internal/lanes": 91, "internal/runners": 35,
+			"internal/providers": 19, "internal/harness": 15, "internal/app": 9,
+			"internal/mux": 7, "internal/launcher": 6, "internal/broker": 5,
 			"internal/workspace": 4, "internal/modules": 3, "internal/config": 2,
 			"internal/compose": 3, "internal/upgrade": 2, "internal/procs": 2, "internal/inspect": 2, "internal/problem": 1,
 		},
@@ -352,5 +369,101 @@ func uncommentedCalls(pkg, name string) finder {
 			}
 		}
 		return out
+	}
+}
+
+// harnessWords are the harness names and directories a list of harnesses would hold.
+var harnessWords = map[string]bool{
+	"claude": true, "codex": true, "grok": true, "opencode": true,
+	".claude": true, ".codex": true, ".grok": true, ".opencode": true, ".agents": true,
+}
+
+// harnessLists finds slice and array literals that name two or more harnesses or their directories.
+func harnessLists(s sourceFile) []token.Pos {
+	var out []token.Pos
+	ast.Inspect(s.file, func(n ast.Node) bool {
+		cl, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		if _, isList := cl.Type.(*ast.ArrayType); !isList {
+			return true
+		}
+		found := map[string]bool{}
+		ast.Inspect(cl, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if v, err := strconv.Unquote(lit.Value); err == nil && harnessWords[strings.TrimSuffix(v, "/")] {
+					found[strings.TrimSuffix(v, "/")] = true
+				}
+			}
+			return true
+		})
+		if len(found) >= 2 {
+			out = append(out, cl.Pos())
+		}
+		return true
+	})
+	return out
+}
+
+// runnerComparisons finds x.Runner == "…" and x.Runner != "…".
+func runnerComparisons(s sourceFile) []token.Pos {
+	var out []token.Pos
+	ast.Inspect(s.file, func(n ast.Node) bool {
+		b, ok := n.(*ast.BinaryExpr)
+		if !ok || (b.Op != token.EQL && b.Op != token.NEQ) {
+			return true
+		}
+		for _, pair := range [][2]ast.Expr{{b.X, b.Y}, {b.Y, b.X}} {
+			if se, ok := pair[0].(*ast.SelectorExpr); ok && se.Sel.Name == "Runner" {
+				if lit, ok := pair[1].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					out = append(out, b.Pos())
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// execAllowed are the files that may start a process with os/exec, each with the reason
+// subprocess does not fit it.
+var execAllowed = map[string]string{
+	"internal/subprocess/subprocess.go": "the helper itself",
+	"internal/gitx/run/run.go":          "Git's own helper, with its prompts turned off",
+	"internal/runners/host.go":          "a command attached to the person's terminal, whose exit status aw passes on",
+	"internal/procs/procs.go":           "a server in a session of its own, which outlives aw",
+	"internal/procs/keeper.go":          "the keeper shares the terminal and forwards signals to the command's process group",
+	"internal/lifecycle/lifecycle.go":   "a lifecycle step runs in its own process group, which a timeout or a stop signals",
+	"internal/lifecycle/prereq.go":      "a prerequisite check's process group is killed when it takes too long",
+	"internal/app/lifecycle.go":         "background setup is started detached, and outlives the command that started it",
+}
+
+// execCommands finds exec.Command and exec.CommandContext outside execAllowed.
+func execCommands(s sourceFile) []token.Pos {
+	if _, ok := execAllowed[s.path]; ok {
+		return nil
+	}
+	return calls(func(c *ast.CallExpr) bool {
+		return isCall(c, "exec", "Command") || isCall(c, "exec", "CommandContext")
+	})(s)
+}
+
+// TestExecAllowedExists keeps execAllowed to files that still start a process.
+func TestExecAllowedExists(t *testing.T) {
+	found := map[string]bool{}
+	for _, s := range moduleSource(t) {
+		if _, ok := execAllowed[s.path]; ok {
+			if len(calls(func(c *ast.CallExpr) bool {
+				return isCall(c, "exec", "Command") || isCall(c, "exec", "CommandContext")
+			})(s)) > 0 {
+				found[s.path] = true
+			}
+		}
+	}
+	for path := range execAllowed {
+		if !found[path] {
+			t.Errorf("%s no longer starts a process with os/exec: remove it from execAllowed", path)
+		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
@@ -67,13 +68,13 @@ runs the project's [projects.<p>] run.`,
 			if leases, err := state.Leases(w.Store.DB()); err == nil {
 				where.Env = append(where.Env, app.SeatEnv(w.Cfg, w.Broker().Resources(), leases, m.CallerLane())...)
 			}
-			d, err := w.ContainerFor(args[0])
+			r, err := w.RunnerFor(args[0], app.SetupLane{})
 			if err != nil {
 				w.Close()
 				return err
 			}
 			w.Close() // the command may run for hours; hold nothing open
-			code, err := app.RunProject(cmd.Context(), d, where.Dir, where.Env, argv)
+			code, err := r.Run(cmd.Context(), where.Dir, where.Env, argv)
 			if err != nil {
 				return err
 			}
@@ -147,7 +148,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "aw: lane %s %s, starting %s\n", c.Dir, c.Lane.Name, harnessLabel(harness))
 	printNotes(cmd.ErrOrStderr(), c.Notes)
-	if harness != app.ShellHarness && !slices.Contains(knownHarnesses, harness) && w.Cfg.Harnesses[harness] == nil {
+	if harness != app.ShellHarness && !slices.Contains(descriptor.Names(), harness) && w.Cfg.Harnesses[harness] == nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: %s has no hooks here, so nothing confines it to the lane. It gets the instructions in AGENTS.md, and bin/aw is its way in (docs/harnesses.md)\n", harness)
 	}
 	mx := w.Cfg.User.Multiplexer

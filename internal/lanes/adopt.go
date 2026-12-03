@@ -101,7 +101,8 @@ func (m *Manager) Adopt(ctx context.Context, l state.Lane, remote string, only [
 	if len(todo) == 0 {
 		return nil, fmt.Errorf("origin has no branch %s in any repository of lane %s → check the name with git ls-remote origin", remote, l.Name)
 	}
-	if err := m.authorizeRefs(ctx); err != nil {
+	ctx, err = m.authorizeRefs(ctx)
+	if err != nil {
 		return nil, err
 	}
 	var out []Adopted

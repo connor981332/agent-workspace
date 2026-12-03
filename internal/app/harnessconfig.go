@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -24,8 +25,8 @@ func hookCommand(harness, event string) string {
 	return fmt.Sprintf(`d="${CLAUDE_PROJECT_DIR:-$PWD}"; while [ -n "$d" ] && [ ! -x "$d/bin/aw" ]; do d="${d%%/*}"; done; "$d/bin/aw" hook %s %s || exit 2`, harness, event)
 }
 
-// OpenCodePluginPath is where OpenCode loads aw's plugin from, in the workspace.
-const OpenCodePluginPath = ".opencode/plugins/aw.js"
+// OpenCodePluginPath is where OpenCode loads aw's plugin from, in the workspace: its Plugin.
+var OpenCodePluginPath = func() string { d, _ := descriptor.Get("opencode"); return d.Plugin }()
 
 // OpenCodePlugin is OpenCode's guard: OpenCode runs plugins, not hook commands, so this sends each
 // tool call to aw hook and throws on anything but success, which cancels the call (measured with
@@ -99,7 +100,7 @@ func InstallHarnessConfig(owner string) ([]ConfigResult, error) {
 				}
 			}
 			group := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": hookCommand(c.Harness, e.name)}}}
-			if c.Harness == "claude" && e.event == "PreToolUse" {
+			if d, _ := descriptor.Get(c.Harness); d.MatchAll && e.event == "PreToolUse" {
 				group["matcher"] = "*"
 			}
 			hooks[e.event] = append(kept, group)

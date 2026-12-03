@@ -151,11 +151,6 @@ func RunHost(dir string, env, argv []string) (int, error) { return runners.RunHo
 // HasAWHooks reports whether aw's hooks are installed in the owner checkout.
 func HasAWHooks(owner string) bool { return sandbox.HasAWHooks(owner) }
 
-// HarnessEnv names the variable through which each harness tells its tool commands their session.
-var HarnessEnv = []struct{ Harness, Env string }{
-	{"claude", "CLAUDE_CODE_SESSION_ID"}, {"codex", "CODEX_THREAD_ID"}, {"grok", "GROK_SESSION_ID"}, {"opencode", "OPENCODE_SESSION_ID"},
-}
-
 // RandomHex is n random bytes, in hex: the made-up part of a session ID or a name.
 func RandomHex(n int) string {
 	b := make([]byte, n)

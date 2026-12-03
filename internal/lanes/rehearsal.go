@@ -15,6 +15,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/evidence"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/inspect"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/workspace"
@@ -277,8 +278,15 @@ var (
 	unsafeCompose = regexp.MustCompile(`[^a-z0-9_-]+`)
 )
 
-// isolationSkipped are directories that hold no commands a rehearsal would run.
-var isolationSkipped = []string{".git", ".worktrees", ".aw", ".claude", ".agents", ".codex", ".grok", ".opencode", "docs", "plans", "node_modules", "vendor", ".venv", "target", "dist", "testdata"}
+// isolationSkipped are directories that hold no commands a rehearsal would run: aw's own, each
+// harness's, and those of documentation, dependencies and build output.
+var isolationSkipped = func() []string {
+	out := []string{".git", ".worktrees", ".aw"}
+	for _, d := range descriptor.All() {
+		out = append(out, d.Dirs...)
+	}
+	return append(out, "docs", "plans", "node_modules", "vendor", ".venv", "target", "dist", "testdata")
+}()
 
 // composeFilesIn finds the Compose files under a project. skip leaves out directories that are
 // someone else's, such as another project's. A devcontainer's files are its runner's business.
@@ -427,7 +435,7 @@ func checkIsolated(ctx context.Context, owner, realNamespace string, c *config.C
 	for _, name := range sortedKeys(c.Projects) {
 		p := c.Projects[name]
 		dir := filepath.Join(owner, p.Directory)
-		if p.Runner == "devcontainer" {
+		if p.InContainer() {
 			f, _ := filepath.Glob(filepath.Join(dir, ".devcontainer", "*.y*ml"))
 			files = append(files, f...)
 			roots = append(roots, filepath.Join(dir, ".devcontainer"))
@@ -445,7 +453,7 @@ func checkIsolated(ctx context.Context, owner, realNamespace string, c *config.C
 	}
 	// In a single-repository workspace, the project at "." owns the Compose files found at the root.
 	for _, name := range sortedKeys(c.Projects) {
-		if p := c.Projects[name]; p.Directory == "." && p.Runner != "devcontainer" {
+		if p := c.Projects[name]; p.Directory == "." && !p.InContainer() {
 			for _, f := range files {
 				if why, ok := acceptedFinding(owner, f, p.Accepted); ok && ownFile[f] == owner {
 					accepted[f] = fmt.Sprintf("%s: %s (%s)", name, relTo(owner, f), why)

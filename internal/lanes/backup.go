@@ -85,7 +85,8 @@ func (m *Manager) SaveBackup(ctx context.Context, l state.Lane, label string, no
 	if len(tips) == 0 {
 		return nil, fmt.Errorf("lane %s has no branch to back up yet", l.Name)
 	}
-	if err := m.authorizeRefs(ctx); err != nil {
+	ctx, err = m.authorizeRefs(ctx)
+	if err != nil {
 		return nil, err
 	}
 	var out []Backup
@@ -187,7 +188,8 @@ func (m *Manager) RestoreBackup(ctx context.Context, l state.Lane, label string,
 			return nil, nil, err
 		}
 	}
-	if err := m.authorizeRefs(ctx); err != nil {
+	ctx, err = m.authorizeRefs(ctx)
+	if err != nil {
 		return saved, nil, err
 	}
 	for _, b := range want {
