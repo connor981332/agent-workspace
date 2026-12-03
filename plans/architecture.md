@@ -15,7 +15,7 @@ This is a refactor. Behaviour does not change, and nothing is rewritten in anoth
 **Updated:** 2026-12-03
 
 **Branches / MRs:** #158 (this plan, the review and the owner's direction). Phase 1: #159.
-Phase 2: #160. Phase 3: #161.
+Phase 2: #160. Phase 3: #161. Phase 4: #162.
 
 **Done:** Phase 1, every done-criterion met. Differences from the plan as written:
 - Each phase is one branch and one PR, with one commit per planned PR step (1.1 to 1.4), so that
@@ -107,9 +107,41 @@ helper, the ref token in the context, and `procs` tests. Differences from the pl
   its servers bind fixed ports inside Linux's ephemeral range. It is unrelated to this phase and
   left alone, as the rules for scenarios require.
 
+
+Phase 4, every done-criterion met. Differences from the plan as written:
+- `internal/sessions` holds the rules, not the records: the `Session` type, its columns and its
+  queries stay in `state`, which owns the schema, and `sessions` reads them. It is a leaf: it
+  imports `state`, `platform`, `problem` and the descriptor table, and never `os/exec`.
+- The liveness rule is three functions: `Running` (active, and a process alive or none known),
+  `Gone` (active, and every process gone: what `Recover` marks interrupted and status shows as
+  interrupted) and `LivePair`. `lanes.Live` is gone.
+- Identity: `IssuedBy` (which sessions the environment names), `Identify` (the one that is asking,
+  checked against `--harness` and `--session`, with its PID), `Lookup` (a record by the harness's
+  ID, or by the ID aw made up, which the hook adopts), `Encloses`, `Env` and `FromEnv` for
+  `AW_SESSION` and `AW_SESSION_PID`, and `NewID` and `MadeUp` for the IDs aw makes up.
+  `lanes.Identity` became `sessions.Identity`. `Identify`'s messages are problems, so `cli`'s
+  arrow count drops to 92.
+- `holder` and `pairSession`, which phase 2 left in `cli`, are `app.Holder` and
+  `app.InPairSession`. `cli` passes its agent check as a function, so the process ancestry is
+  still read only for a caller with no lane.
+- The raw SQL in `lanes` became `state.InterruptIfActive`, `DetachSession`, `DetachLaneSessions` and
+  `ForgetAllLaneData` (the names `InterruptSession` and `ForgetLaneData` were taken, with other
+  meanings).
+- `ui.AgentEnv` still reads `AW_SESSION` itself: `ui` may not depend on `state`. The source rule
+  allows it there and nowhere else.
+- New checks: liveness decided by hand (a comparison with `state.SessionActive`, or a session's
+  `Alive()`) outside `sessions` and `state`; SQL text passed to `Exec` or `Query` outside `state`;
+  `AW_SESSION` or `AW_SESSION_PID` written outside `sessions` and `ui`; and every package archtest
+  lists must exist, so the hot path's `internal/sessions` entry checks real code.
+- Decision 6: claim and sweep stay in `lanes`. They are transactions over lanes, sessions and
+  repositories that `lanes` owns; `app` already builds the Manager, wires its seats and progress,
+  and calls them. Moving them would shift several thousand lines without changing a boundary.
+  Revisit if a second caller needs their steps composed differently.
+- Bench (relative to master 16ac762): every operation passes; hook p50 13.38 ms against 14.30 ms.
+
 **In progress:** Nothing.
 
-**Next step:** Phase 4's design pass: the `sessions` package ([Phase 4](#phase-4-sessions-get-a-home-f5)).
+**Next step:** Phase 5's design pass: output through `ui.Out` ([Phase 5](#phase-5-all-output-through-uiout-f6)).
 
 ## Rules for every phase
 
