@@ -1,6 +1,8 @@
 package ui
 
-import "testing"
+import (
+	"testing"
+)
 
 func TestAgentEnv(t *testing.T) {
 	for _, m := range append([]string{"AW_SESSION"}, agentMarkers...) {

@@ -31,10 +31,15 @@ type Out struct {
 	stop    chan struct{}
 	logf    *os.File
 	logPath string
+	partial string // text Printf wrote while steps were redrawn, up to its last newline
 }
 
-// NewOut renders to w: live and in colour when w is a terminal and no agent is reading it.
+// NewOut renders to w: live and in colour when w is a terminal and no agent is reading it. An Out
+// passed as w is returned as it is, so that everything written to one writer shares its live region.
 func NewOut(w io.Writer) *Out {
+	if o, ok := w.(*Out); ok {
+		return o
+	}
 	o := &Out{w: w}
 	if f, ok := w.(*os.File); ok && !Agent() {
 		o.color = Color(f)
@@ -165,6 +170,43 @@ func (o *Out) Line(format string, args ...any) {
 	defer o.mu.Unlock()
 	o.log("%s", text)
 	o.emit(text)
+}
+
+// Printf prints text as it is, for output a command lays out itself: part of a line, or lines it
+// has already formatted. While steps are redrawn in place, text is held until it ends a line, so
+// that it lands above them.
+func (o *Out) Printf(format string, args ...any) (int, error) {
+	return o.write(fmt.Sprintf(format, args...))
+}
+
+// Print prints its operands as fmt.Print does.
+func (o *Out) Print(args ...any) (int, error) {
+	return o.write(fmt.Sprint(args...))
+}
+
+// Println prints its operands as fmt.Println does.
+func (o *Out) Println(args ...any) (int, error) {
+	return o.write(fmt.Sprintln(args...))
+}
+
+// Write lets an Out stand where an io.Writer is wanted, such as for an encoder, with what Printf
+// does.
+func (o *Out) Write(p []byte) (int, error) { return o.write(string(p)) }
+
+func (o *Out) write(text string) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.live || len(o.running) == 0 {
+		text, o.partial = o.partial+text, ""
+		return io.WriteString(o.w, text)
+	}
+	o.partial += text
+	if i := strings.LastIndexByte(o.partial, '\n'); i >= 0 {
+		lines := strings.Split(o.partial[:i], "\n")
+		o.partial = o.partial[i+1:]
+		o.emit(lines...)
+	}
+	return len(text), nil
 }
 
 // Progress prints a line about what a long operation is doing, cleaned of control characters, since

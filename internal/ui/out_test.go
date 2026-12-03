@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,5 +110,54 @@ func TestProgressIsOnePlainCleanedLine(t *testing.T) {
 	o.Progress("aw: web: fetching\x1b[31m origin")
 	if got := b.String(); got != "aw: web: fetching[31m origin\n" { // the escape byte is gone, so nothing is coloured
 		t.Errorf("progress = %q", got)
+	}
+}
+
+func TestPrintfWritesAsIs(t *testing.T) {
+	var b strings.Builder
+	o := Plain(&b)
+	o.Printf("a %d", 1)
+	o.Println(", then", 2)
+	fmt.Fprintf(o, "%s\n", "through Write")
+	if b.String() != "a 1, then 2\nthrough Write\n" {
+		t.Errorf("got %q", b.String())
+	}
+	if NewOut(o) != o {
+		t.Error("NewOut of an Out must be that Out")
+	}
+}
+
+func TestPrintfHeldWhileStepsRedraw(t *testing.T) {
+	var b strings.Builder
+	o := Plain(&b)
+	o.live = true
+	o.running = []*Step{{name: "x"}}
+	o.Printf("part")
+	if strings.Contains(b.String(), "part") {
+		t.Fatalf("a partial line was written under a live region: %q", b.String())
+	}
+	o.Printf(" whole\nnext")
+	if !strings.Contains(b.String(), "part whole\n") || strings.Contains(b.String(), "next") {
+		t.Errorf("got %q", b.String())
+	}
+	o.running = nil
+	o.Printf("!\n")
+	if !strings.HasSuffix(b.String(), "next!\n") {
+		t.Errorf("the held text was not written first: %q", b.String())
+	}
+}
+
+func TestConfirm(t *testing.T) {
+	for in, want := range map[string]bool{"y\n": true, "YES\n": true, " yes ": true, "\n": false, "no\n": false, "": false} {
+		var out strings.Builder
+		if got := Confirm(strings.NewReader(in), &out, "Go?"); got != want {
+			t.Errorf("Confirm(%q) = %v", in, got)
+		}
+		if out.String() != "Go? [y/N] " {
+			t.Errorf("asked %q", out.String())
+		}
+	}
+	if Interactive(strings.NewReader("")) {
+		t.Error("a string is not a terminal")
 	}
 }
