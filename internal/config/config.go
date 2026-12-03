@@ -216,6 +216,10 @@ type Project struct {
 	Servers       map[string]*Server `json:"servers"`
 }
 
+// InContainer reports whether the project's commands run in its dev container (runner =
+// "devcontainer") rather than on the host. A missing project runs nowhere, so it is not.
+func (p *Project) InContainer() bool { return p != nil && p.Runner == "devcontainer" }
+
 // Prerequisite is something the machine must have before a project's setup can work.
 type Prerequisite struct {
 	Check   string `json:"check"`

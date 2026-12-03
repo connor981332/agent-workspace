@@ -282,7 +282,7 @@ func destroyRehearsal(ctx context.Context, r *lanes.Rehearsal, out io.Writer) er
 	ws := &workspace.Workspace{Owner: r.Owner}
 	if r.Cfg != nil && r.Started {
 		for _, name := range slices.Sorted(maps.Keys(r.Cfg.Projects)) {
-			if r.Cfg.Projects[name].Runner != "devcontainer" {
+			if !r.Cfg.Projects[name].InContainer() {
 				continue
 			}
 			d, err := DevcontainerIn(ws, r.Cfg, name)

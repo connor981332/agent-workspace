@@ -20,6 +20,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/procs"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -59,6 +60,9 @@ type Devcontainer struct {
 	// Entered, when set, runs under the start lock once the container is running and current, so
 	// that the use it records is seen by any other caller's replacement check.
 	Entered func() error
+	// Keeper is the host command that runs a keeper for spec: aw's own hidden command, which the
+	// application layer names.
+	Keeper func(spec procs.KeepSpec) ([]string, error)
 }
 
 // devcontainerJSON is what aw reads of devcontainer.json.

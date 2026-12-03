@@ -171,11 +171,13 @@ func (w *App) StartServers(ctx context.Context, m *lanes.Manager, r broker.Resou
 		log := filepath.Join(logs, project+"."+name+".log")
 		spec := procs.Spec{Command: strings.ReplaceAll(s.Command, "{port}", strconv.Itoa(p)),
 			Dir: where.Dir, Env: append(where.Env, seatEnv...), Log: log, Ready: strings.ReplaceAll(s.Ready, "{port}", strconv.Itoa(p))}
-		if w.Cfg.Projects[project].Runner == "devcontainer" {
-			if err := w.IntoContainer(ctx, project, &spec); err != nil {
-				undo()
-				return nil, fmt.Errorf("server %s did not start: %w", full, err)
-			}
+		r, err := w.RunnerFor(project, SetupLane{})
+		if err == nil {
+			err = r.Supervise(ctx, &spec, os.Stderr)
+		}
+		if err != nil {
+			undo()
+			return nil, fmt.Errorf("server %s did not start: %w", full, err)
 		}
 		if say != nil {
 			wait := ""

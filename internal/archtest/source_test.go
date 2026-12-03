@@ -165,6 +165,12 @@ var hardRules = []hardRule{
 		find:    harnessLists,
 	},
 	{
+		name:    "a project's runner compared by name",
+		why:     "config.Project.InContainer says where a project's commands run, and runners.Runner runs them there (plans/architecture.md, phase 3)",
+		allowed: []string{"internal/config", "internal/runners"},
+		find:    runnerComparisons,
+	},
+	{
 		name:    "text cut at the arrow",
 		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
 		allowed: []string{"internal/problem"},
@@ -389,6 +395,26 @@ func harnessLists(s sourceFile) []token.Pos {
 		})
 		if len(found) >= 2 {
 			out = append(out, cl.Pos())
+		}
+		return true
+	})
+	return out
+}
+
+// runnerComparisons finds x.Runner == "…" and x.Runner != "…".
+func runnerComparisons(s sourceFile) []token.Pos {
+	var out []token.Pos
+	ast.Inspect(s.file, func(n ast.Node) bool {
+		b, ok := n.(*ast.BinaryExpr)
+		if !ok || (b.Op != token.EQL && b.Op != token.NEQ) {
+			return true
+		}
+		for _, pair := range [][2]ast.Expr{{b.X, b.Y}, {b.Y, b.X}} {
+			if se, ok := pair[0].(*ast.SelectorExpr); ok && se.Sel.Name == "Runner" {
+				if lit, ok := pair[1].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					out = append(out, b.Pos())
+				}
+			}
 		}
 		return true
 	})

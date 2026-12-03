@@ -104,7 +104,7 @@ func stamp(c *config.Config, version string, add func(Suggestion)) {
 }
 
 func devcontainer(ctx context.Context, owner, name string, p *config.Project, add func(Suggestion)) {
-	if p.Runner != "devcontainer" || p.LocalCompose != "" {
+	if !p.InContainer() || p.LocalCompose != "" {
 		return
 	}
 	dir := filepath.Join(owner, p.Directory)

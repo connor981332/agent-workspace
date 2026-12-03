@@ -562,7 +562,7 @@ func checkDevcontainers(owner string, c *config.Config, add func(Check)) {
 	}
 	any := false
 	for _, name := range sortedKeys(c.Projects) {
-		if c.Projects[name].Runner != "devcontainer" {
+		if !c.Projects[name].InContainer() {
 			continue
 		}
 		any = true

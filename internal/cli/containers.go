@@ -35,7 +35,7 @@ func containerProjects(c *config.Config, args []string) ([]string, error) {
 	}
 	var out []string
 	for name, p := range c.Projects {
-		if p.Runner == "devcontainer" {
+		if p.InContainer() {
 			out = append(out, name)
 		}
 	}

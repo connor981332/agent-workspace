@@ -36,7 +36,7 @@ func DevcontainerIn(ws *workspace.Workspace, c *config.Config, project string) (
 type SetupLane struct{ Number, Generation int }
 
 func devcontainerFor(ws *workspace.Workspace, c *config.Config, project string, req SetupLane) (*runners.Devcontainer, error) {
-	if p := c.Projects[project]; p == nil || p.Runner != "devcontainer" {
+	if p := c.Projects[project]; p == nil || !p.InContainer() {
 		return nil, problem.Errorf("project %q does not run in a devcontainer", project).WithFix(fmt.Sprintf("set [projects.%s] runner = \"devcontainer\"", project))
 	}
 	dir, err := ws.StateDir()
@@ -65,6 +65,33 @@ func devcontainerFor(ws *workspace.Workspace, c *config.Config, project string, 
 	}
 	if req.Number > 0 {
 		d.Entered = func() error { return recordEntered(dir, c, req, project) }
+	}
+	d.Keeper = keeper
+	return d, nil
+}
+
+// keeper is the host command that runs a keeper for spec: aw's hidden keep command.
+func keeper(spec procs.KeepSpec) ([]string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		return nil, err
+	}
+	return []string{exe, KeepCommand, string(data)}, nil
+}
+
+// RunnerFor is where a project's commands run: its dev container, or the host. lane is the lane
+// whose setup asks, or the zero value for anything else.
+func (w *App) RunnerFor(project string, lane SetupLane) (runners.Runner, error) {
+	if !w.Cfg.Projects[project].InContainer() {
+		return runners.Host{}, nil
+	}
+	d, err := devcontainerFor(w.WS, w.Cfg, project, lane)
+	if err != nil {
+		return nil, err
 	}
 	return d, nil
 }
@@ -101,56 +128,16 @@ func (w *App) Devcontainer(project string) (*runners.Devcontainer, error) {
 	return DevcontainerIn(w.WS, w.Cfg, project)
 }
 
-// ContainerFor is the dev container a project's commands run in, or nil when they run on the host.
-func (w *App) ContainerFor(project string) (*runners.Devcontainer, error) {
-	if p := w.Cfg.Projects[project]; p == nil || p.Runner != "devcontainer" {
-		return nil, nil
-	}
-	return w.Devcontainer(project)
-}
-
-// RunProject runs a command in a project: on the host when d is nil, otherwise in its container, on
-// a terminal when there is one (a terminal carries signals itself), else through a keeper.
-func RunProject(ctx context.Context, d *runners.Devcontainer, dir string, env, argv []string) (int, error) {
-	if d == nil {
-		return runners.RunHost(dir, env, argv)
-	}
-	id, err := d.Up(ctx, os.Stderr)
-	if err != nil {
-		return 1, err
-	}
-	if dir, err = d.Within(dir); err != nil {
-		return 1, err
-	}
-	if runners.Interactive() {
-		return runners.RunHost(dir, env, append(append([]string{"docker"}, d.ExecArgs(id, dir, env, "-it")...), argv...))
-	}
-	return procs.Keep(procs.KeepSpec{Exec: d.ExecArgs(id, dir, env, "-i"), Container: id, User: d.User, Argv: argv, Env: env}, os.Stdin, os.Stdout, os.Stderr)
-}
-
-// keeperArgv is the host command that runs argv in a running container under a keeper.
-func keeperArgv(d *runners.Devcontainer, id, dir string, env, argv []string, log string) ([]string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	spec, err := json.Marshal(procs.KeepSpec{Exec: d.ExecArgs(id, dir, env, "-i"), Container: id, User: d.User, Argv: argv, Record: procs.RecordPath(log)})
-	if err != nil {
-		return nil, err
-	}
-	return []string{exe, KeepCommand, string(spec)}, nil
-}
-
 // HookInContainer returns the command that runs a hook in its project's container, or nil for a
 // project on the host. What starting the container says goes to the hook's log.
 // lane is the lane whose setup runs the hook, or the zero value for the owner.
 func (w *App) HookInContainer(ctx context.Context, lane SetupLane, project, dir string, env []string, run, log string) ([]string, error) {
-	if p := w.Cfg.Projects[project]; p == nil || p.Runner != "devcontainer" {
-		return nil, nil
-	}
-	d, err := devcontainerFor(w.WS, w.Cfg, project, lane)
+	r, err := w.RunnerFor(project, lane)
 	if err != nil {
 		return nil, err
+	}
+	if _, onHost := r.(runners.Host); onHost {
+		return nil, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
 		return nil, err
@@ -160,37 +147,11 @@ func (w *App) HookInContainer(ctx context.Context, lane SetupLane, project, dir 
 		return nil, err
 	}
 	defer f.Close()
-	id, err := d.Up(ctx, f)
-	if err != nil {
+	s := procs.Spec{Command: run, Dir: dir, Env: env, Log: log}
+	if err := r.Supervise(ctx, &s, f); err != nil {
 		return nil, err
 	}
-	if dir, err = d.Within(dir); err != nil {
-		return nil, err
-	}
-	return keeperArgv(d, id, dir, env, []string{"sh", "-c", run}, log)
-}
-
-// IntoContainer turns a server's start into a keeper in its project's container, and its readiness
-// probe into a docker exec.
-func (w *App) IntoContainer(ctx context.Context, project string, s *procs.Spec) error {
-	d, err := w.Devcontainer(project)
-	if err != nil {
-		return err
-	}
-	id, err := d.Up(ctx, os.Stderr)
-	if err != nil {
-		return err
-	}
-	if s.Dir, err = d.Within(s.Dir); err != nil {
-		return err
-	}
-	if s.Argv, err = keeperArgv(d, id, s.Dir, s.Env, []string{"sh", "-c", s.Command}, s.Log); err != nil {
-		return err
-	}
-	if s.Ready != "" {
-		s.ReadyArgv = append(append([]string{"docker"}, d.ExecArgs(id, s.Dir, s.Env, "-i")...), "sh", "-c", s.Ready)
-	}
-	return nil
+	return s.Argv, nil
 }
 
 // InUse says what is using a project's container (R49): lanes or the owner holding seats on its

@@ -68,13 +68,13 @@ runs the project's [projects.<p>] run.`,
 			if leases, err := state.Leases(w.Store.DB()); err == nil {
 				where.Env = append(where.Env, app.SeatEnv(w.Cfg, w.Broker().Resources(), leases, m.CallerLane())...)
 			}
-			d, err := w.ContainerFor(args[0])
+			r, err := w.RunnerFor(args[0], app.SetupLane{})
 			if err != nil {
 				w.Close()
 				return err
 			}
 			w.Close() // the command may run for hours; hold nothing open
-			code, err := app.RunProject(cmd.Context(), d, where.Dir, where.Env, argv)
+			code, err := r.Run(cmd.Context(), where.Dir, where.Env, argv)
 			if err != nil {
 				return err
 			}

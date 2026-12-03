@@ -94,7 +94,7 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 	names := make([]string, 0, len(c.Projects))
 	for name, p := range c.Projects {
 		names = append(names, name)
-		if p.Runner == "devcontainer" {
+		if p.InContainer() {
 			containers = append(containers, name)
 		}
 	}
@@ -122,7 +122,7 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 	}
 	for _, name := range names {
 		p := c.Projects[name]
-		inContainer := p.Runner == "devcontainer"
+		inContainer := p.InContainer()
 		if inContainer && startContainers {
 			d, err := w.Devcontainer(name)
 			if err == nil {
