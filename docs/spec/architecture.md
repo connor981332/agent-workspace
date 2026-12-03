@@ -16,10 +16,11 @@ invocations from many agents stay consistent.
  ┌──────────▼───────────────────────────────────────────────────────────────────────────┐
  │ aw                                                                                   │
  │                                                                                      │
- │  cli ────────────── argument parsing, output (human, --json), exit codes             │
+ │  cli ────────────── arguments, output through ui.Out (human, --json), exit codes     │
+ │  app ────────────── flows across components: new, attach, finish, sweep, setup       │
  │  config ─────────── load + merge three layers, locks, provenance, compiled cache     │
  │  state ──────────── SQLite store, schema versions, migrations, journal               │
- │  lanes ──────────── lane records, worktrees per project, warm pool, change sets      │
+ │  lanes ──────────── lane records, worktrees per project, warm pool, claim, sweep     │
  │  evidence ───────── merge proof: ancestry, patch, content, forge exact head          │
  │  broker ─────────── resources, seats, queue, leases, preemption, eviction, recovery  │
  │  procs ──────────── starting, tracking and stopping servers (process groups)         │
@@ -28,12 +29,14 @@ invocations from many agents stay consistent.
  │  runners ────────── host, devcontainer (identity, claim step, mount and port checks) │
  │  policy ─────────── tool-call decisions: shell syntax tree, path boundary, roles,    │
  │                     owner-only, team guards, secrets, delegation; fails closed       │
- │  harness ────────── adapters per harness: payload in, decision and context out       │
+ │  harness ────────── payload in, decision and context out, for every harness;         │
+ │                     one descriptor table; declarative adapters from config           │
  │  compose ────────── AGENTS.md block, skills, MCP config, harness hook config         │
- │  forge ──────────── gh / glab adapters, publication policy                           │
- │  sessions ───────── session records, purpose, resume mapping, handoffs, recap        │
+ │  forge ──────────── gh / glab, read-only: change requests and their heads            │
+ │  sessions ───────── who is asking, and whether a session is still running            │
  │  doctor/inspect ─── diagnostics, project facts for onboarding, rehearsal             │
  │  upgrade ────────── version pins, changelog, managed-file regeneration, migration    │
+ │  problem · ui ───── every refusal names its fix; output, prompts, safe text          │
  └──────────────────────────────────────────────────────────────────────────────────────┘
             │ extension protocol (JSON over stdin/stdout)
             ▼
@@ -210,7 +213,9 @@ hook that refuses ref updates from a lane outside that lane's branches (see
 An adapter knows a harness's hook payload, how to return a decision and context, how to install
 hook configuration, how to launch the harness in a directory, and how to resume a session by ID.
 Payload formats are not stable interfaces, so each adapter is covered by recorded payload fixtures,
-and an unrecognized payload is denied.
+and an unrecognized payload is denied. In the code, the adapters live in `internal/harness`, and what
+aw knows about each harness as data (its session variable, hook file, sandbox, directories and skills)
+is one entry in the table in `internal/harness/descriptor`.
 
 Built-in adapters, written in Go, cover Claude Code, Codex, Grok and OpenCode. OpenCode has no hook
 command; its adapter installs a small managed plugin whose `ctx.tool.hook("execute.before", …)`

@@ -930,37 +930,44 @@ scenario cites a requirement that does not exist.
 ```
 cmd/aw/                     main: hot-path dispatch, then cli
 internal/
-  cli/                      command tree, flags, human and --json output, exit codes, picker
-  app/                      flows across components: new, attach, finish, sweep, serve, setup, pair
+  cli/                      command tree, flags, human and --json output through ui.Out, exit codes
+  app/                      flows across components: init, new, attach, finish, sweep, serve, setup, pair
+  problem/                  what aw cannot or will not do, what it protects, and the fix
   config/                   layers, strict schema, locks, provenance, compiled cache (writer and reader)
   state/                    SQLite store, schema versions, migrations, backup, journal, typed queries
   workspace/                finding the owner checkout and lane root, the layout, path canonicalization
-  gitx/                     Git without subprocesses: .git files, HEAD, refs, packed-refs (hot-path safe)
   gitx/run/                 the Git subprocess wrapper, for operations that need Git's full logic
-  lanes/                    lane records, worktrees, links, naming, pool, lane guards, change sets
+  gitx/gitenv/              keeping Git's repository-local environment out of other commands
+  sessions/                 who is asking (harness and session), and whether a recorded session runs
+  lanes/                    lane records, worktrees, links, naming, pool, claim, sweep, change sets
   evidence/                 merge proof: ancestry, patch equivalence, forge exact head
-  forge/                    gh and glab adapters, publication policy
+  forge/                    gh and glab, read-only: change requests and their heads
   broker/                   resources, seats, queue, leases, preemption, expiry, recovery, notifications
   procs/                    starting, tracking and stopping process groups; readiness; keepers
   providers/                provider interface, postgres, redis, external (through extproto)
   lifecycle/                lifecycle hooks, install stamps, journaled steps, background runner
   runners/                  runner interface, host, devcontainer (identity, claim, mount and port checks)
+  subprocess/               running a program to completion: timeouts, output, errors that name the tail
   policy/                   the decision path and its rules
   shell/                    mvdan.cc/sh wrapper: commands, redirects, literal paths, unknowns
-  harness/                  adapter interface; claude/, codex/, grok/, opencode/; payload decoding, decisions, hook config
-  harness/declarative/      declarative adapters compiled into the config cache (M12)
-  mux/                      terminal multiplexers: herdr, tmux, command templates
+  harness/                  hook payloads of every harness, declarative adapters, decisions, hook config
+  harness/descriptor/       each harness as data: session variable, hook file, sandbox, directories, skills
   harness/launch/           launching and resuming each harness (uses subprocesses, so not hot-path safe)
+  mux/                      terminal multiplexers: herdr, tmux, command templates
   compose/                  AGENTS.md block, import files, skills, MCP config, managed-file hashes
-  sessions/                 session records, attachments, generations, handoffs, recap model
+  sandbox/                  each harness's sandbox, opened exactly to the lane and the state
   doctor/                   checks with fixes, timings
   inspect/                  project facts for onboarding (M11), rehearsal (M11)
+  audit/                    suggestions about a configuration, and the changelog since its last audit
   upgrade/                  pins, changelog, managed-file regeneration, migration orchestration (M8)
   launcher/                 the embedded bin/aw template, fetch and verify (global proxy, setup)
   extproto/                 extension protocol client: verbs, JSON request and response, timeouts
   modules/                  module manifests and installation (M10)
-  platform/                 OS specifics: process start time, flock, setsid, sysctl
-  ui/                       terminal width, colors, NO_COLOR, control-character stripping
+  plans/                    the plan convention: Status blocks, the index, the checker
+  platform/                 OS specifics: process identity (PID and start time), ancestry, memory, boot
+  timing/                   phase timings for AW_DEBUG=1 and aw doctor --timings
+  ui/                       ui.Out, progress, tables, prompts, terminal detection, colors, safe text
+  archtest/                 tests only: the dependency rules (§4.3) and the source check
 modules/                    first-party module content (data, M10)
 acceptance/                 separate Go module: runner, scenarios, stubs, fixtures, tools (§3)
   bench/                    benchmark harness and budgets.toml (§5), inside the acceptance module
@@ -969,26 +976,35 @@ docs/dev/                   spikes, the macOS checklist, contributor notes
 
 ### 4.3 Dependency direction
 
+Each line imports only from the lines below it. `archtest` reads this block and fails if
+`go list` finds an import between `internal` packages that goes across a line or up.
+
 ```
-cmd/aw ──▶ cli ──▶ app ──▶ lanes, broker, lifecycle, sessions, evidence, doctor, upgrade, compose
-   │                          │        │         │
-   │                          ▼        ▼         ▼
-   │                  providers ──▶ runners ──▶ procs
-   │                          │        │
-   └─hot path─▶ harness ──▶ policy ──▶ shell
-                              │
-                              ▼
-            config · state · workspace · gitx · extproto · platform · ui   (leaves)
+cmd/aw
+cli
+app
+doctor
+lanes · audit
+broker · harness · inspect · lifecycle · runners
+compose · evidence · mux · procs · providers · sessions
+config · extproto · forge · gitx/run · modules · policy · sandbox · state · ui
+gitx/gitenv · harness/descriptor · harness/launch · launcher · plans · platform · problem · shell · subprocess · timing · upgrade · workspace
 ```
+
+In words: `cmd/aw` dispatches the hot path to `harness` and everything else to `cli`; `cli`
+renders what `app` and the components return; `app` holds the flows that span components;
+`harness` reaches `policy` and `shell`, which decide a tool call; and the last line imports
+nothing of aw's own.
 
 Rules, checked by a test that runs `go list -deps`:
 
-1. Leaves (`config`, `state`, `workspace`, `gitx`, `gitx/run`, `extproto`, `platform`, `ui`)
-   import only other leaves.
+1. Leaves (`config`, `state`, `workspace`, `gitx/run`, `gitx/gitenv`, `extproto`, `platform`,
+   `ui`, `timing`, `problem`, `harness/descriptor`, `subprocess`, `sessions`) import only other
+   leaves.
 2. Components do not import `app` or `cli`. Flows that touch several components live in `app`.
 3. **The hot path is `cmd/aw` → `harness` → `policy` → `shell`, plus read-only use of `config`,
-   `state`, `sessions`, `workspace` and `gitx`.** None of these packages except `cmd/aw` may import
-   `os/exec`, `net` or `net/http`, directly or transitively. This is why `gitx/run` and
+   `state`, `sessions`, `workspace`, `gitx/gitenv` and `problem`.** None of these packages except
+   `cmd/aw` may import `os/exec`, `net` or `net/http`, directly or transitively. This is why `gitx/run` and
    `harness/launch` are separate packages. It enforces R2 for hooks structurally (§5.3). `cmd/aw`
    may not import them directly, but it also links the command tree (`cli`, whose flag library
    imports `net`, and later `app`, which reaches `os/exec`), so it cannot meet the transitive rule.
