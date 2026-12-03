@@ -15,7 +15,7 @@ This is a refactor. Behaviour does not change, and nothing is rewritten in anoth
 **Updated:** 2026-12-03
 
 **Branches / MRs:** #158 (this plan, the review and the owner's direction). Phase 1: #159.
-Phase 2: #160. Phase 3: #161. Phase 4: #162.
+Phase 2: #160. Phase 3: #161. Phase 4: #162. Phase 5: #163.
 
 **Done:** Phase 1, every done-criterion met. Differences from the plan as written:
 - Each phase is one branch and one PR, with one commit per planned PR step (1.1 to 1.4), so that
@@ -139,9 +139,35 @@ Phase 4, every done-criterion met. Differences from the plan as written:
   Revisit if a second caller needs their steps composed differently.
 - Bench (relative to master 16ac762): every operation passes; hook p50 13.38 ms against 14.30 ms.
 
+Phase 5, every done-criterion met but one: the dashboard is not on `ui.Table`. Differences from
+the plan as written:
+- Five commits: `ui.Out` as a writer, and the prompt helpers; `cli` printing through `ui.Out`;
+  streams handed to components; named JSON results; unit tests for `modules` and `plans`.
+- `fmt.Fprint` in `cli` went from 285 to 0 in one step, so the check is a hard rule rather than a
+  ratchet: no `fmt.Print*` in `cli`, and `fmt.Fprint*` only into a local buffer.
+- `ui.Out` gains `Printf`, `Print`, `Println` and `Write`; `NewOut` returns an existing `Out`
+  unchanged.
+- `ui.Ask`, `ui.Confirm` and `ui.Interactive` replace the onboard and resume prompts and the two
+  discard prompts. A rule refuses `ReadString` in `cli` and `app`.
+- `ui.Terminal` is the one terminal check. A rule refuses `IsTerminal` outside `ui`.
+- `Runner.Run` takes `runners.Stdio`, and `lanes` has a `Diagnostics` writer that `app` sets. A
+  rule refuses `os.Stdin`, `os.Stdout` and `os.Stderr` outside `cmd/aw`, `cli`, `app` and `ui`,
+  except the Git hook shim (`harness/githook.go`), which is its own process.
+- The 27 JSON results are named types with their fields in the order the maps sorted them, so the
+  output is unchanged byte for byte. Four are declared next to the command; `app` aliases the
+  sandbox and compose results.
+- Progress prefixes stay per command, as the owner's decision listed under
+  [After this plan](#after-this-plan).
+- Not done: the dashboard on `ui.Table`. `ui.Table` sizes columns to their content, while the
+  dashboard pads to fixed widths (16, 20 and 30) and draws lines between rows, so moving it would
+  change the output. Listed under [After this plan](#after-this-plan).
+- Bench (relative to master 16ac762): every operation passes; hook p50 13.40 ms against 14.30 ms.
+  The first run hung once in the preempt reset (`aw stop bench-evict` never returned); the rerun
+  completed, and the hang has not recurred.
+
 **In progress:** Nothing.
 
-**Next step:** Phase 5's design pass: output through `ui.Out` ([Phase 5](#phase-5-all-output-through-uiout-f6)).
+**Next step:** Phase 6: the specifications and `archtest` describe the code ([Phase 6](#phase-6-the-specifications-and-archtest-describe-the-code-f9)).
 
 ## Rules for every phase
 
@@ -560,8 +586,9 @@ in §4.2; the dependency diagram matches `go list`; every package F9 listed has 
 Not part of the refactor, and each a decision for the owner when it comes:
 
 - Showing `Protects` in messages and adding it to `--json` (a change in output).
-- Uniform progress prefixes, if phase 5 does not settle it.
+- Uniform progress prefixes (phase 5 kept them per command).
 - A richer terminal interface built on `ui.Out`.
+- The dashboard on `ui.Table`, which changes its layout (fixed widths and row rules today).
 
 ## Risks
 
