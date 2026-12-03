@@ -2,6 +2,27 @@
 
 Newest first. A line starting with **Breaking:** is called out by `aw upgrade`.
 
+## 0.7.0
+
+- **Breaking:** with `[user] multiplexer` set in your individual layer, `aw new` opens the lane in a new tab or window by default and leaves this terminal free, so one shell at the workspace root can start several lanes. `aw new --here` runs it in this terminal, as before. Inside tmux or herdr with no multiplexer set, `aw new` says how to set one. `aw resume` and `aw pair` still need `--mux` to open in the multiplexer.
+- `multiplexer = "herdr"` works with Herdr 0.1.16 and later, which install Herdr Core's `hc` and no `herdr` command: aw opens the lane with `hc run` in a new tab in this terminal's Herdr space, and says when no Herdr tool is found or the terminal is not a Herdr one. A lane agent may use `hc` only to look, as with `herdr`.
+- `aw sweep` says what keeps a lane: held, unmerged, stuck or protected. It names every session holding a lane, with its pid and terminal, and how to end each one; `--json` keeps the action `keep` and adds `kept` and `holders`. A lane held only by sessions, with every repository clean and proven merged, says it will be recycled once they end, and a recycled lane says it was recycled and its place in the pool.
+- A shell started by `aw new --shell` that has left its lane's directories is marked idle in `aw sweep` (`holders[].idle` in `--json`), and the next step names its pid and terminal, how long it has held the lane, and that exiting it releases the lane.
+- When a repository is not proven merged against a base last fetched more than an hour ago, `aw sweep` says when it was fetched and starts the lane's next steps with `aw pull`. `--json` gives the time as `last_fetch`.
+- `aw sweep` prints its progress on stderr: each lane it acts on and each step, and, for a step that takes a while, that it is still at it with the elapsed time. stdout keeps the report, and a quick preview prints nothing.
+- `aw new` started from inside another lane's session warns which lane's session it is, whether that session still holds its lane, and how to leave it first or use `--mux`.
+- A multi-line Git error relayed by `aw sweep`, `aw discard --orphans` or onboarding keeps its line breaks, with Git's lines indented under aw's own.
+- A usage error prints the command's usage line, and `aw new` without a purpose says it needs one, with an example.
+- `aw --version` prints what `aw version` prints.
+
+## 0.6.0
+
+- `aw sweep` reports a lane whose work is pushed and waiting in review as `reclaim`, not `keep`: no session holds it, it has no open notes, and every repository is clean and either proven merged or in an open merge request that the forge reports at exactly the repository's head. `aw sweep --pushed --apply` archives its branches under `refs/aw/archive`, as `aw discard` does, and removes it; plain `--apply` leaves it alone. A maintenance delegation does not cover `--pushed`.
+- `aw rehearse` says when a lane's setup is waiting on an unmet prerequisite, with the prerequisite's fix, as soon as it starts waiting and again every minute, instead of printing nothing until it is met. A step stopped by the rehearsal's time limit says so, and the teardown after it gets its own time.
+- `accepted_findings` keys of `"**"`, `"**/*"` and `"/**"` now accept every file in a project at any depth in `aw doctor --projects` and `aw inspect`, as the 0.5.0 notes said; before, they matched one directory level, and `"/**"` failed validation.
+- Removing a lane no longer fails with "not fully merged" when the owner checkout is on a branch behind the default branch: aw deletes the branch once its own merge proof holds, whatever the owner checkout is on.
+- `aw sweep --apply --retry` finishes a removal that stopped after taking some of a lane's worktrees, instead of refusing it as a worktree on a detached HEAD. A removed worktree whose branch has unmerged work still keeps the lane.
+
 ## 0.5.0
 
 - **Breaking:** a lane checks a project out on first use, as it already set one up on first use. A new lane has only the projects in the new `[lanes] eager` list, those `aw new --projects` or `aw attach --projects` name, and what they `depends_on`. `bin/aw use <project>` checks out another, on the lane's branch, and `aw run`, `aw serve` and team commands do it for you. Until then the guard redirects a path under a missing project to `bin/aw use`. A workspace whose agents expect every project in every lane sets `eager`, or keeps `[lanes] setup = "eager"`, which still means every project at claim time. The workspace's own `prepare` and data providers run before most projects are checked out, so one that reads a project's directory needs that project in `eager`. `aw audit` proposes `eager` and `depends_on`.

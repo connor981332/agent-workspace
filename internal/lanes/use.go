@@ -166,11 +166,11 @@ func (m *Manager) Use(ctx context.Context, n int, projects []string) (*Used, err
 		}
 		p, err := m.planRepo(ctx, name, pr.Directory, branch, pr.Secrets)
 		if err != nil {
-			return nil, err
+			return nil, notCheckedOut(err)
 		}
 		p.localFiles = pr.LocalFiles
 		if err := checkGuards(ctx, name, p, pr.LaneGuards); err != nil {
-			return nil, err
+			return nil, notCheckedOut(err)
 		}
 		plans = append(plans, p)
 	}
@@ -188,6 +188,7 @@ func (m *Manager) Use(ctx context.Context, n int, projects []string) (*Used, err
 		err = linkProjects(m.Root(n), plans)
 	}
 	if err != nil {
+		err = notCheckedOut(err)
 		if rbErr := m.undoRepos(ctx, n, made); rbErr != nil {
 			return nil, fmt.Errorf("%w; undoing it also failed (%v) → fix the cause, then run bin/aw use again", err, rbErr)
 		}
@@ -239,6 +240,16 @@ func (m *Manager) Use(ctx context.Context, n int, projects []string) (*Used, err
 		u.Added = append(u.Added, p.project)
 	}
 	return u, nil
+}
+
+// notCheckedOut words a planning refusal, which a claim prefixes with "no lane was created", for a
+// lane that exists: what blocks the project is kept, and the lane is untouched.
+func notCheckedOut(err error) error {
+	const claimPrefix = "no lane was created: "
+	if msg := err.Error(); strings.HasPrefix(msg, claimPrefix) {
+		return fmt.Errorf("nothing was checked out: %s", strings.TrimPrefix(msg, claimPrefix))
+	}
+	return err
 }
 
 // undoRepos removes the worktrees Use created before it failed, their links and the branches it made

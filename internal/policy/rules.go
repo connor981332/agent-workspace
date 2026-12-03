@@ -101,7 +101,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 			if !write && unknownReadOK {
 				return allow()
 			}
-			return deny("boundary", "the path %s depends on a value aw cannot determine, so it is refused → write the path literally; a variable set earlier in the same command, or a for loop over literal words, is fine", shell.Quote(w.Text))
+			return deny("boundary", "aw reads %s as a path, and its value depends on something aw cannot determine, so it is refused → write the path literally; a variable set earlier in the same command, or a for loop over literal words, is fine", shell.Quote(w.Text))
 		}
 		if harmless[text] {
 			return allow()
@@ -141,12 +141,16 @@ func pathsRule(s Scope, c shell.Command) Decision {
 	}
 	name := c.Name()
 	endpoint := apiEndpoint(c)
+	ranges := revisionRanges(c)
 	for i, a := range c.Args {
 		if i == 0 && isAW(c) {
 			continue // running the workspace's launcher touches none of the owner's files
 		}
 		if i == endpoint {
 			continue // gh api repos/o/r/pulls: a path on the forge, not a file
+		}
+		if ranges[i] {
+			continue // git log $MB..origin/main: a revision range, not a file
 		}
 		if i > 0 && isMessageText(name, c.Args[i-1], a) {
 			continue // a commit message or a title is prose, whatever slashes it has
@@ -195,6 +199,69 @@ func namesPathsAbsolutely(c shell.Command) bool {
 		n++
 	}
 	return n > 0
+}
+
+// awForcePush puts aw push --force-with-lease to the human under the git-safety safeguard, as git
+// push --force-with-lease is: it replaces what the remote branch had.
+func awForcePush(s Scope, c shell.Command) Decision {
+	sub, rest := subcommand(c.Args[1:])
+	if sub != "push" || !s.safeguard("git-safety") {
+		return allow()
+	}
+	for i, a := range rest {
+		if !a.Known && i > 0 && (rest[i-1].Text == "--as" || rest[i-1].Text == "--lane") {
+			continue // a name, not an option
+		}
+		if !a.Known || a.Text == "--force-with-lease" || strings.HasPrefix(a.Text, "--force-with-lease=") {
+			return ask("git", "aw push --force-with-lease replaces the remote branch's history, which cannot be taken back, so the human decides → approve it if you asked for this")
+		}
+	}
+	return allow()
+}
+
+// revisionCommands are the git subcommands that take revision ranges as arguments.
+var revisionCommands = map[string]bool{
+	"log": true, "diff": true, "show": true, "rev-list": true, "merge-base": true, "cherry": true,
+	"range-diff": true, "shortlog": true, "whatchanged": true, "rev-parse": true, "diff-tree": true,
+	"format-patch": true, "cherry-pick": true, "revert": true,
+}
+
+// revisionRanges are the indexes of a git command's arguments that are revision ranges, A..B or
+// A...B, so not files: arguments before --, in a subcommand that takes revisions, with a range
+// operator that no path component could make. A value aw cannot determine is left out of a word's
+// text, so $MB..origin/main reads as ..origin/main, which is still a range; $DIR/../x keeps its
+// slash, so it is still a path.
+func revisionRanges(c shell.Command) map[int]bool {
+	if c.Name() != "git" {
+		return nil
+	}
+	_, sub, rest, unknown := gitGlobal(c.Args[1:])
+	if unknown || !revisionCommands[sub] {
+		return nil
+	}
+	first := len(c.Args) - len(rest)
+	out := map[int]bool{}
+	for i := first; i < len(c.Args); i++ {
+		t := c.Args[i].Text
+		if t == "--" && c.Args[i].Known {
+			break
+		}
+		if isRevisionRange(t, c.Args[i].Known) {
+			out[i] = true
+		}
+	}
+	return out
+}
+
+// isRevisionRange reports whether a word is written as A..B or A...B, with either end possibly
+// empty, as no path is: a path's .. is a whole component, next to a slash or the word's end. A
+// literal .. is the parent directory; one left by values aw cannot determine, as in $A..$B, is a
+// range.
+func isRevisionRange(t string, known bool) bool {
+	if strings.HasPrefix(t, "-") || !strings.Contains(t, "..") || strings.Contains(t, "../") || strings.Contains(t, "/..") {
+		return false
+	}
+	return strings.Trim(t, ".") != "" || !known
 }
 
 // apiValueOptions are the options of gh api and glab api that take a value.
@@ -393,7 +460,8 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 	if sub == "archives" && hasArg(rest, "--restore") {
 		return ask("owner-only", "aw archives --restore makes branches in the owner's repositories, which only the human does%s → approve it if you asked for this; aw archives, without --restore, lists them", where)
 	}
-	if sub == "sweep" && !s.Delegated && (hasArg(rest, "--apply") || hasArg(rest, "--retry")) {
+	if sub == "sweep" && (hasArg(rest, "--apply") || hasArg(rest, "--retry")) {
+		// A maintenance delegation was allowed above; --pushed removes unmerged work, which none covers.
 		return ask("owner-only", "aw sweep --apply removes lanes, which only the human does%s → approve it if you asked for this; aw sweep, without --apply, shows what it would do", where)
 	}
 	return allow()
@@ -419,10 +487,13 @@ func delegable(sub string, rest []shell.Word) bool {
 }
 
 // Delegable reports whether an aw command is covered by a maintenance delegation. Starting agents,
-// discarding work, granting anything, changing the pin and removing containers never are.
+// discarding work (aw sweep --pushed removes unmerged lanes), granting anything, changing the pin
+// and removing containers never are.
 func Delegable(command string, args []string) bool {
 	switch command {
-	case "setup", "park", "unpark", "sweep":
+	case "sweep":
+		return !slices.ContainsFunc(args, func(a string) bool { return a == "--pushed" || strings.HasPrefix(a, "--pushed=") })
+	case "setup", "park", "unpark":
 		return true
 	case "containers":
 		return len(args) > 0 && args[0] == "up"
@@ -505,6 +576,9 @@ func gitGlobal(args []shell.Word) (config []string, sub string, rest []shell.Wor
 // gitRule refuses destructive Git and changes to what the owner shares with the lanes: shared
 // configuration, hooks and worktrees (owner-checkout.md).
 func gitRule(s Scope, c shell.Command) Decision {
+	if isAW(c) {
+		return awForcePush(s, c)
+	}
 	if c.Name() != "git" {
 		return allow()
 	}
@@ -1004,6 +1078,9 @@ var herdrReads = map[string]bool{
 	"report-metadata": true, "status": true, "snapshot": true, "schema": true,
 }
 
+// hcReads are Herdr Core's hc verbs that only look.
+var hcReads = map[string]bool{"get": true, "list": true, "ls": true, "status": true, "help": true, "version": true}
+
 // muxRule stops a lane agent from using a multiplexer to run something elsewhere (R58): a pane it
 // opens or types into runs outside the lane and outside these guards. Looking is allowed.
 func muxRule(s Scope, c shell.Command) Decision {
@@ -1058,6 +1135,24 @@ func muxRule(s Scope, c shell.Command) Decision {
 		}
 		if len(words) > 1 && herdrReads[words[1]] || len(words) == 1 && words[0] == "status" {
 			return allow()
+		}
+		return refuse()
+	case "hc", "herdr-core":
+		// Herdr Core's tool: hc run starts a terminal, so only looking is allowed (#134).
+		for _, a := range args {
+			if !a.Known {
+				return refuse()
+			}
+			if strings.HasPrefix(a.Text, "-") {
+				if a.Text == "--help" || a.Text == "-h" || a.Text == "--version" || a.Text == "-V" {
+					return allow()
+				}
+				continue
+			}
+			if hcReads[a.Text] {
+				return allow()
+			}
+			return refuse()
 		}
 		return refuse()
 	case "zellij":
@@ -1400,6 +1495,12 @@ func publicationRule(s Scope, c shell.Command) Decision {
 	return ask("publication", "%s, which needs the human's approval → approve it, or stop being asked by adding it to [publication] allow in workspace.toml or your own aw settings (push, open-merge-request, merge)", what)
 }
 
+// UnpreparedHint is how the note on a project that is not set up yet begins, so that the hook can
+// tell that a session has been told, and tell it once.
+func UnpreparedHint(project string) string {
+	return "aw: project " + project + " is not set up in this lane yet"
+}
+
 // unpreparedRule warns a command that runs in a project this lane has not set up yet: with lazy
 // setup its install and hooks wait for aw run, aw serve or aw setup, which a command run directly
 // does not trigger (docs/spec/sessions.md, "Lazy per-project setup"). It never refuses.
@@ -1412,8 +1513,8 @@ func unpreparedRule(s Scope, c shell.Command) Decision {
 	}
 	for dir, project := range s.Unprepared {
 		if within(c.Dir.Physical, dir) {
-			return allowWith(fmt.Sprintf("aw: project %s is not set up in this lane yet (its install and setup hooks run on first use) → run its commands as bin/aw run %s <command>, which sets it up first, or run bin/aw setup %s --project %s now",
-				project, project, s.LaneName, project))
+			return allowWith(fmt.Sprintf("%s (its install and setup hooks run on first use) → run its commands as bin/aw run %s <command>, which sets it up first, or run bin/aw setup %s --project %s now",
+				UnpreparedHint(project), project, s.LaneName, project))
 		}
 	}
 	return allow()

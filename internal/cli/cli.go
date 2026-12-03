@@ -54,7 +54,13 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		if cmd != nil {
 			where = cmd
 		}
-		fmt.Fprintf(stderr, "Run '%s --help' for usage.\n", where.CommandPath())
+		if where != root {
+			// The command's own usage line, so a missing argument is named here (#136).
+			fmt.Fprintf(stderr, "Usage: %s\n", where.UseLine())
+			fmt.Fprintf(stderr, "Run '%s --help' for the rest.\n", where.CommandPath())
+		} else {
+			fmt.Fprintf(stderr, "Run '%s --help' for usage.\n", where.CommandPath())
+		}
 	}
 	return code
 }
@@ -97,16 +103,20 @@ configuration. On a fresh clone of a workspace already set up, aw setup is all y
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
 			asJSON, _ := cmd.Flags().GetBool("json")
+			if v, _ := cmd.Flags().GetBool("version"); v {
+				return printVersion(cmd.OutOrStdout(), asJSON)
+			}
 			return dashboard(cmd, asJSON)
 		}),
 	}
 	root.Flags().Bool("json", false, "print the dashboard as JSON")
+	root.Flags().Bool("version", false, "print the versions, as aw version does")
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	root.CompletionOptions.HiddenDefaultCmd = true
 
 	root.AddCommand(newVersionCmd(), newConfigCmd(), newInitCmd(), newSetupCmd(), newBackgroundSetupCmd(), newSnapshotCmd(), newRestoreCmd(), newSnapshotsCmd(), newDoctorCmd(), newWhoamiCmd(), newAttachCmd(),
-		newSuperviseCmd(), newInspectCmd(), newRehearseCmd(), newOnboardCmd(), newAddCmd(), newModulesCmd(), newEjectCmd(), newInfraCmd(), newWebhookCmd(), newPlanCmd(), newCheckDocsCmd(), newDelegateCmd(), newMoveToLaneCmd(), newTryCmd(), newChangesetCmd(), newUpgradeCmd(), newUpgradeFinishCmd(), newContainersCmd(), newKeepCmd(), newSweepCmd(), newDiscardCmd(), newParkCmd(false), newParkCmd(true), newFinishCmd(), newDetachCmd(), newRunCmd(), newNewCmd(), newRecapCmd(), newLanesCmd(), newPairCmd(), newResumeCmd(), newOpenCmd(), newServeCmd(), newStopCmd(), newQueueCmd(), newPullCmd(), newPushCmd(), newChangelogCmd(), newAuditCmd(), newNoteCmd(), newResetBranchCmd(), newOptionsCmd(), newArchivesCmd(), newUseCmd())
+		newSuperviseCmd(), newInspectCmd(), newRehearseCmd(), newOnboardCmd(), newAddCmd(), newModulesCmd(), newEjectCmd(), newInfraCmd(), newWebhookCmd(), newPlanCmd(), newCheckDocsCmd(), newDelegateCmd(), newMoveToLaneCmd(), newTryCmd(), newChangesetCmd(), newUpgradeCmd(), newUpgradeFinishCmd(), newContainersCmd(), newKeepCmd(), newSweepCmd(), newDiscardCmd(), newParkCmd(false), newParkCmd(true), newFinishCmd(), newDetachCmd(), newRunCmd(), newNewCmd(), newRecapCmd(), newLanesCmd(), newPairCmd(), newResumeCmd(), newOpenCmd(), newServeCmd(), newStopCmd(), newQueueCmd(), newPullCmd(), newPushCmd(), newBackupCmd(), newAdoptCmd(), newChangelogCmd(), newAuditCmd(), newNoteCmd(), newResetBranchCmd(), newOptionsCmd(), newArchivesCmd(), newUseCmd())
 	root.PersistentPreRunE = refuseAgent
 	return root
 }

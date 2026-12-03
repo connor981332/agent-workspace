@@ -134,8 +134,13 @@ aw new "fix checkout tax rounding"
 ```
 
 This claims a lane (a pre-warmed one from the pool when there is one) and launches your harness in it.
-Arguments after `--` go to the harness unchanged. Use `--mux` to open it in a new tmux or herdr
-window, `--branch` to start on an existing branch, and `--harness` to use a different agent this time.
+Arguments after `--` go to the harness unchanged. Use `--branch` to start on an existing branch, and
+`--harness` to use a different agent this time.
+
+To run several lanes at once, set `multiplexer = "herdr"` or `"tmux"` under `[user]` in your
+individual layer and keep one shell at the workspace root: `aw new` then opens each lane in its own
+tab or window and leaves that shell free. `--here` runs a lane in the current terminal instead, and
+`--mux` opens one in the multiplexer without setting it.
 
 Every repository in a new lane starts from origin's default branch as last fetched, not from
 whatever your own checkout has, so your unpushed commits stay yours. aw never fetches on its own:
@@ -154,7 +159,9 @@ If you already started an agent in the owner checkout, it can claim a lane for i
 | `aw serve <resource>` | Take a seat and start the lane's servers on its own ports. Exits with status 3 and a queue position if every seat is taken. `--wait` waits instead. |
 | `aw stop <resource>` | Give the seat back. |
 | `aw snapshot <name>` / `aw restore <name>` | Save the lane's data, or replace it with a named snapshot. |
-| `aw push [--as <name>]` | Push the lane's branch to origin and set its upstream. `--as` pushes it under the branch name your team's conventions want, and aw remembers that name for recap, finish and sweep. |
+| `aw push [--as <name>] [--force-with-lease]` | Push the lane's branch to origin and set its upstream. `--as` pushes it under the branch name your team's conventions want, and aw remembers that name for recap, finish and sweep. After a rebase, `--force-with-lease` replaces the remote branch, only if it is still where the lane last saw it. |
+| `aw backup [<label>]` | Save the lane's branch before a rebase or rebuild; `--list` lists backups and `--restore <label>` moves the branch back to one. Backups stay local. |
+| `aw adopt <remote-branch>` | Continue an existing branch on origin (an open merge request, a teammate's branch) in the lane, so `aw push`, recap, finish and sweep know it from the start. |
 | `aw note "<text>"` | Keep a note on the lane of something left to do, such as a temporary change to undo. Recap shows open notes, a session starting in the lane is told them, and `aw finish` warns while any is open. `--done <n>` closes one. |
 | `aw reset-branch [project…]` | Start the lane's branches over from their base, archiving what they had under `refs/aw/archive/` first. |
 | `aw finish --summary "…"` | Hand off for review. Records the exact head of every repository and a note on what to verify. Refuses, listing every problem, if anything is uncommitted or off-branch. |
@@ -182,7 +189,8 @@ All of these only read.
   deleted remote branch is not enough. A tip proven any way but the first is archived first.
 - `aw park <lane>` protects a lane from cleanup until `aw unpark`.
 - `aw discard <lane>` abandons a lane's work. Every branch is archived under `refs/aw/archive/` first,
-  so nothing committed is lost.
+  so nothing committed is lost. It refuses a lane with uncommitted work; `aw discard --force` removes
+  it anyway, and that uncommitted work is lost.
 - `aw archives` lists what was archived, and `aw archives --restore <name>` makes a branch from it
   that `aw new "<purpose>" --branch restored/<name>` starts a lane on.
 

@@ -42,7 +42,7 @@ func laneArg(m *lanes.Manager, args []string) (state.Lane, error) {
 }
 
 func newSweepCmd() *cobra.Command {
-	var apply, asJSON bool
+	var apply, asJSON, pushed bool
 	var retry int
 	cmd := &cobra.Command{
 		Use:   "sweep [lane…]",
@@ -54,7 +54,17 @@ base branch, or its commits are patch-equivalent to the base's, or (with forge s
 reports exactly that head merged. A gone remote branch, a handoff or a quiet session proves
 nothing. Recycled lanes return to the warm pool; lanes beyond [lanes] pool, or older than
 [lanes] retention in it, are removed. Without --apply nothing is changed. Naming lanes limits the
-report, and --apply, to them.`,
+report, and --apply, to them.
+
+A kept lane says what keeps it: held (a session holds it, every one of which is named, or it is
+parked or has open notes), unmerged (uncommitted work, or work not proven merged), stuck (an
+earlier cleanup failed part way) or protected (something about it cannot be read). --json keeps
+the action "keep" and gives this as "kept".
+
+A lane whose work is not merged yet but is safe on the forge is reported as reclaim: every
+repository is clean, and each one is proven merged or the forge reports an open change whose head
+is exactly the repository's head. Plain --apply leaves it alone; --pushed --apply archives its
+branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes it.`,
 		Args: cobra.ArbitraryArgs,
 		RunE: run(func(cmd *cobra.Command, args []string) error {
 			w, err := openForWrite()
@@ -74,7 +84,10 @@ report, and --apply, to them.`,
 				}
 				only = append(only, l.Number)
 			}
-			rep, err := m.Sweep(cmd.Context(), lanes.SweepOptions{Apply: apply, Caller: m.CallerLane(), Retry: retry, Only: only})
+			// What --apply does, lane by lane, and a check or step that is slow, go to stderr as
+			// they happen, as aw discard's do: a long sweep never looks like a hang (#125).
+			m.Progress = func(line string) { fmt.Fprintln(cmd.ErrOrStderr(), "aw: "+ui.Clean(line)) }
+			rep, err := m.Sweep(cmd.Context(), lanes.SweepOptions{Apply: apply, Caller: m.CallerLane(), Retry: retry, Only: only, Pushed: pushed})
 			if err != nil {
 				return err
 			}
@@ -103,7 +116,11 @@ report, and --apply, to them.`,
 					if d.Result != "" {
 						reason += " [" + d.Result + "]"
 					}
-					table = append(table, []string{d.Dir, name, d.Action, reason})
+					action := d.Action
+					if d.Action == lanes.ActionKeep && d.Kept != "" {
+						action = d.Kept // held, unmerged, stuck or protected: what keeps it, at a glance
+					}
+					table = append(table, []string{d.Dir, name, action, reason})
 				}
 				if len(rep.Lanes) == 1 {
 					o = ui.Plain(out) // one lane asked for by name: its reason, whole
@@ -111,21 +128,26 @@ report, and --apply, to them.`,
 				o.Table(table, 3)
 				for _, d := range rep.Lanes {
 					if d.Error != "" {
-						o.Error("%s: %s", d.Dir, ui.Clean(d.Error))
+						o.Error("%s: %s", d.Dir, ui.CleanLines(d.Error, "    "))
 					}
 				}
-				var next []*lanes.Decision
-				for _, d := range rep.Lanes {
-					if d.Action == lanes.ActionKeep && len(d.Next) > 0 {
-						next = append(next, d)
+				for _, list := range []struct{ action, title string }{
+					{lanes.ActionKeep, "To recycle a kept lane:"},
+					{lanes.ActionReclaim, "To reclaim a lane whose work is in review:"},
+				} {
+					var next []*lanes.Decision
+					for _, d := range rep.Lanes {
+						if d.Action == list.action && len(d.Next) > 0 && d.Result == "" {
+							next = append(next, d)
+						}
 					}
-				}
-				if len(next) > 0 {
-					fmt.Fprintln(out, "\nTo recycle a kept lane:")
-					for _, d := range next {
-						fmt.Fprintf(out, "%s %s\n", d.Dir, ui.Clean(d.Name))
-						for _, step := range d.Next {
-							fmt.Fprintf(out, "   %s\n", ui.Clean(step))
+					if len(next) > 0 {
+						fmt.Fprintln(out, "\n"+list.title)
+						for _, d := range next {
+							fmt.Fprintf(out, "%s %s\n", d.Dir, ui.Clean(d.Name))
+							for _, step := range d.Next {
+								fmt.Fprintf(out, "   %s\n", ui.Clean(step))
+							}
 						}
 					}
 				}
@@ -147,13 +169,19 @@ report, and --apply, to them.`,
 					fmt.Fprintf(out, "Unfinished: %s of lane %02d failed (%s) → fix the cause, then aw sweep --apply --retry %d\n", e.Kind, e.Lane, detail, e.ID)
 				}
 				if !apply {
-					n := 0
+					n, r := 0, 0
 					for _, d := range rep.Lanes {
-						if d.Action == lanes.ActionRecycle || d.Action == lanes.ActionDestroy {
+						switch d.Action {
+						case lanes.ActionRecycle, lanes.ActionDestroy:
 							n++
+						case lanes.ActionReclaim:
+							r++
 						}
 					}
-					if n > 0 {
+					switch {
+					case pushed && n+r > 0:
+						fmt.Fprintf(out, "Nothing was changed. If this looks right, run aw sweep --pushed --apply to recycle or remove %d lane(s).\n", n+r)
+					case n > 0:
 						fmt.Fprintf(out, "Nothing was changed. If this looks right, run aw sweep --apply to recycle or remove %d lane(s).\n", n)
 					}
 				}
@@ -168,18 +196,21 @@ report, and --apply, to them.`,
 	}
 	cmd.Flags().BoolVar(&apply, "apply", false, "recycle and remove the lanes the preview lists")
 	cmd.Flags().IntVar(&retry, "retry", 0, "retry the cleanup that failed with this journal id")
+	cmd.Flags().BoolVar(&pushed, "pushed", false, "also remove the lanes whose work is in an open merge request at exactly their head, archiving their branches first")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the decisions as JSON")
 	return cmd
 }
 
 func newDiscardCmd() *cobra.Command {
-	var yes, asJSON, orphans bool
+	var yes, asJSON, orphans, force bool
 	cmd := &cobra.Command{
 		Use:   "discard <lane> | --orphans",
 		Short: "Abandon a lane's unmerged work: archive its branches, then remove it",
 		Long: `Abandon a lane's unmerged work. Every branch of the lane is archived under
 refs/aw/archive/<name>/<time> first, so nothing committed is lost; then the lane is removed. A lane
-with uncommitted work is refused. It asks for confirmation on a terminal; elsewhere it needs --yes.
+with uncommitted work is refused, unless --force says to lose that work: the branches are still
+archived, and only the uncommitted changes are gone. It asks for confirmation on a terminal;
+elsewhere it needs --yes.
 
 With --orphans, clean up what no lane records: branches with the lane prefix and worktrees under
 .worktrees that an interrupted lane left, in any project. aw doctor lists them. Each branch is
@@ -187,6 +218,9 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 		RunE: run(func(cmd *cobra.Command, args []string) error {
 			if orphans != (len(args) == 0) {
 				return &usageError{errors.New("name one lane, or pass --orphans")}
+			}
+			if orphans && force {
+				return &usageError{errors.New("--force is for one lane; aw discard --orphans always leaves a worktree with uncommitted files alone")}
 			}
 			w, err := openForWrite()
 			if err != nil {
@@ -204,11 +238,15 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 			if !yes {
 				// Say what would go, so the next call can decide: the lane's own commits are archived,
 				// and those no remote has exist nowhere else afterwards.
-				printDiscardPreview(cmd, m, l)
+				printDiscardPreview(cmd, m, l, force)
 				if !ui.IsTerminal(os.Stdin) {
 					return fmt.Errorf("aw discard removes lane %s; confirm with --yes", l.Name)
 				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "Discard lane %s (%q)? Its branches are archived first. [y/N] ", l.Name, l.Purpose)
+				lose := ""
+				if force {
+					lose = " Its uncommitted changes are lost."
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "Discard lane %s (%q)? Its branches are archived first.%s [y/N] ", l.Name, l.Purpose, lose)
 				answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 				if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
 					return errors.New("not discarded")
@@ -218,7 +256,7 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 				return err
 			}
 			m.Progress = func(s string) { fmt.Fprintf(cmd.ErrOrStderr(), "aw: %s: %s\n", l.Name, s) }
-			archived, err := m.Discard(cmd.Context(), l, time.Now())
+			archived, err := m.Discard(cmd.Context(), l, time.Now(), force)
 			if err != nil {
 				return err
 			}
@@ -234,13 +272,15 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	cmd.Flags().BoolVar(&orphans, "orphans", false, "clean up the branches and worktrees no lane records")
+	cmd.Flags().BoolVar(&force, "force", false, "remove the lane even with uncommitted work, which is lost; its branches are still archived")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print what was archived as JSON")
 	return cmd
 }
 
 // printDiscardPreview lists, on stderr, each repository of a lane with work of its own: how many
-// commits it has, whether they are pushed, and uncommitted changes, which would stop the discard.
-func printDiscardPreview(cmd *cobra.Command, m *lanes.Manager, l state.Lane) {
+// commits it has, whether they are pushed, and uncommitted changes, which stop the discard unless
+// force says to lose them.
+func printDiscardPreview(cmd *cobra.Command, m *lanes.Manager, l state.Lane, force bool) {
 	ss, err := m.Status(cmd.Context(), lanes.StatusOptions{Only: l.Number})
 	if err != nil || len(ss) == 0 {
 		return
@@ -257,7 +297,11 @@ func printDiscardPreview(cmd *cobra.Command, m *lanes.Manager, l state.Lane) {
 		}
 		line := fmt.Sprintf("  %s: %d commit%s, %s", ui.Clean(r.Project), r.Ahead, ui.Plural(r.Ahead), r.Push)
 		if r.Dirty > 0 {
-			line += fmt.Sprintf(", %d uncommitted (discard refuses until they are committed or removed)", r.Dirty)
+			if force {
+				line += fmt.Sprintf(", %d uncommitted (lost with --force)", r.Dirty)
+			} else {
+				line += fmt.Sprintf(", %d uncommitted (discard refuses until they are committed or removed, or --force loses them)", r.Dirty)
+			}
 		}
 		fmt.Fprintln(errOut, line)
 	}
@@ -297,7 +341,7 @@ func discardOrphans(cmd *cobra.Command, m *lanes.Manager, yes, asJSON bool) erro
 			what = o.Worktree
 		}
 		if o.Skipped != "" {
-			fmt.Fprintf(cmd.ErrOrStderr(), "aw: left %s in %s: %s\n", ui.Clean(what), o.Label, ui.Clean(o.Skipped))
+			fmt.Fprintf(cmd.ErrOrStderr(), "aw: left %s in %s: %s\n", ui.Clean(what), o.Label, ui.CleanLines(o.Skipped, "    "))
 			continue
 		}
 		fmt.Fprintf(out, "Removed %s from %s. %s\n", ui.Clean(what), o.Label, o.Archive)

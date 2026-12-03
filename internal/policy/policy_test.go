@@ -281,6 +281,7 @@ func TestCommandRules(t *testing.T) {
 			{"env FOO=1 bin/aw delegate --for 1h", Deny, "owner-only"},
 			{"bin/aw sweep", Allow, ""},
 			{"bin/aw sweep --apply", Deny, "owner-only"},
+			{"bin/aw sweep --pushed --apply", Deny, "owner-only"},
 			{"bin/aw finish --summary done", Allow, ""},
 			// Destructive Git.
 			{"git push --force origin aw/x", Deny, "git"},
@@ -660,7 +661,24 @@ func TestFeedbackShapes(t *testing.T) {
 	})
 	// With the secrets safeguard on, a read aw cannot resolve might be of a secret, so it fails closed.
 	s.Safeguards = []string{"secrets"}
-	run(t, s, f.lane, []tcase{{"cat $UNKNOWN/x", Deny, "boundary"}})
+	run(t, s, f.lane, []tcase{
+		{"cat $UNKNOWN/x", Deny, "boundary"},
+		// A revision range is not a path, however much of it aw can determine (#148).
+		{"MB=$(git merge-base origin/main origin/feature); git log --oneline $MB..origin/main", Allow, ""},
+		{"git diff \"$BASE\"...origin/main --stat", Allow, ""},
+		{"git rev-list --count $A..$B", Allow, ""},
+		{"git log $A..$B/x", Deny, "boundary"}, // could be ../x
+		{"git log .. ...", Allow, ""},          // known, these are directories in the lane
+		{"git -C api log origin/feature..origin/main", Allow, ""},
+		{"git log $MB..origin/main -- $DIR/x", Deny, "boundary"}, // after --, a path
+		{"git log -- $MB..origin/main", Deny, "boundary"},
+		{"git log $DIR/../x", Deny, "boundary"},
+		{"git show $REV:src/../x", Deny, "boundary"},
+		{"cat $MB..origin/main", Deny, "boundary"}, // cat takes files
+	})
+	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "cat $X/y"}); !strings.Contains(d.Message, "reads /y as a path") {
+		t.Errorf("the refusal should say aw read the argument as a path: %s", d.Message)
+	}
 
 	// Item 13: a write aw cannot resolve names no single guard.
 	if d := teamGuardRule(s, shell.Command{Args: []shell.Word{{Text: "sed", Known: true}, {Text: "-i", Known: true}, {Known: false}}, Dir: shell.Dir{Logical: notes, Physical: notes, Known: true}}); d.Verdict != Deny || strings.Contains(d.Message, "generated") || !strings.Contains(d.Message, "cannot determine") {
@@ -695,4 +713,32 @@ func TestOwnerCopyNote(t *testing.T) {
 	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "touch " + shell.Quote(owner)}); d.Verdict != Deny || !strings.Contains(d.Message, shell.Quote(lane)) {
 		t.Errorf("writing the owner's copy: %s (%s)", d.Verdict, d.Message)
 	}
+}
+
+// A maintenance delegation covers sweeping proven-merged lanes, never reclaiming unmerged ones.
+func TestSweepPushedIsNotDelegable(t *testing.T) {
+	for args, want := range map[string]bool{"--apply": true, "--pushed --apply": false, "--pushed=true --apply": false} {
+		if got := Delegable("sweep", strings.Fields(args)); got != want {
+			t.Errorf("Delegable(sweep %s) = %v, want %v", args, got, want)
+		}
+	}
+}
+
+// aw push --force-with-lease replaces the remote branch's history, so under git-safety the human
+// approves it, as for git push --force-with-lease (#145).
+func TestAWForcePushAsks(t *testing.T) {
+	f := newFixture(t)
+	s := f.scope(Lane)
+	s.Safeguards = []string{"git-safety"}
+	s.AskSupported = true
+	run(t, s, f.lane, []tcase{
+		{"bin/aw push --as team/KEY-1", Allow, ""},
+		{"bin/aw push --as \"$NAME\"", Allow, ""},
+		{"bin/aw push --force-with-lease", Ask, "git"},
+		{"bin/aw push --as team/KEY-1 --force-with-lease=abc123 web", Ask, "git"},
+		{"bin/aw push $FLAGS", Ask, "git"},
+		{"git push --force-with-lease origin HEAD", Ask, "git"},
+	})
+	s.Safeguards = nil
+	run(t, s, f.lane, []tcase{{"bin/aw push --force-with-lease", Allow, ""}})
 }

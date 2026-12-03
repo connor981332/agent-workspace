@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -18,6 +19,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/harness/launch"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/mux"
+	"github.com/connor981332/agent-workspace/internal/platform"
 	"github.com/connor981332/agent-workspace/internal/runners"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
@@ -105,7 +107,7 @@ func warnBorrowedDeps(out io.Writer, ownerDir, laneDir string) {
 
 // startLaneSession claims a lane and replaces this process with the harness in it. It returns only
 // when something stopped that.
-func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string, projects []string, useMux, awHooksOnly, onboarding bool, extra []string) error {
+func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string, projects []string, where muxChoice, awHooksOnly, onboarding bool, extra []string) error {
 	t := timing.Start()
 	w, err := openForWrite()
 	if err != nil {
@@ -123,10 +125,13 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	if err != nil {
 		return err
 	}
+	useMux := where.resolve(cmd.ErrOrStderr(), w.cfg.User.Multiplexer, w.cfg.Workspace.Namespace)
 	if useMux {
 		if err := mux.Check(w.cfg.User.Multiplexer); err != nil {
 			return err
 		}
+	} else if line := enclosingSessionWarning(w); line != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), line)
 	}
 	id := "new-" + randomHex(8)
 	m := manager(w)
@@ -187,6 +192,73 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	return syscall.Exec(path, append([]string{argv0}, extra...), env)
 }
 
+// enclosingSessionWarning says when this terminal is already inside a lane session that aw started
+// (aw new, aw resume): its harness or shell inherited AW_SESSION, and one of its processes is an
+// ancestor of this one. Exiting a harness leaves the person in that session's shell, and a cd does
+// not leave the lane, so without a word each aw new nests one session deeper and every enclosing
+// one keeps holding its lane (#123). It returns "" when there is nothing to say.
+func enclosingSessionWarning(w *writeContext) string {
+	if os.Getenv("AW_SESSION") == "" {
+		return ""
+	}
+	ids, err := issuedIdentities()
+	if err != nil || len(ids) == 0 {
+		return ""
+	}
+	rec, err := state.SessionByHarnessID(w.store.DB(), ids[0].harness, ids[0].id)
+	if err != nil || rec.Pair || rec.Lane == 0 || rec.State != state.SessionActive || !rec.Alive() || !encloses(rec) {
+		return ""
+	}
+	lane := fmt.Sprintf("lane %02d", rec.Lane)
+	held := false
+	if l, err := state.LaneByNumber(w.store.DB(), rec.Lane); err == nil {
+		lane = fmt.Sprintf("lane %02d %s", l.Number, ui.Clean(l.Name))
+		held = rec.Holds(l)
+	}
+	what := harnessLabel(rec.Harness) + " session"
+	if rec.Harness == shellHarness {
+		what = "shell session"
+	}
+	id := rec.HarnessSession
+	if len(id) > 12 {
+		id = id[:12] + "…"
+	}
+	still := "which no longer holds that lane"
+	if held {
+		still = "which still holds that lane, so sweep keeps it"
+	}
+	return fmt.Sprintf("aw: warning: this terminal is inside %s's %s (%s), %s; the new lane's session starts inside it → exit that one first, or use aw new --mux to open the lane in its own tab", lane, what, ui.Clean(id), still)
+}
+
+// encloses reports whether one of the session's processes is an ancestor of this process. When the
+// ancestry cannot be read, a live session that AW_SESSION names counts as enclosing.
+func encloses(rec state.Session) bool {
+	procs := rec.Processes()
+	if pid, err := strconv.Atoi(os.Getenv("AW_SESSION_PID")); err == nil && pid > 0 {
+		procs = append(procs, state.Process{PID: pid})
+	}
+	if len(procs) == 0 {
+		return true
+	}
+	pid := os.Getpid()
+	for range 64 {
+		parent, err := platform.Parent(pid)
+		if err != nil {
+			return true
+		}
+		if parent <= 1 {
+			return false
+		}
+		for _, p := range procs {
+			if p.PID == parent {
+				return true
+			}
+		}
+		pid = parent
+	}
+	return true
+}
+
 // shellHarness stands for the user's own shell: aw new --shell and aw resume --shell set up the lane
 // and hand it to a person, with no agent and no hooks (plans/agent-feedback.md, 3.2).
 const shellHarness = ui.ShellSession
@@ -227,19 +299,31 @@ func laneShellEnv(m *lanes.Manager, lane int) []string {
 func newNewCmd() *cobra.Command {
 	var harness, branch, role string
 	var projects []string
-	var useMux bool
+	var useMux, here bool
 	var shell bool
 	cmd := &cobra.Command{
-		Use:   `new "<purpose>" [--harness h | --shell] [--mux] [--branch b] [--projects p,…] [-- harness arguments…]`,
+		Use:   `new "<purpose>" [--harness h | --shell] [--mux | --here] [--branch b] [--projects p,…] [-- harness arguments…]`,
 		Short: "Claim a lane and launch a harness in it",
 		Long: `Claim a lane for the purpose (from the warm pool when there is one), then launch the harness in the
 lane root: the individual layer's [user] harness, or --harness. Arguments after -- go to the harness
-unchanged. The harness runs as this process, with AW_SESSION set, so the session is recorded
-against the lane.
+unchanged.
+
+With a multiplexer set in your individual layer ([user] multiplexer: herdr, tmux, or a command), the
+lane opens in a new tab or window, and this terminal stays free to start the next one. That is the
+way to run several lanes at once: keep one shell at the workspace root and run aw new from it.
+--here runs it in this terminal instead, and --mux opens it in the multiplexer for this one call.
+
+Without a multiplexer, or with --here, the harness runs as this process, with AW_SESSION set, so
+the session is recorded against the lane, and this terminal is the lane's until it exits.
 
 With --shell, it starts your own shell ($SHELL) in the lane root instead, with the lane's
 environment, for working in the lane yourself.`,
-		Args: cobra.MinimumNArgs(1),
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return errors.New(`aw new needs the purpose of the work, in quotes: aw new "fix checkout tax"`)
+			}
+			return nil
+		},
 		RunE: run(func(cmd *cobra.Command, args []string) error {
 			purpose, extra := args[0], []string{}
 			if dash := cmd.ArgsLenAtDash(); dash >= 0 {
@@ -256,7 +340,17 @@ environment, for working in the lane yourself.`,
 				}
 				harness = shellHarness
 			}
-			return startLaneSession(cmd, purpose, harness, branch, role, projects, useMux, false, false, extra)
+			if here && useMux {
+				return &usageError{errors.New("--here runs it in this terminal, so it takes no --mux")}
+			}
+			where := muxDefault
+			switch {
+			case useMux:
+				where = muxAlways
+			case here:
+				where = muxNever
+			}
+			return startLaneSession(cmd, purpose, harness, branch, role, projects, where, false, false, extra)
 		}),
 	}
 	cmd.Flags().BoolVar(&shell, "shell", false, "start your own shell in the lane, instead of a harness")
@@ -264,8 +358,49 @@ environment, for working in the lane yourself.`,
 	cmd.Flags().StringVar(&harness, "harness", "", "the harness to launch (default: [user] harness)")
 	cmd.Flags().StringVar(&branch, "branch", "", "start the lane on this existing branch")
 	cmd.Flags().StringSliceVar(&projects, "projects", nil, "check these projects out at once, besides [lanes] eager; the rest are checked out on first use (bin/aw use)")
-	cmd.Flags().BoolVar(&useMux, "mux", false, "open it in your terminal multiplexer")
+	cmd.Flags().BoolVar(&useMux, "mux", false, "open it in your terminal multiplexer (the default once [user] multiplexer is set)")
+	cmd.Flags().BoolVar(&here, "here", false, "run it in this terminal, even with a multiplexer set")
 	return cmd
+}
+
+// muxChoice is where aw new opens the lane: in this terminal, in the multiplexer, or in the
+// multiplexer once [user] multiplexer is set.
+type muxChoice int
+
+const (
+	muxNever muxChoice = iota
+	muxAlways
+	muxDefault
+)
+
+// resolve reports whether to open the lane in the multiplexer m. For the default, when no
+// multiplexer is set but this terminal is inside tmux or herdr, it says how to make that the default.
+func (c muxChoice) resolve(out io.Writer, m config.Multiplexer, namespace string) bool {
+	switch c {
+	case muxAlways:
+		return true
+	case muxNever:
+		return false
+	}
+	if m.Command != "" || m.Name == "tmux" || m.Name == "herdr" {
+		return true
+	}
+	if in := insideMux(); in != "" {
+		fmt.Fprintf(out, "aw: note: this terminal is inside %s, but no multiplexer is set, so the lane takes over this terminal → set multiplexer = %q under [user] in %s, and aw new opens each lane in its own tab (aw new --mux does it once)\n",
+			in, in, config.IndividualFile(namespace))
+	}
+	return false
+}
+
+// insideMux names the built-in multiplexer this terminal runs inside, if any.
+func insideMux() string {
+	if os.Getenv("TMUX") != "" {
+		return "tmux"
+	}
+	if os.Getenv("HC_TERMINAL_ID") != "" || platform.HarnessAncestor(os.Getpid(), "herdr") != 0 {
+		return "herdr"
+	}
+	return ""
 }
 
 // openInMux starts a session in the multiplexer and says where it went.

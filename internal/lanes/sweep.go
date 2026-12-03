@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,22 +32,54 @@ const (
 	ActionRecycle = "recycle" // reset to the base and returned to the pool
 	ActionDestroy = "destroy" // removed: beyond the pool size, or past retention
 	ActionPooled  = "pooled"  // a warm lane that stays in the pool
+	// ActionReclaim: removed only with --pushed. The lane's work is not merged, but the forge holds
+	// it, in an open change at exactly the lane's head, so its branches are archived and it is removed.
+	ActionReclaim = "reclaim"
 )
+
+// What keeps a lane (Decision.Kept), so that a list of kept lanes can be read at a glance (#126).
+const (
+	KeptHeld      = "held"      // a session holds it, it is parked or being set up, or it has open notes
+	KeptUnmerged  = "unmerged"  // a repository has uncommitted work or work not proven merged
+	KeptStuck     = "stuck"     // an earlier cleanup of it failed part way
+	KeptProtected = "protected" // something about it cannot be read, so it is kept to be safe
+)
+
+// Holder is a session that holds a lane: what sweep names so that a person can find and end it.
+type Holder struct {
+	Session string `json:"session"`
+	Harness string `json:"harness"`
+	PID     int    `json:"pid,omitempty"`
+	TTY     string `json:"tty,omitempty"`
+	// Since is when the session started.
+	Since string `json:"since,omitempty"`
+	// Idle, for a shell that aw started in the lane, says why it holds the lane for nothing: its
+	// working directory is no longer in the lane (#128).
+	Idle string `json:"idle,omitempty"`
+}
 
 // Decision is what sweep does with one lane, and why.
 type Decision struct {
-	Number int              `json:"number"`
-	Dir    string           `json:"lane"`
-	Name   string           `json:"name"`
-	State  string           `json:"state"`
-	Action string           `json:"action"`
-	Reason string           `json:"reason"`
-	Repos  []evidence.Repo  `json:"repos,omitempty"`
-	Next   []string         `json:"next,omitempty"`   // for a kept lane, what would let it be recycled
-	Result string           `json:"result,omitempty"` // after --apply: done, skipped, failed
-	Error  string           `json:"error,omitempty"`
-	lane   state.Lane       `json:"-"`
-	stored []state.LaneRepo `json:"-"`
+	Number int             `json:"number"`
+	Dir    string          `json:"lane"`
+	Name   string          `json:"name"`
+	State  string          `json:"state"`
+	Action string          `json:"action"`
+	Reason string          `json:"reason"`
+	Repos  []evidence.Repo `json:"repos,omitempty"`
+	// Kept, for a kept lane, is what kind of thing keeps it: KeptHeld, KeptUnmerged, KeptStuck or
+	// KeptProtected. Action stays "keep", so scripts that read it are unchanged.
+	Kept string `json:"kept,omitempty"`
+	// Holders are the sessions that hold the lane, when sessions are what keeps it.
+	Holders []Holder         `json:"holders,omitempty"`
+	Next    []string         `json:"next,omitempty"`   // for a kept lane, what would let it be recycled
+	Result  string           `json:"result,omitempty"` // after --apply: done, skipped, failed
+	Error   string           `json:"error,omitempty"`
+	lane    state.Lane       `json:"-"`
+	stored  []state.LaneRepo `json:"-"`
+	// partial: an earlier removal that did not finish already took some of its worktrees, so it can
+	// only be removed, not recycled.
+	partial bool
 }
 
 // SweepReport is the result of aw sweep.
@@ -73,6 +108,9 @@ type SweepOptions struct {
 	// Only, when set, are the lanes to report and act on; the rest are left alone.
 	Only []int
 	Now  time.Time
+	// Pushed also removes the lanes whose unmerged work is in an open change on the forge at exactly
+	// their heads (ActionReclaim). Without it, those lanes are reported and left alone.
+	Pushed bool
 }
 
 // Sweep decides, for every lane, whether it is kept, recycled or destroyed. With Apply, it carries
@@ -145,7 +183,10 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 		if l.State == state.LanePool {
 			continue // decided below, once the recyclable lanes are known
 		}
+		// Checking a lane is usually quick; one with large repositories says it is still at it (#125).
+		stop := Beat(m.Progress, fmt.Sprintf("%s %s: still checking its repositories", d.Dir, laneName(l)))
 		m.decide(ctx, d, sessions, o.Caller)
+		stop()
 		if l.State == state.LaneClaimed {
 			d.State = QuickState(m.Store.DB(), l, sessions)
 			if d.Action == ActionRecycle {
@@ -155,8 +196,8 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 		// The proof is still worked out, so that whoever fixes the failure can see whether the lane
 		// is safe to recycle.
 		if e, ok := failedLanes[l.Number]; ok && o.Retry != e.ID {
-			d.Action, d.Reason = ActionKeep, fmt.Sprintf("an earlier %s failed (%s) → fix the cause, then aw sweep --apply --retry %d", e.Kind, e.Detail, e.ID)
-			d.Next = nil
+			d.Action, d.Reason = ActionKeep, fmt.Sprintf("an earlier %s failed (%s) → fix the cause, then aw sweep --apply%s --retry %d", e.Kind, e.Detail, pushedFlag(e.Kind), e.ID)
+			d.Kept, d.Holders, d.Next = KeptStuck, nil, nil
 		}
 	}
 
@@ -170,18 +211,20 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 		pooledAt, err := time.Parse(time.RFC3339Nano, d.lane.Pooled)
 		switch {
 		case err != nil:
-			d.Action, d.Reason = ActionKeep, "its age in the pool is unknown, so it is kept"
+			d.Action, d.Reason, d.Kept = ActionKeep, "its age in the pool is unknown, so it is kept", KeptProtected
 		case retention > 0 && o.Now.Sub(pooledAt) > retention:
 			d.Action, d.Reason = ActionDestroy, fmt.Sprintf("in the pool for more than %s ([lanes] retention)", retention)
 		case pooled >= m.Cfg.Lanes.Pool:
 			d.Action, d.Reason = ActionDestroy, fmt.Sprintf("the pool already has %d lanes ([lanes] pool)", m.Cfg.Lanes.Pool)
 		default:
-			d.Action, d.Reason = ActionPooled, "warm, ready to be claimed"
 			pooled++
+			d.Action, d.Reason = ActionPooled, fmt.Sprintf("recycled: its branches and work are removed; kept on disk as a warm lane, ready to be claimed (pool %d of %d)", pooled, m.Cfg.Lanes.Pool)
 		}
 	}
 	for _, d := range rep.Lanes {
-		if d.Action == ActionRecycle && pooled >= m.Cfg.Lanes.Pool {
+		if d.Action == ActionRecycle && d.partial {
+			d.Action, d.Reason = ActionDestroy, d.Reason+"; an earlier removal already took some of its worktrees, so its removal is finished"
+		} else if d.Action == ActionRecycle && pooled >= m.Cfg.Lanes.Pool {
 			d.Action, d.Reason = ActionDestroy, d.Reason+"; the pool is full ([lanes] pool), so it is removed"
 		} else if d.Action == ActionRecycle {
 			pooled++
@@ -197,14 +240,14 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 		return rep, nil
 	}
 	for _, d := range rep.Lanes {
-		if d.Action != ActionRecycle && d.Action != ActionDestroy {
+		if d.Action != ActionRecycle && d.Action != ActionDestroy && (d.Action != ActionReclaim || !o.Pushed) {
 			continue
 		}
 		if retryLane != 0 && d.Number != retryLane {
 			d.Result = "skipped" // --retry acts on its own lane only
 			continue
 		}
-		if err := m.apply(ctx, d, o); err != nil {
+		if err := m.applyTelling(ctx, d, o); err != nil {
 			d.Result, d.Error = "failed", err.Error()
 		}
 	}
@@ -247,16 +290,22 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 	// A reason to keep the lane that is not about its repositories still leaves their proof to be
 	// worked out and reported, without asking the forge: it would not change the decision.
 	var held string
-	keep := func(format string, args ...any) {
-		d.Action, d.Reason = ActionKeep, fmt.Sprintf(format, args...)
+	var holders []state.Session
+	keep := func(kind, format string, args ...any) {
+		d.Action, d.Reason, d.Kept = ActionKeep, fmt.Sprintf(format, args...), kind
 		if held != "" {
-			d.Reason, d.Next = held, nil
+			d.Reason, d.Next, d.Kept = held, nil, KeptHeld
+			if len(holders) > 0 {
+				d.Holders = describeHolders(holders, d.lanePaths(m))
+				d.Next = endSteps(d.Holders)
+				d.Reason = attachedLine(d.Holders)
+			}
 		}
 	}
 	l := d.lane
 	switch l.State {
 	case state.LaneClaiming, state.LaneSettingUp:
-		keep("it is being set up")
+		keep(KeptHeld, "it is being set up")
 		return // its worktrees may not exist yet
 	case state.LaneIncomplete:
 		held = "its setup is incomplete"
@@ -266,9 +315,14 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 	if held == "" && l.Number == caller {
 		held = "this command runs in it"
 	}
-	for _, s := range sessions {
-		if held == "" && s.Holds(l) {
-			held = fmt.Sprintf("session %s (%s) is attached", s.HarnessSession, s.Harness)
+	if held == "" {
+		for _, s := range sessions {
+			if s.Holds(l) {
+				holders = append(holders, s)
+			}
+		}
+		if len(holders) > 0 {
+			held = "held" // worded by keep, once the holders are described
 		}
 	}
 	// An open note is work the lane's agent left outside it, which no merge proves done.
@@ -277,30 +331,38 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 	}
 	root := m.Root(l.Number)
 	if info, err := os.Lstat(root); err != nil {
-		keep("its directory %s cannot be read: %v", root, err)
+		keep(KeptProtected, "its directory %s cannot be read: %v", root, err)
 		return
 	} else if info.Mode()&os.ModeSymlink != 0 {
-		keep("its directory %s is a symlink, not the lane aw made", root)
+		keep(KeptProtected, "its directory %s is a symlink, not the lane aw made", root)
 		return
 	}
 	if data, err := os.ReadFile(filepath.Join(root, ".aw", "owner")); err != nil || strings.TrimSpace(string(data)) != m.WS.Owner {
-		keep("its lane marker (.aw/owner) does not name this owner checkout")
+		keep(KeptProtected, "its lane marker (.aw/owner) does not name this owner checkout")
 		return
 	}
 	stored, err := state.LaneRepos(m.Store.DB(), l.Number)
 	if err != nil || len(stored) == 0 {
-		keep("its repositories cannot be read from the state")
+		keep(KeptProtected, "its repositories cannot be read from the state")
 		return
 	}
 	d.stored = stored
 	var reasons []string
+	stale := false // a repository's proof is from a fetch older than freshFetch
 	for _, r := range stored {
 		owner := filepath.Join(m.WS.Owner, m.relOf(r))
 		if locked, err := worktreeLocked(ctx, owner, r.Path); err != nil || locked {
-			keep("%s's worktree is locked (git worktree lock), or its lock cannot be read", repoLabel(r))
+			keep(KeptProtected, "%s's worktree is locked (git worktree lock), or its lock cannot be read", repoLabel(r))
 			return
 		}
-		ev := evidence.Check(ctx, r.Path, r.BaseRef, m.evidenceOptions(r))
+		var ev evidence.Repo
+		if _, err := os.Lstat(r.Path); errors.Is(err, fs.ErrNotExist) {
+			// Already removed by an earlier removal that did not finish: what is left is its branch.
+			ev = evidence.CheckRemoved(ctx, owner, r.Path, r.Branch, r.BaseRef)
+			d.partial = true
+		} else {
+			ev = evidence.Check(ctx, r.Path, r.BaseRef, m.evidenceOptions(r))
+		}
 		if held == "" && !ev.Unknown && ev.Clean && ev.Proof == "" {
 			m.forgeProof(ctx, owner, r, &ev)
 		}
@@ -309,18 +371,40 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 		case ev.Unknown && held != "":
 			continue // kept anyway; the other repositories' proof is still worth showing
 		case ev.Unknown:
-			keep("%s: %s, so it is protected", repoLabel(r), ev.Reason)
+			keep(KeptProtected, "%s: %s, so it is protected", repoLabel(r), ev.Reason)
 			return
 		case !ev.Clean:
 			reasons = append(reasons, repoLabel(r)+": "+ev.Dirty)
 			d.Next = append(d.Next, cleanStep(r, ev))
 		case ev.Proof == "":
+			if note := m.fetchNote(owner, r.BaseRef, &ev); note != "" {
+				ev.Reason += note
+				stale = true
+			}
+			d.Repos[len(d.Repos)-1] = ev
 			reasons = append(reasons, repoLabel(r)+": "+ev.Reason)
 			d.Next = append(d.Next, fmt.Sprintf("%s: merge its work (aw changeset opens the merge requests), or aw resume %s to keep working on it", repoLabel(r), l.Name))
 		}
 	}
+	if stale {
+		// The proof is only as fresh as the last fetch: work merged since is not seen until then.
+		d.Next = append([]string{"aw pull fetches origin first: work merged since the last fetch is then proven merged"}, d.Next...)
+	}
 	if held != "" {
-		keep("%s", held)
+		keep(KeptHeld, "%s", held)
+		if len(holders) > 0 && allProven(d.Repos, stored) {
+			// Only the sessions stand in the way: say so, and when it will go (#126).
+			them := "that session ends"
+			if len(holders) > 1 {
+				them = "they end"
+			}
+			d.Reason += "; every repository is clean and proven merged, so it will be recycled once " + them
+		}
+		return
+	}
+	if pushed, ok := inReview(d.Repos, d.stored); ok && len(reasons) > 0 {
+		d.Action, d.Reason = ActionReclaim, "pushed and in review: "+strings.Join(pushed, "; ")
+		d.Next = []string{fmt.Sprintf("aw sweep --pushed --apply %s removes it: its branches are archived under %s%s first, and its lane data is dropped", l.Name, ArchivePrefix, l.Name)}
 		return
 	}
 	if len(reasons) > 0 {
@@ -328,11 +412,211 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 		if state.HandedOff(m.Store.DB(), l.Number, l.Generation) {
 			prefix = "ready for review, but "
 		}
-		keep("%s%s", prefix, strings.Join(reasons, "; "))
+		keep(KeptUnmerged, "%s%s", prefix, strings.Join(reasons, "; "))
 		return
 	}
 	d.Action, d.Reason = ActionRecycle, "every repository is clean and proven merged"
 }
+
+// freshFetch is how old origin's refs in a repository may be before sweep says that a lane it
+// keeps as not proven merged may be merged already (#127). aw never fetches on a read.
+const freshFetch = time.Hour
+
+// fetchNote says, for a repository not proven merged against a remote-tracking base, when that base
+// was last fetched, when that is longer ago than freshFetch, and records it in ev. It is "" when the
+// base is local, the fetch is recent, or the time cannot be read.
+func (m *Manager) fetchNote(owner, baseRef string, ev *evidence.Repo) string {
+	if !strings.HasPrefix(baseRef, "refs/remotes/") {
+		return ""
+	}
+	at := fetchedAt(owner, baseRef)
+	if at.IsZero() {
+		return ""
+	}
+	ev.LastFetch = at.UTC().Format(time.RFC3339)
+	since := time.Since(at)
+	if since <= freshFetch {
+		return ""
+	}
+	return fmt.Sprintf("; %s was last fetched %s ago, so a merge since then is not seen → aw pull", strings.TrimPrefix(baseRef, "refs/remotes/"), age(since))
+}
+
+// allProven reports whether every repository of a lane is clean and proven merged.
+func allProven(repos []evidence.Repo, stored []state.LaneRepo) bool {
+	if len(repos) != len(stored) {
+		return false
+	}
+	for _, ev := range repos {
+		if ev.Unknown || !ev.Clean || ev.Proof == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// attachedLine names every session that holds a lane, and which of them are idle shells.
+func attachedLine(holders []Holder) string {
+	names := make([]string, len(holders))
+	for i, h := range holders {
+		idle := ""
+		if h.Idle != "" {
+			idle = ", idle"
+		}
+		names[i] = fmt.Sprintf("%s (%s%s)", h.Session, h.Harness, idle)
+	}
+	if len(holders) == 1 {
+		return "session " + names[0] + " is attached"
+	}
+	return fmt.Sprintf("%d sessions are attached: %s", len(holders), strings.Join(names, ", "))
+}
+
+// lanePaths are the directories that are inside the lane: its root and each repository's worktree.
+func (d *Decision) lanePaths(m *Manager) []string {
+	paths := []string{m.Root(d.lane.Number)}
+	for _, r := range d.stored {
+		paths = append(paths, r.Path)
+	}
+	return paths
+}
+
+// describeHolders gives each holding session's process and terminal, for finding it, and says when
+// a shell holds the lane though its directory has left it.
+func describeHolders(holders []state.Session, lanePaths []string) []Holder {
+	out := make([]Holder, len(holders))
+	for i, h := range holders {
+		out[i] = Holder{Session: h.HarnessSession, Harness: h.Harness, PID: h.PID}
+		if t, err := time.Parse(time.RFC3339Nano, h.Started); err == nil {
+			out[i].Since = t.UTC().Format(time.RFC3339)
+		}
+		if h.PID <= 0 {
+			continue
+		}
+		out[i].TTY = ttyOf(h.PID)
+		if h.Harness == "shell" {
+			if cwd := cwdOf(h.PID); cwd != "" && !inside(cwd, lanePaths) {
+				out[i].Idle = "its directory is no longer in the lane (it is in " + cwd + ")"
+			}
+		}
+	}
+	return out
+}
+
+// inside reports whether dir is one of paths or below one of them.
+func inside(dir string, paths []string) bool {
+	for _, p := range paths {
+		if rel, err := filepath.Rel(realPath(p), realPath(dir)); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
+}
+
+// endSteps say, for each holding session, how to end it or let the lane go.
+func endSteps(holders []Holder) []string {
+	var steps []string
+	for _, h := range holders {
+		where := ""
+		switch {
+		case h.PID > 0 && h.TTY != "":
+			where = fmt.Sprintf(", pid %d on %s", h.PID, h.TTY)
+		case h.PID > 0:
+			where = fmt.Sprintf(", pid %d", h.PID)
+		}
+		how := "end it, or run aw detach in it"
+		switch {
+		case h.Idle != "":
+			since := ""
+			if t, err := time.Parse(time.RFC3339, h.Since); err == nil {
+				since = " since " + t.Local().Format("Jan 2")
+			}
+			how = fmt.Sprintf("an idle shell that has held the lane%s, but %s → exit that shell to release it", since, h.Idle)
+		case h.Harness == "shell":
+			how = "exit that shell, or run aw detach in it"
+		}
+		steps = append(steps, fmt.Sprintf("session %s (%s%s): %s", h.Session, h.Harness, where, how))
+	}
+	return steps
+}
+
+// cwdOf is a process's working directory, or "" when it cannot be read.
+func cwdOf(pid int) string {
+	if runtime.GOOS == "linux" {
+		dir, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
+		if err != nil {
+			return ""
+		}
+		return dir
+	}
+	out, err := exec.Command("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn").Output()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if dir, ok := strings.CutPrefix(line, "n"); ok && filepath.IsAbs(dir) {
+			return dir
+		}
+	}
+	return ""
+}
+
+// ttyOf is the terminal a process runs on, such as ttys003 or pts/2, or "" when it has none or it
+// cannot be read. ps reports it the same way on Linux and macOS.
+func ttyOf(pid int) string {
+	out, err := exec.Command("ps", "-o", "tty=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return ""
+	}
+	tty := strings.TrimSpace(string(out))
+	if tty == "" || tty == "?" || tty == "??" || strings.ContainsFunc(tty, func(r rune) bool { return r < ' ' }) {
+		return ""
+	}
+	return tty
+}
+
+// inReview reports whether a lane whose repositories are all clean can be reclaimed: each one is
+// proven merged, or the forge reports an open change whose head is exactly the repository's head,
+// and at least one is in such a change. It says, for each change, where the work is.
+func inReview(repos []evidence.Repo, stored []state.LaneRepo) ([]string, bool) {
+	if len(repos) != len(stored) {
+		return nil, false
+	}
+	var pushed []string
+	for i, ev := range repos {
+		switch {
+		case ev.Unknown || !ev.Clean:
+			return nil, false
+		case ev.Proof != "":
+			continue
+		}
+		ch, _ := ev.Forge.(*forge.Change)
+		if ch == nil || ch.Availability != forge.Verified || ch.State != "opened" || ch.SourceHead != ev.Head || ev.Head == "" {
+			return nil, false
+		}
+		draft := ""
+		if ch.Draft {
+			draft = "draft "
+		}
+		pushed = append(pushed, fmt.Sprintf("%s: %schange !%d is open at %s", repoLabel(stored[i]), draft, ch.IID, short(ev.Head)))
+	}
+	return pushed, len(pushed) > 0
+}
+
+// pushedFlag is the flag a sweep needs to carry out an action again.
+func pushedFlag(action string) string {
+	if action == ActionReclaim {
+		return " --pushed"
+	}
+	return ""
+}
+
+func short(sha string) string { return sha[:min(len(sha), 12)] }
 
 // cleanStep says how to make a repository clean enough to recycle.
 func cleanStep(r state.LaneRepo, ev evidence.Repo) string {
@@ -461,6 +745,31 @@ func sameFile(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(ia, ib)
 }
 
+// applyTelling is apply, telling Progress which lane it works on and each step it takes, so that a
+// long --apply never looks like a hang (#125).
+func (m *Manager) applyTelling(ctx context.Context, d *Decision, o SweepOptions) error {
+	prev := m.Progress
+	if prev == nil {
+		return m.apply(ctx, d, o)
+	}
+	label := fmt.Sprintf("%s %s", d.Dir, laneName(d.lane))
+	m.Progress = func(line string) { prev(label + ": " + line) }
+	defer func() { m.Progress = prev }()
+	verb := map[string]string{ActionRecycle: "recycling it", ActionDestroy: "removing it", ActionReclaim: "archiving its branches and removing it"}[d.Action]
+	if verb != "" {
+		m.say("%s", verb)
+	}
+	return m.apply(ctx, d, o)
+}
+
+// laneName is a lane's name for progress lines, or "(pool)" for a warm lane.
+func laneName(l state.Lane) string {
+	if l.Name == "" {
+		return "(pool)"
+	}
+	return l.Name
+}
+
 // apply carries out one decision, re-checking first, and journals it.
 func (m *Manager) apply(ctx context.Context, d *Decision, o SweepOptions) error {
 	if d.lane.State != state.LanePool {
@@ -472,7 +781,11 @@ func (m *Manager) apply(ctx context.Context, d *Decision, o SweepOptions) error 
 		}
 		current, _ := state.Sessions(m.Store.DB())
 		m.decide(ctx, recheck, current, o.Caller)
-		if recheck.Action != ActionRecycle || recheck.fingerprint() != before {
+		want := ActionRecycle // a lane removed for a full pool was decided recyclable
+		if d.Action == ActionReclaim {
+			want = ActionReclaim
+		}
+		if recheck.Action != want || recheck.fingerprint() != before {
 			d.Result, d.Reason = "skipped", "it changed since it was checked: "+recheck.Reason
 			return nil
 		}
@@ -496,7 +809,7 @@ func (m *Manager) apply(ctx context.Context, d *Decision, o SweepOptions) error 
 	if d.Action == ActionRecycle {
 		err = m.recycle(ctx, d)
 	} else {
-		err = m.destroy(ctx, d.lane, d.stored, false)
+		err = m.destroy(ctx, d.lane, d.stored, false, false)
 	}
 	status, detail := state.JournalDone, ""
 	if err != nil {
@@ -508,7 +821,7 @@ func (m *Manager) apply(ctx context.Context, d *Decision, o SweepOptions) error 
 	if err == nil {
 		d.Result = "done"
 	} else {
-		err = fmt.Errorf("%w → fix the cause, then aw sweep --apply --retry %d", err, jid)
+		err = fmt.Errorf("%w → fix the cause, then aw sweep --apply%s --retry %d", err, pushedFlag(d.Action), jid)
 	}
 	return err
 }
@@ -535,24 +848,31 @@ func (m *Manager) recycle(ctx context.Context, d *Decision) error {
 		ev := d.Repos[i]
 		// The post-checkout hook is a setup step of the next lane, which honours post_checkout.
 		g := run.In(r.Path, noHooks...)
-		removeMaterialized(r.Path) // a copy that replaced a tracked file must not travel to the base
 		failed := func(err error) error {
 			if len(done) == 0 {
 				return fmt.Errorf("%s: %w", repoLabel(r), err)
 			}
 			return fmt.Errorf("%s: %w (already reset: %s; a retry continues from here)", repoLabel(r), err, strings.Join(done, ", "))
 		}
-		if _, err := g.Run(ctx, "switch", "--quiet", "--detach", ev.Base); err != nil {
-			return failed(err)
-		}
-		// Proven by anything but ancestry, the commits themselves are not in the base, though
-		// their changes are: the tip is archived first, so that its history is not lost either.
-		if r.Branch != "" && ev.Proof != evidence.Ancestor {
-			if err := archiveTip(ctx, g, d.lane.Name, ev.Head, time.Now()); err != nil {
-				return failed(err)
+		// Each repository says it is being reset, and a slow one that it still is (#125).
+		m.say("%s: resetting it to its base", repoLabel(r))
+		stop := Beat(m.Progress, repoLabel(r)+": still resetting it to its base")
+		err := func() error {
+			removeMaterialized(r.Path) // a copy that replaced a tracked file must not travel to the base
+			if _, err := g.Run(ctx, "switch", "--quiet", "--detach", ev.Base); err != nil {
+				return err
 			}
-		}
-		if err := deleteBranch(ctx, g, r.Branch, ev); err != nil {
+			// Proven by anything but ancestry, the commits themselves are not in the base, though
+			// their changes are: the tip is archived first, so that its history is not lost either.
+			if r.Branch != "" && ev.Proof != evidence.Ancestor {
+				if err := archiveTip(ctx, g, d.lane.Name, ev.Head, time.Now()); err != nil {
+					return err
+				}
+			}
+			return deleteBranch(ctx, g, r.Branch, ev)
+		}()
+		stop()
+		if err != nil {
 			return failed(err)
 		}
 		repos[i].Branch, repos[i].BaseSHA = "", ev.Base
@@ -574,8 +894,8 @@ func (m *Manager) recycle(ctx context.Context, d *Decision) error {
 	})
 }
 
-// deleteBranch deletes a proven-merged lane branch: with -d when Git itself sees it merged, and
-// with -D only when it still points at the head that was proven.
+// deleteBranch deletes a proven-merged lane branch, only while it still points at the head that
+// was proven.
 func deleteBranch(ctx context.Context, g run.Git, branch string, ev evidence.Repo) error {
 	if branch == "" {
 		return nil
@@ -587,17 +907,26 @@ func deleteBranch(ctx context.Context, g run.Git, branch string, ev evidence.Rep
 	if head != ev.Head {
 		return fmt.Errorf("branch %s moved to %s after it was proven merged at %s; it was kept", branch, head[:12], ev.Head[:12])
 	}
-	flag := "-d"
-	if ev.Proof != evidence.Ancestor {
-		flag = "-D"
+	return dropBranch(ctx, g, branch, head)
+}
+
+// dropBranch deletes a lane branch that aw has proven merged (or archived) at head. aw's proof is
+// against the lane's base, so Git's own check is not asked: git branch -d judges "merged" against
+// the current HEAD or the branch's upstream, and the owner checkout may be on any branch (#112).
+// The ref is deleted only if it still points at head, so commits made since are never lost, and
+// the branch's configuration (its upstream) goes with it, as git branch -D would.
+func dropBranch(ctx context.Context, g run.Git, branch, head string) error {
+	if _, err := g.Run(ctx, "update-ref", "-d", "refs/heads/"+branch, head); err != nil {
+		return err
 	}
-	_, err = g.Run(ctx, "branch", flag, branch)
-	return err
+	_, _ = g.Run(ctx, "config", "--remove-section", "branch."+branch) // fails only when there is none
+	return nil
 }
 
 // destroy removes a lane: its project worktrees, then the lane root, then its record. Nothing is
-// forced: a worktree Git will not remove keeps the lane, and the journal says so.
-func (m *Manager) destroy(ctx context.Context, l state.Lane, stored []state.LaneRepo, archived bool) error {
+// forced unless force says the human chose to lose uncommitted work (aw discard --force): otherwise
+// a worktree Git will not remove keeps the lane, and the journal says so.
+func (m *Manager) destroy(ctx context.Context, l state.Lane, stored []state.LaneRepo, archived, force bool) error {
 	if stored == nil {
 		var err error
 		if stored, err = state.LaneRepos(m.Store.DB(), l.Number); err != nil {
@@ -631,7 +960,11 @@ func (m *Manager) destroy(ctx context.Context, l state.Lane, stored []state.Lane
 			}
 			removeMaterialized(r.Path)
 			if err := step(repoLabel(r)+": removing its worktree", func() error {
-				_, err := worktreeGit(ctx, g, "", "worktree", "remove", r.Path)
+				args := []string{"worktree", "remove", r.Path}
+				if force {
+					args = []string{"worktree", "remove", "--force", r.Path} // aw discard --force: the human chose to lose uncommitted work
+				}
+				_, err := worktreeGit(ctx, g, "", args...)
 				return err
 			}); err != nil {
 				return err
@@ -640,18 +973,22 @@ func (m *Manager) destroy(ctx context.Context, l state.Lane, stored []state.Lane
 			return err
 		}
 		if r.Branch != "" {
+			tip, _ := g.Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+r.Branch)
+			if err := releaseBackups(ctx, g, l.Name, r.BaseRef, tip, time.Now()); err != nil {
+				return err
+			}
 			if head, err := g.Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+r.Branch); err == nil {
-				flag := "-d"
-				if archived {
-					flag = "-D" // its head is under refs/aw/archive
-				} else if ok, _ := g.OK(ctx, "merge-base", "--is-ancestor", head, r.BaseRef); !ok {
-					// Proven by patch, content or the forge: archived first, as a recycle does.
-					if err := archiveTip(ctx, g, l.Name, head, time.Now()); err != nil {
-						return err
+				// Archived, its head is under refs/aw/archive. Otherwise it was proven merged into
+				// its base: by ancestry, or by patch, content or the forge, which archive it first, as
+				// a recycle does.
+				if !archived {
+					if ok, _ := g.OK(ctx, "merge-base", "--is-ancestor", head, r.BaseRef); !ok {
+						if err := archiveTip(ctx, g, l.Name, head, time.Now()); err != nil {
+							return err
+						}
 					}
-					flag = "-D"
 				}
-				if _, err := g.Run(ctx, "branch", flag, r.Branch); err != nil {
+				if err := dropBranch(ctx, g, r.Branch, head); err != nil {
 					return err
 				}
 			}
