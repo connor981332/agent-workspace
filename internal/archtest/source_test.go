@@ -225,59 +225,6 @@ func calls(match func(*ast.CallExpr) bool) finder {
 	}
 }
 
-// compositeLiterals finds composite literals of pkg.typ (or typ, inside the package itself when
-// local is true), including through &.
-func compositeLiterals(pkg, typ string, local bool) finder {
-	return func(s sourceFile) []token.Pos {
-		var out []token.Pos
-		ast.Inspect(s.file, func(n ast.Node) bool {
-			if cl, ok := n.(*ast.CompositeLit); ok && isTypeName(cl.Type, pkg, typ, local) {
-				out = append(out, cl.Pos())
-			}
-			return true
-		})
-		return out
-	}
-}
-
-// assignments finds assignments to a field or variable named sel on any receiver (x.sel = …), or to
-// pkg.sel when pkg is not "".
-func assignments(pkg, sel string) finder {
-	return func(s sourceFile) []token.Pos {
-		var out []token.Pos
-		ast.Inspect(s.file, func(n ast.Node) bool {
-			as, ok := n.(*ast.AssignStmt)
-			if !ok {
-				return true
-			}
-			for _, l := range as.Lhs {
-				se, ok := l.(*ast.SelectorExpr)
-				if !ok || se.Sel.Name != sel {
-					continue
-				}
-				if pkg == "" {
-					out = append(out, l.Pos())
-				} else if id, ok := se.X.(*ast.Ident); ok && id.Name == pkg {
-					out = append(out, l.Pos())
-				}
-			}
-			return true
-		})
-		return out
-	}
-}
-
-func isTypeName(e ast.Expr, pkg, typ string, local bool) bool {
-	switch x := e.(type) {
-	case *ast.SelectorExpr:
-		id, ok := x.X.(*ast.Ident)
-		return ok && id.Name == pkg && x.Sel.Name == typ
-	case *ast.Ident:
-		return local && x.Name == typ
-	}
-	return false
-}
-
 // isCall reports whether c calls pkg.name.
 func isCall(c *ast.CallExpr, pkg, name string) bool {
 	se, ok := c.Fun.(*ast.SelectorExpr)
