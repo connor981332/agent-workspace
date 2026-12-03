@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -84,8 +85,9 @@ func run(t *testing.T, s Scope, cwd string, cases []tcase) {
 		cmd := strings.NewReplacer("{owner}", shell.Quote(s.Owner), "{lane}", shell.Quote(s.LaneRoot)).Replace(tc.cmd)
 		d := Decide(s, Call{Tool: Shell, Cwd: cwd, Command: cmd})
 		if d.Verdict != tc.want || (tc.rule != "" && d.Rule != tc.rule) {
-			t.Errorf("%s\n\tgot %s (%s: %s), want %s %s", cmd, d.Verdict, d.Rule, d.Message, tc.want, tc.rule)
+			t.Errorf("%s\n\tgot %s (%s: %s), want %s %s", cmd, d.Verdict, d.Rule, d.Message(), tc.want, tc.rule)
 		}
+		checkProtects(t, cmd, d)
 	}
 }
 
@@ -242,7 +244,7 @@ func TestUnattached(t *testing.T) {
 		{"ls $(touch x)", Deny, "attach"},
 		{"git branch new-thing", Deny, "attach"},
 	})
-	if d := Decide(s, Call{Tool: Write, Cwd: f.owner, Paths: []string{"x.go"}}); d.Verdict != Deny || !strings.Contains(d.Message, "bin/aw attach") || !strings.Contains(d.Message, "aw pair") {
+	if d := Decide(s, Call{Tool: Write, Cwd: f.owner, Paths: []string{"x.go"}}); d.Verdict != Deny || !strings.Contains(d.Message(), "bin/aw attach") || !strings.Contains(d.Message(), "aw pair") {
 		t.Errorf("an unattached write: %v", d)
 	}
 	if d := Decide(s, Call{Tool: Read, Cwd: f.owner, Paths: []string{"AGENTS.md"}}); d.Verdict != Allow {
@@ -393,8 +395,8 @@ func TestDenyMessagesQuotePaths(t *testing.T) {
 	f := newFixture(t)
 	s := f.scope(Lane)
 	d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "touch " + shell.Quote(f.owner+"/AGENTS.md")})
-	if d.Verdict != Deny || !strings.Contains(d.Message, shell.Quote(f.owner+"/AGENTS.md")) {
-		t.Errorf("the message does not quote the path: %s", d.Message)
+	if d.Verdict != Deny || !strings.Contains(d.Message(), shell.Quote(f.owner+"/AGENTS.md")) {
+		t.Errorf("the message does not quote the path: %s", d.Message())
 	}
 }
 
@@ -446,7 +448,7 @@ func TestTeamGuards(t *testing.T) {
 		"echo x > \"$OUT\"":              Deny, // it could be the guarded file
 	} {
 		if d := Decide(pair, Call{Tool: Shell, Cwd: f.owner, Command: cmd}); d.Verdict != want {
-			t.Errorf("%s: got %v (%s), want %v", cmd, d.Verdict, d.Message, want)
+			t.Errorf("%s: got %v (%s), want %v", cmd, d.Verdict, d.Message(), want)
 		}
 	}
 	lane := Scope{Role: Lane, Owner: f.owner, Home: f.home, LaneRoot: f.lane, LaneName: "x", Guards: guards, Safeguards: allSafeguards,
@@ -527,13 +529,13 @@ func TestUnattachedClassification(t *testing.T) {
 		want Verdict
 	}{{filepath.Join(f.home, "vault", "note.md"), Allow}, {filepath.Join(f.owner, "note.md"), Deny}} {
 		if d := Decide(s, Call{Tool: Write, Cwd: f.owner, Paths: []string{c.path}}); d.Verdict != c.want {
-			t.Errorf("write %s: got %s (%s)", c.path, d.Verdict, d.Message)
+			t.Errorf("write %s: got %s (%s)", c.path, d.Verdict, d.Message())
 		}
 	}
 	// A harness that cannot ask gets the refusal, which names the fix.
 	s.AskSupported = false
-	if d := Decide(s, Call{Tool: Shell, Cwd: f.owner, Command: "npm test"}); d.Verdict != Deny || !strings.Contains(d.Message, "bin/aw attach") {
-		t.Errorf("no ask: got %s (%s)", d.Verdict, d.Message)
+	if d := Decide(s, Call{Tool: Shell, Cwd: f.owner, Command: "npm test"}); d.Verdict != Deny || !strings.Contains(d.Message(), "bin/aw attach") {
+		t.Errorf("no ask: got %s (%s)", d.Verdict, d.Message())
 	}
 }
 
@@ -570,8 +572,8 @@ func TestLaneNewBranchRefusedBeforeGitRuns(t *testing.T) {
 		{"git branch -a", Allow, ""},
 	})
 	d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "git branch -m team/KEY-1"})
-	if !strings.Contains(d.Message, "bin/aw push --as <name>") || !strings.Contains(d.Message, "aw/own") {
-		t.Errorf("the refusal does not give the push form: %s", d.Message)
+	if !strings.Contains(d.Message(), "bin/aw push --as <name>") || !strings.Contains(d.Message(), "aw/own") {
+		t.Errorf("the refusal does not give the push form: %s", d.Message())
 	}
 	s = f.scope(Pair)
 	run(t, s, f.owner, []tcase{{"git switch -c other", Allow, ""}})
@@ -599,11 +601,11 @@ func TestMergeByNumberExplainsWhyItAsks(t *testing.T) {
 	s := f.scope(Lane)
 	s.AskSupported, s.Publication = true, []string{"merge"}
 	d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "glab mr merge 132 --yes"})
-	if d.Verdict != Deny || !strings.Contains(d.Message, "with no number") || !strings.Contains(d.Message, "ask the human") {
-		t.Errorf("got %s: %s", d.Verdict, d.Message)
+	if d.Verdict != Deny || !strings.Contains(d.Message(), "with no number") || !strings.Contains(d.Message(), "ask the human") {
+		t.Errorf("got %s: %s", d.Verdict, d.Message())
 	}
 	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "glab mr merge --auto-merge --yes"}); d.Verdict != Allow {
-		t.Errorf("own merge request: got %s: %s", d.Verdict, d.Message)
+		t.Errorf("own merge request: got %s: %s", d.Verdict, d.Message())
 	}
 }
 
@@ -614,14 +616,14 @@ func TestUnreadableCommandsOnlyMatterToARuleInForce(t *testing.T) {
 	const broken = "echo $("
 	call := Call{Tool: Shell, Cwd: f.owner, Command: broken}
 	if d := Decide(pair, call); d.Verdict != Allow {
-		t.Errorf("a pair session with no safeguards: %v %s", d.Verdict, d.Message)
+		t.Errorf("a pair session with no safeguards: %v %s", d.Verdict, d.Message())
 	}
 	if d := Decide(un, call); d.Verdict != Ask {
-		t.Errorf("an unattached session: %v %s", d.Verdict, d.Message)
+		t.Errorf("an unattached session: %v %s", d.Verdict, d.Message())
 	}
 	pair.Safeguards = allSafeguards
 	if d := Decide(pair, call); d.Verdict != Deny {
-		t.Errorf("a pair session with safeguards on: %v %s", d.Verdict, d.Message)
+		t.Errorf("a pair session with safeguards on: %v %s", d.Verdict, d.Message())
 	}
 }
 
@@ -676,20 +678,20 @@ func TestFeedbackShapes(t *testing.T) {
 		{"git show $REV:src/../x", Deny, "boundary"},
 		{"cat $MB..origin/main", Deny, "boundary"}, // cat takes files
 	})
-	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "cat $X/y"}); !strings.Contains(d.Message, "reads /y as a path") {
-		t.Errorf("the refusal should say aw read the argument as a path: %s", d.Message)
+	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "cat $X/y"}); !strings.Contains(d.Message(), "reads /y as a path") {
+		t.Errorf("the refusal should say aw read the argument as a path: %s", d.Message())
 	}
 
 	// Item 13: a write aw cannot resolve names no single guard.
-	if d := teamGuardRule(s, shell.Command{Args: []shell.Word{{Text: "sed", Known: true}, {Text: "-i", Known: true}, {Known: false}}, Dir: shell.Dir{Logical: notes, Physical: notes, Known: true}}); d.Verdict != Deny || strings.Contains(d.Message, "generated") || !strings.Contains(d.Message, "cannot determine") {
-		t.Errorf("teamGuardRule on an unknown target: %s (%s)", d.Verdict, d.Message)
+	if d := teamGuardRule(s, shell.Command{Args: []shell.Word{{Text: "sed", Known: true}, {Text: "-i", Known: true}, {Known: false}}, Dir: shell.Dir{Logical: notes, Physical: notes, Known: true}}); d.Verdict != Deny || strings.Contains(d.Message(), "generated") || !strings.Contains(d.Message(), "cannot determine") {
+		t.Errorf("teamGuardRule on an unknown target: %s (%s)", d.Verdict, d.Message())
 	}
 	s.Safeguards = nil
 	p := f.scope(Pair)
 	p.Guards = s.Guards
 	d := Decide(p, Call{Tool: Shell, Cwd: f.owner, Command: "cd " + shell.Quote(notes) + " && sed -i -e s/a/b/ \"$f\""})
-	if d.Verdict != Deny || strings.Contains(d.Message, "generated") {
-		t.Errorf("an unknown write target: %s (%s)", d.Verdict, d.Message)
+	if d.Verdict != Deny || strings.Contains(d.Message(), "generated") {
+		t.Errorf("an unknown write target: %s (%s)", d.Verdict, d.Message())
 	}
 }
 
@@ -710,8 +712,8 @@ func TestOwnerCopyNote(t *testing.T) {
 	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "cat " + shell.Quote(lane)}); d.Note != "" {
 		t.Errorf("the lane's own copy: note %q", d.Note)
 	}
-	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "touch " + shell.Quote(owner)}); d.Verdict != Deny || !strings.Contains(d.Message, shell.Quote(lane)) {
-		t.Errorf("writing the owner's copy: %s (%s)", d.Verdict, d.Message)
+	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "touch " + shell.Quote(owner)}); d.Verdict != Deny || !strings.Contains(d.Message(), shell.Quote(lane)) {
+		t.Errorf("writing the owner's copy: %s (%s)", d.Verdict, d.Message())
 	}
 }
 
@@ -741,4 +743,39 @@ func TestAWForcePushAsks(t *testing.T) {
 	})
 	s.Safeguards = nil
 	run(t, s, f.lane, []tcase{{"bin/aw push --force-with-lease", Allow, ""}})
+}
+
+// checkProtects holds every refusal and question to AGENTS.md's rule that a message says what it
+// protects, and names a fix (plans/architecture.md, phase 1).
+func checkProtects(t *testing.T, what string, d Decision) {
+	t.Helper()
+	if d.Verdict == Allow {
+		return
+	}
+	if d.Problem.Protects == "" {
+		t.Errorf("%s: %s by rule %s says nothing about what it protects: %s", what, d.Verdict, d.Rule, d.Message())
+	}
+}
+
+// TestEveryRefusalSaysWhatItProtects covers decisions the case tables do not reach through run.
+func TestEveryRefusalSaysWhatItProtects(t *testing.T) {
+	f := newFixture(t)
+	for _, s := range []Scope{f.scope(Lane), f.scope(Unattached), f.scope(Pair)} {
+		for _, c := range []Call{
+			{Tool: Write, Cwd: f.owner, Paths: []string{"x.go"}},
+			{Tool: Write, Cwd: f.lane, Paths: []string{filepath.Join(f.owner, "AGENTS.md")}},
+			{Tool: Read, Cwd: f.lane, Paths: []string{filepath.Join(f.owner, "api", ".env")}},
+			{Tool: Shell, Cwd: "relative", Command: "ls"},
+			{Tool: Shell, Cwd: f.lane, Command: "eval \"$(cat x)\""},
+		} {
+			checkProtects(t, fmt.Sprintf("%v %v", c.Tool, c.Paths)+c.Command, Decide(s, c))
+		}
+	}
+	broken := f.scope(Lane)
+	broken.Broken = "workspace.toml:1: bad"
+	checkProtects(t, "broken configuration", Decide(broken, Call{Tool: Write, Cwd: f.lane, Paths: []string{"x"}}))
+	g := TeamGuard{Name: "schema", Paths: []string{"db/schema.rb"}, Message: "the schema is generated → run rails db:migrate"}
+	if p := g.problem(); p.What != "the schema is generated" || p.Fix != "run rails db:migrate (team guard schema)" || p.Protects == "" {
+		t.Errorf("team guard problem = %+v", p)
+	}
 }

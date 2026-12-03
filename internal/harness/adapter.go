@@ -213,11 +213,11 @@ func filePaths(in map[string]any) []string {
 func replyClaude(p Payload, d policy.Decision, stdout, stderr io.Writer) int {
 	switch d.Verdict {
 	case policy.Deny:
-		fmt.Fprintf(stderr, "aw: %s\n", d.Message)
+		fmt.Fprintf(stderr, "aw: %s\n", d.Message())
 		return Deny
 	case policy.Ask:
 		out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
-			"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "aw: " + d.Message,
+			"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "aw: " + d.Message(),
 		}})
 		fmt.Fprintln(stdout, string(out))
 	}
@@ -334,12 +334,12 @@ func normalizeGrok(m map[string]any, event string) (Payload, error) {
 func replyGrok(p Payload, d policy.Decision, stdout, stderr io.Writer) int {
 	switch d.Verdict {
 	case policy.Deny:
-		out, _ := json.Marshal(map[string]string{"decision": "deny", "reason": "aw: " + d.Message})
+		out, _ := json.Marshal(map[string]string{"decision": "deny", "reason": "aw: " + d.Message()})
 		fmt.Fprintln(stdout, string(out))
-		fmt.Fprintf(stderr, "aw: %s\n", d.Message)
+		fmt.Fprintf(stderr, "aw: %s\n", d.Message())
 		return Deny
 	case policy.Ask:
-		out, _ := json.Marshal(map[string]string{"decision": "ask", "reason": "aw: " + d.Message})
+		out, _ := json.Marshal(map[string]string{"decision": "ask", "reason": "aw: " + d.Message()})
 		fmt.Fprintln(stdout, string(out))
 	}
 	return Allow
@@ -420,7 +420,7 @@ func normalizeOpenCode(m map[string]any, event string) (Payload, error) {
 
 func replyPlain(p Payload, d policy.Decision, stdout, stderr io.Writer) int {
 	if d.Verdict != policy.Allow {
-		fmt.Fprintf(stderr, "aw: %s\n", d.Message)
+		fmt.Fprintf(stderr, "aw: %s\n", d.Message())
 		return Deny
 	}
 	return Allow

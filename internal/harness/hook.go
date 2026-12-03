@@ -102,7 +102,7 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 	switch {
 	case notes.session == 0:
 	case d.Verdict == policy.Ask:
-		_ = state.RecordSessionWaiting(notes.stateDir, notes.session, waitingText(d.Message))
+		_ = state.RecordSessionWaiting(notes.stateDir, notes.session, waitingText(d.Message()))
 	case notes.waiting != "":
 		_ = state.RecordSessionWaiting(notes.stateDir, notes.session, "")
 	}

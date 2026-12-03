@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -129,7 +130,7 @@ func (s Scope) notCheckedOut(abs string) string {
 // useRedirect refuses a path in a project the lane has not checked out, naming the command that
 // checks it out (the redirect tier).
 func (s Scope) useRedirect(project string) Decision {
-	return deny("not-checked-out", "project %s isn't checked out in lane %s yet, so it has no files there → run bin/aw use %s, which checks it out on the lane's branch, then try again", project, s.LaneName, project)
+	return deny("not-checked-out", problem.Errorf("project %s isn't checked out in lane %s yet, so it has no files there", project, s.LaneName).WithFix(fmt.Sprintf("run bin/aw use %s, which checks it out on the lane's branch, then try again", project)).Protecting("the lane's branch, which aw use checks the project out on"))
 }
 
 // safeguard reports whether the team turned on an optional group of rules.
@@ -161,25 +162,35 @@ func (v Verdict) String() string {
 	return [...]string{"allow", "deny", "ask"}[v]
 }
 
-// Decision is a verdict with the rule that made it and a message that names the fix. An allowed call
-// may carry a note for the agent, which a harness that can show one adds to the call.
+// Decision is a verdict with the rule that made it and, unless it allows, the problem: what is
+// refused, what that protects, and the fix. An allowed call may carry a note for the agent, which a
+// harness that can show one adds to the call.
 type Decision struct {
 	Verdict Verdict
 	Rule    string
-	Message string
+	Problem problem.Problem
 	Note    string
 }
 
+// Message is the problem as one line, as the harness shows it.
+func (d Decision) Message() string { return d.Problem.Text() }
+
 func allow() Decision { return Decision{Verdict: Allow} }
 
-func allowWith(note string) Decision { return Decision{Verdict: Allow, Note: note} }
+// allowWith allows the call with advice for the agent, stated as a problem with its fix.
+func allowWith(p *problem.Problem) Decision { return Decision{Verdict: Allow, Note: p.Text()} }
 
-func deny(rule, format string, args ...any) Decision {
-	return Decision{Verdict: Deny, Rule: rule, Message: fmt.Sprintf(format, args...)}
+// allowNotes allows the call with the notes other rules gave it, in order.
+func allowNotes(notes []string) Decision {
+	return Decision{Verdict: Allow, Note: strings.Join(notes, " ")}
 }
 
-func ask(rule, format string, args ...any) Decision {
-	return Decision{Verdict: Ask, Rule: rule, Message: fmt.Sprintf(format, args...)}
+func deny(rule string, p *problem.Problem) Decision {
+	return Decision{Verdict: Deny, Rule: rule, Problem: *p}
+}
+
+func ask(rule string, p *problem.Problem) Decision {
+	return Decision{Verdict: Ask, Rule: rule, Problem: *p}
 }
 
 // Decide runs the rules in order (architecture.md): path boundary, owner-only commands,
@@ -188,19 +199,21 @@ func ask(rule, format string, args ...any) Decision {
 func Decide(s Scope, c Call) (d Decision) {
 	defer func() {
 		if r := recover(); r != nil {
-			d = deny("error", "aw could not check this call (%v), so it is refused → report this to the workspace maintainer", r)
+			d = deny("error", problem.Errorf("aw could not check this call (%v), so it is refused", r).WithFix("report this to the workspace maintainer").Protecting("everything the guards protect, since this call could not be checked"))
 		}
 		if d.Verdict == Ask && !s.AskSupported {
 			// The guard tier asks the human in place; a harness that cannot ask refuses, and says so.
 			d.Verdict = Deny
-			d.Message += "; this harness cannot ask the human, so aw refuses it instead → ask the human in the conversation to run it themselves"
+			// The question's own fix (approve it) no longer applies; the text keeps it, then says why
+			// and gives the fix that does, as a second problem after the first.
+			d.Problem.Fix += "; this harness cannot ask the human, so aw refuses it instead" + problem.Arrow + "ask the human in the conversation to run it themselves"
 		}
 	}()
 	if s.Home == "" {
 		s.Home = homeOf()
 	}
 	if !filepath.IsAbs(c.Cwd) {
-		return deny("error", "the tool call has no absolute working directory, so it is refused")
+		return deny("error", problem.New("the tool call has no absolute working directory, so it is refused", "").Protecting("everything the guards protect, since this call could not be checked"))
 	}
 	s.Owner = shell.Resolve(s.Owner)
 	cwd := shell.Dir{Logical: filepath.Clean(c.Cwd), Physical: shell.Resolve(c.Cwd), Known: true}
@@ -223,21 +236,21 @@ func decideFiles(s Scope, c Call, cwd shell.Dir) Decision {
 		// relative path means the owner's copy rather than the lane's (the warn tier).
 		for _, p := range c.Paths {
 			if p != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "~") {
-				return allowWith(fmt.Sprintf("aw: this session belongs to lane %s, but it runs from the owner checkout, so %s is the owner's copy → for the lane's, use an absolute path inside it, %s", s.LaneName, shell.Quote(p), shell.Quote(s.LaneRoot)))
+				return allowWith(problem.Errorf("aw: this session belongs to lane %s, but it runs from the owner checkout, so %s is the owner's copy", s.LaneName, shell.Quote(p)).WithFix("for the lane's, use an absolute path inside it, " + shell.Quote(s.LaneRoot)))
 			}
 		}
 		if len(c.Paths) == 0 {
-			return allowWith(fmt.Sprintf("aw: this session belongs to lane %s, but it runs from the owner checkout, so a search without a path looks at the owner's files → pass a path inside the lane, %s", s.LaneName, shell.Quote(s.LaneRoot)))
+			return allowWith(problem.Errorf("aw: this session belongs to lane %s, but it runs from the owner checkout, so a search without a path looks at the owner's files", s.LaneName).WithFix("pass a path inside the lane, " + shell.Quote(s.LaneRoot)))
 		}
 	} else if s.fromOutsideLane(cwd.Physical) {
 		// A harness that keeps running from the owner checkout: a relative path would mean the
 		// owner's file, so paths must be absolute, and a search must say where.
 		if len(c.Paths) == 0 {
-			return deny("boundary", "this session belongs to lane %s, but it runs from the owner checkout → pass an explicit path inside the lane, %s", s.LaneName, shell.Quote(s.LaneRoot))
+			return deny("boundary", problem.Errorf("this session belongs to lane %s, but it runs from the owner checkout", s.LaneName).WithFix(fmt.Sprintf("pass an explicit path inside the lane, %s", shell.Quote(s.LaneRoot))).Protecting("the owner's and other lanes' work"))
 		}
 		for _, p := range c.Paths {
 			if !filepath.IsAbs(p) && !strings.HasPrefix(p, "~") {
-				return deny("boundary", "this session belongs to lane %s, but it runs from the owner checkout, so %s would mean the owner's file → use an absolute path inside the lane, %s", s.LaneName, shell.Quote(p), shell.Quote(s.LaneRoot))
+				return deny("boundary", problem.Errorf("this session belongs to lane %s, but it runs from the owner checkout, so %s would mean the owner's file", s.LaneName, shell.Quote(p)).WithFix(fmt.Sprintf("use an absolute path inside the lane, %s", shell.Quote(s.LaneRoot))).Protecting("the owner's and other lanes' work"))
 			}
 		}
 	}
@@ -266,9 +279,9 @@ func decideFiles(s Scope, c Call, cwd shell.Dir) Decision {
 				continue
 			}
 			if c.Tool == Write {
-				return ask("secrets", "%s is a secret file, the owner's, linked read-only into the lane, so the human decides → approve it if you asked for this change", shell.Quote(p))
+				return ask("secrets", problem.Errorf("%s is a secret file, the owner's, linked read-only into the lane, so the human decides", shell.Quote(p)).WithFix("approve it if you asked for this change").Protecting("the workspace's secrets"))
 			}
-			return ask("secrets", "%s is a secret file, which agents do not read unless the human says so → approve it if you asked for this; otherwise tools that need it read it themselves (aw run sets up the environment)", shell.Quote(p))
+			return ask("secrets", problem.Errorf("%s is a secret file, which agents do not read unless the human says so", shell.Quote(p)).WithFix("approve it if you asked for this; otherwise tools that need it read it themselves (aw run sets up the environment)").Protecting("the workspace's secrets"))
 		}
 		if c.Tool == Write {
 			if d := s.unattachedWrite(abs); d.Verdict != Allow {
@@ -279,17 +292,17 @@ func decideFiles(s Scope, c Call, cwd shell.Dir) Decision {
 			}
 		}
 	}
-	return allowWith(strings.Join(notes, " "))
+	return allowNotes(notes)
 }
 
 func decideShell(s Scope, src string, cwd shell.Dir) Decision {
 	p, err := shell.Parse(src, cwd, &shell.Env{Home: s.Home})
 	if err != nil {
 		if s.mustRead() {
-			return deny("parse", "%v, so it is refused → write it as plain commands, without the construct", err)
+			return deny("parse", problem.Errorf("%v, so it is refused", err).WithFix("write it as plain commands, without the construct").Protecting("everything the guards protect, since aw cannot read this command"))
 		}
 		if s.Role == Unattached {
-			return ask("attach", "%v, so aw cannot tell whether this changes the owner checkout, and the human decides → approve it if it only reads", err)
+			return ask("attach", problem.Errorf("%v, so aw cannot tell whether this changes the owner checkout, and the human decides", err).WithFix("approve it if it only reads").Protecting("the owner checkout, which belongs to the human"))
 		}
 		return allow()
 	}
@@ -319,7 +332,7 @@ func decideShell(s Scope, src string, cwd shell.Dir) Decision {
 	if len(asks) > 0 {
 		return asks[0]
 	}
-	return allowWith(strings.Join(notes, " "))
+	return allowNotes(notes)
 }
 
 // pairRules are the rules for a pair session: only those the team chose, the opt-in safeguards and
@@ -352,9 +365,9 @@ func (s Scope) boundary(abs, given string) Decision {
 	}
 	if within(abs, s.Owner) && !s.inLane(abs) {
 		if lane := s.laneCopy(abs); lane != "" {
-			return deny("boundary", "%s is outside lane %s: it is the owner checkout's copy, and a lane changes only its own → change this lane's copy, %s", shell.Quote(given), s.LaneName, shell.Quote(lane))
+			return deny("boundary", problem.Errorf("%s is outside lane %s: it is the owner checkout's copy, and a lane changes only its own", shell.Quote(given), s.LaneName).WithFix(fmt.Sprintf("change this lane's copy, %s", shell.Quote(lane))).Protecting("the owner's and other lanes' work"))
 		}
-		return deny("boundary", "%s is outside lane %s (it resolves to %s): that is the owner's or another lane's work, which this lane does not change → work inside the lane, under %s", shell.Quote(given), s.LaneName, shell.Quote(abs), shell.Quote(s.LaneRoot))
+		return deny("boundary", problem.Errorf("%s is outside lane %s (it resolves to %s): that is the owner's or another lane's work, which this lane does not change", shell.Quote(given), s.LaneName, shell.Quote(abs)).WithFix(fmt.Sprintf("work inside the lane, under %s", shell.Quote(s.LaneRoot))).Protecting("the owner's and other lanes' work"))
 	}
 	return allow()
 }
@@ -402,9 +415,9 @@ func (s Scope) attachHint() string {
 		pair = "aw pair --session " + shell.Quote(s.Session)
 	}
 	if s.PreviousLane != "" {
-		return `→ this session released its lane; run bin/aw attach ` + shell.Quote(s.PreviousLane) + ` to take it back, or bin/aw attach "<other work>" for a new one; or ask the human to make this a pair session by running ` + pair
+		return `this session released its lane; run bin/aw attach ` + shell.Quote(s.PreviousLane) + ` to take it back, or bin/aw attach "<other work>" for a new one; or ask the human to make this a pair session by running ` + pair
 	}
-	return `→ run bin/aw attach "<what you are working on>" to claim a lane, and work there; or ask the human to make this a pair session by running ` + pair
+	return `run bin/aw attach "<what you are working on>" to claim a lane, and work there; or ask the human to make this a pair session by running ` + pair
 }
 
 // unattachedWrite is the owner checkout's rule, so a file elsewhere on the machine is not its concern.
@@ -412,5 +425,5 @@ func (s Scope) unattachedWrite(abs string) Decision {
 	if s.Role != Unattached || !within(abs, s.Owner) {
 		return allow()
 	}
-	return deny("attach", "this session is not attached to a lane, and the owner checkout belongs to the human %s", s.attachHint())
+	return deny("attach", problem.New("this session is not attached to a lane, and the owner checkout belongs to the human", s.attachHint()).Protecting("the owner checkout, which belongs to the human"))
 }

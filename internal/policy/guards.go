@@ -1,11 +1,13 @@
 package policy
 
 import (
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -29,13 +31,13 @@ type TeamGuard struct {
 func (s Scope) guardDecision(g TeamGuard) Decision {
 	for _, r := range g.Requires {
 		if _, err := os.Stat(filepath.Join(s.Owner, r)); err != nil {
-			return deny("team-guard", "team guard %s needs %s, which is missing, so this call is refused → restore the file, or ask the human", g.Name, shell.Quote(r))
+			return deny("team-guard", problem.Errorf("team guard %s needs %s, which is missing, so this call is refused", g.Name, shell.Quote(r)).WithFix("restore the file, or ask the human").Protecting("the files the team guards"))
 		}
 	}
 	if g.Ask {
-		return ask("team-guard", "%s (team guard %s)", g.Message, g.Name)
+		return ask("team-guard", g.problem())
 	}
-	return deny("team-guard", "%s (team guard %s)", g.Message, g.Name)
+	return deny("team-guard", g.problem())
 }
 
 // wordMatches matches one pattern word. A word whose value is unknown could be anything, so it
@@ -175,7 +177,15 @@ func (s Scope) unknownGuardedWrite(t shell.Word) Decision {
 		what = shell.Quote(t.Text) + ", a path"
 	}
 	if asks {
-		return ask("team-guard", "this command writes to %s aw cannot determine, and the team guards some files in this workspace → approve it if it is none of them, or write the path literally", what)
+		return ask("team-guard", problem.Errorf("this command writes to %s aw cannot determine, and the team guards some files in this workspace", what).WithFix("approve it if it is none of them, or write the path literally").Protecting("the files the team guards"))
 	}
-	return deny("team-guard", "this command writes to %s aw cannot determine, and the team guards some files in this workspace, so it is refused → write the path literally; a variable set earlier in the same command is fine", what)
+	return deny("team-guard", problem.Errorf("this command writes to %s aw cannot determine, and the team guards some files in this workspace, so it is refused", what).WithFix("write the path literally; a variable set earlier in the same command is fine").Protecting("the files the team guards"))
+}
+
+// problem is the guard's own message, which the team writes in aw's convention: the fix, if it
+// names one, after an arrow.
+func (g TeamGuard) problem() *problem.Problem {
+	p := problem.Parse(fmt.Sprintf("%s (team guard %s)", g.Message, g.Name), nil)
+	p.Protects = "the files team guard " + g.Name + " covers"
+	return &p
 }
