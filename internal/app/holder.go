@@ -1,0 +1,40 @@
+package app
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/connor981332/agent-workspace/internal/broker"
+	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/sessions"
+	"github.com/connor981332/agent-workspace/internal/state"
+)
+
+// InPairSession reports whether this process belongs to a live pair session.
+func (w *App) InPairSession() bool {
+	ids, _ := sessions.IssuedBy(os.Getenv)
+	for _, id := range ids {
+		if rec, err := state.SessionByHarnessID(w.Store.DB(), id.Harness, id.ID); err == nil && sessions.LivePair(rec) {
+			return true
+		}
+	}
+	return false
+}
+
+// Holder says who is asking for a seat. The owner is the human, or a pair session acting for the
+// human (R61). An agent in the owner checkout with no lane is neither. agent says why this process
+// is an agent's, or "" for a person; it is asked only when the caller has no lane.
+func (w *App) Holder(agent func() string) (broker.Holder, error) {
+	n := w.Lanes().CallerLane()
+	if n == 0 {
+		if why := agent(); why != "" && !w.InPairSession() {
+			return broker.Holder{}, problem.New(fmt.Sprintf("seats go to lanes, and the owner's seat to the human; this is an agent session with no lane (%s)", why), `run bin/aw attach "<what you are working on>" and work in the lane root`)
+		}
+		return broker.Holder{Name: "owner"}, nil
+	}
+	l, err := state.LaneByNumber(w.Store.DB(), n)
+	if err != nil {
+		return broker.Holder{}, problem.Errorf("this lane has no record in the state (%v)", err).WithFix("run aw doctor")
+	}
+	return broker.Holder{Lane: n, Generation: l.Generation, Name: l.Name}, nil
+}

@@ -14,7 +14,6 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/broker"
-	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
@@ -25,34 +24,6 @@ import (
 type queuedError struct{ message string }
 
 func (e *queuedError) Error() string { return e.message }
-
-// pairSession reports whether this process belongs to a live pair session.
-func pairSession(w *app.App) bool {
-	ids, _ := sessions.IssuedBy(os.Getenv)
-	for _, id := range ids {
-		if rec, err := state.SessionByHarnessID(w.Store.DB(), id.Harness, id.ID); err == nil && sessions.LivePair(rec) {
-			return true
-		}
-	}
-	return false
-}
-
-// holder says who is asking. The owner is the human, or a pair session acting for the human (R61). An
-// agent in the owner checkout with no lane is neither.
-func holder(w *app.App, m *lanes.Manager) (broker.Holder, error) {
-	n := m.CallerLane()
-	if n == 0 {
-		if why := agentContext(); why != "" && !pairSession(w) {
-			return broker.Holder{}, fmt.Errorf(`seats go to lanes, and the owner's seat to the human; this is an agent session with no lane (%s) → run bin/aw attach "<what you are working on>" and work in the lane root`, why)
-		}
-		return broker.Holder{Name: "owner"}, nil
-	}
-	l, err := state.LaneByNumber(w.Store.DB(), n)
-	if err != nil {
-		return broker.Holder{}, fmt.Errorf("this lane has no record in the state (%v) → run aw doctor", err)
-	}
-	return broker.Holder{Lane: n, Generation: l.Generation, Name: l.Name}, nil
-}
 
 // served is what a seat gives its holder, for output.
 type served struct {
@@ -83,7 +54,7 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 			if err != nil {
 				return err
 			}
-			h, err := holder(w, m)
+			h, err := w.Holder(agentContext)
 			if err != nil {
 				return err
 			}
@@ -182,12 +153,12 @@ func newStopCmd() *cobra.Command {
 			}
 			defer w.Close()
 			t.Mark("open")
-			m, b := w.Lanes(), w.Broker()
+			b := w.Broker()
 			r, err := b.Lookup(args[0])
 			if err != nil {
 				return err
 			}
-			h, err := holder(w, m)
+			h, err := w.Holder(agentContext)
 			if err != nil {
 				return err
 			}
