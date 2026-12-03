@@ -18,7 +18,7 @@ const module = "github.com/connor981332/agent-workspace"
 var leaves = []string{
 	"internal/config", "internal/state", "internal/workspace", "internal/gitx", "internal/gitx/run",
 	"internal/extproto", "internal/platform", "internal/ui", "internal/timing", "internal/problem",
-	"internal/harness/descriptor",
+	"internal/harness/descriptor", "internal/subprocess",
 }
 
 // The hot path (rule 3). Subpackages are included, except the ones in hotPathExcluded, which exist
@@ -238,7 +238,7 @@ func TestClassification(t *testing.T) {
 // cliForbidden are the packages that do work cli leaves to internal/app: cli parses flags, calls a
 // flow and renders its result (plans/architecture.md, phase 2).
 var cliForbidden = []string{
-	"os/exec", "internal/gitx/run", "internal/procs", "internal/runners", "internal/providers",
+	"os/exec", "internal/gitx/run", "internal/subprocess", "internal/procs", "internal/runners", "internal/providers",
 	"internal/extproto", "internal/sandbox", "internal/compose", "internal/platform", "internal/mux",
 	"internal/harness/launch",
 }

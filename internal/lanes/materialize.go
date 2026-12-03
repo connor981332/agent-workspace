@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -15,6 +14,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -277,13 +277,13 @@ func cloneFile(ctx context.Context, src, dst string) error {
 	if runtime.GOOS == "darwin" {
 		clone = "-c"
 	}
-	if exec.CommandContext(ctx, "cp", clone, "-pR", src, dst).Run() == nil {
+	if subprocess.New("cp", clone, "-pR", src, dst).Run(ctx) == nil {
 		return nil
 	}
 	os.RemoveAll(dst) // what a clone that failed partway left
-	out, err := exec.CommandContext(ctx, "cp", "-pR", src, dst).CombinedOutput()
+	out, err := subprocess.Cmd{Argv: []string{"cp", "-pR", src, dst}, Combined: true}.Output(ctx)
 	if err != nil {
-		return fmt.Errorf("%s: %w", strings.TrimSpace(string(out)), err)
+		return fmt.Errorf("%s: %w", strings.TrimSpace(out), subprocess.Reason(err))
 	}
 	return nil
 }

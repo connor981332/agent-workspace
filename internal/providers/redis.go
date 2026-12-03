@@ -1,17 +1,17 @@
 package providers
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 )
 
 // redis is the built-in provider: a database number per lane, which is the lane's number. The owner
@@ -36,11 +36,11 @@ func (r *redis) flush(ctx context.Context, number int) error {
 	if r.u.User != nil {
 		password, hasPassword = r.u.User.Password()
 	}
-	env := os.Environ()
+	var env []string
 	if hasPassword {
 		env = append(env, "REDISCLI_AUTH="+password)
 	}
-	var cmd *exec.Cmd
+	var argv []string
 	if r.data.Service != "" {
 		container, err := findContainer(ctx, r.data.Service, r.onlyProject)
 		if err != nil {
@@ -50,21 +50,23 @@ func (r *redis) flush(ctx context.Context, number int) error {
 		if hasPassword || os.Getenv("REDISCLI_AUTH") != "" {
 			execArgs = append(execArgs, "-e", "REDISCLI_AUTH")
 		}
-		cmd = exec.CommandContext(ctx, "docker", append(append(execArgs, container, "redis-cli"), args...)...)
+		argv = append(append(append([]string{"docker"}, execArgs...), container, "redis-cli"), args...)
 	} else {
 		host := []string{"-h", r.u.Hostname()}
 		if p := r.u.Port(); p != "" {
 			host = append(host, "-p", p)
 		}
-		cmd = exec.CommandContext(ctx, "redis-cli", append(host, args...)...)
+		argv = append(append([]string{"redis-cli"}, host...), args...)
 	}
-	cmd.Env = env
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("redis-cli: %v: %s → check that the server is running and [lanes.data] url", err, strings.TrimSpace(stderr.String()))
+	stdout, err := subprocess.Cmd{Argv: argv, Env: env}.Output(ctx)
+	if err != nil {
+		var stderr string
+		if e := (*subprocess.Error)(nil); errors.As(err, &e) {
+			stderr = e.Stderr
+		}
+		return problem.Errorf("redis-cli: %v: %s", subprocess.Reason(err), stderr).WithFix("check that the server is running and [lanes.data] url")
 	}
-	if out := strings.TrimSpace(stdout.String()); out != "OK" {
+	if out := strings.TrimSpace(stdout); out != "OK" {
 		return fmt.Errorf("redis-cli: %s → check that the server is running and [lanes.data] url", out)
 	}
 	return nil
@@ -129,15 +131,13 @@ func containerQuery(filter, onlyProject string) []string {
 // container of that name. Anything ambiguous is refused, so that aw never picks another project's.
 func findContainer(ctx context.Context, service, onlyProject string) (string, error) {
 	list := func(filter string) ([]string, error) {
-		out, err := exec.CommandContext(ctx, "docker", append(containerQuery(filter, onlyProject), "--filter", "status=running")...).Output()
-		if err != nil {
-			var ee *exec.ExitError
-			if errors.As(err, &ee) {
-				return nil, fmt.Errorf("docker ps: %s → check that Docker is running", strings.TrimSpace(string(ee.Stderr)))
-			}
-			return nil, fmt.Errorf("docker ps: %w → check that Docker is installed", err)
+		out, err := subprocess.New(append(append([]string{"docker"}, containerQuery(filter, onlyProject)...), "--filter", "status=running")...).Output(ctx)
+		if e := (*subprocess.Error)(nil); errors.As(err, &e) && e.Exited {
+			return nil, problem.Errorf("docker ps: %s", e.Stderr).WithFix("check that Docker is running")
+		} else if err != nil {
+			return nil, problem.Errorf("docker ps: %w", subprocess.Reason(err)).WithFix("check that Docker is installed")
 		}
-		return strings.Fields(string(out)), nil
+		return strings.Fields(out), nil
 	}
 	ids, err := list("label=com.docker.compose.service=" + service)
 	if err != nil {

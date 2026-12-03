@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +22,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/procs"
 	"github.com/connor981332/agent-workspace/internal/state"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 )
 
 // Broker is the resource broker, wired to the containers it checks for listeners and the
@@ -216,12 +217,10 @@ func runOnAcquire(ctx context.Context, m *lanes.Manager, r broker.Resource, l st
 	if say != nil {
 		fmt.Fprintf(say, "aw: running %s's on_acquire for seat %d (log %s)\n", r.Name, l.Seat, log)
 	}
-	c := exec.CommandContext(ctx, "sh", "-c", r.OnAcquire)
-	c.Dir = where.Dir
-	c.Env = append(append(append(os.Environ(), where.Env...), seatEnv...), "AW_RESOURCE="+r.Name)
-	c.Stdout, c.Stderr = f, f
-	if err := c.Run(); err != nil {
-		p := problem.Errorf("%s's on_acquire failed (%v), so the seat was given back", r.Name, err).
+	c := subprocess.Cmd{Argv: []string{"sh", "-c", r.OnAcquire}, Dir: where.Dir, Stdout: f, Stderr: f,
+		Env: append(append(slices.Clone(where.Env), seatEnv...), "AW_RESOURCE="+r.Name)}
+	if err := c.Run(ctx); err != nil {
+		p := problem.Errorf("%s's on_acquire failed (%v), so the seat was given back", r.Name, subprocess.Reason(err)).
 			WithFix(fmt.Sprintf("fix it, and run aw serve %s again; its log is %s", r.Name, log))
 		if t := lifecycle.Tail(log); t != "" {
 			return fmt.Errorf("%w\nThe end of its log:\n%s", p, t)

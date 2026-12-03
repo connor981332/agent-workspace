@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -22,6 +21,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/providers"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/state"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -296,7 +296,7 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 		if held != "" {
 			d.Reason, d.Next, d.Kept = held, nil, KeptHeld
 			if len(holders) > 0 {
-				d.Holders = describeHolders(holders, d.lanePaths(m))
+				d.Holders = describeHolders(ctx, holders, d.lanePaths(m))
 				d.Next = endSteps(d.Holders)
 				d.Reason = attachedLine(d.Holders)
 			}
@@ -481,7 +481,7 @@ func (d *Decision) lanePaths(m *Manager) []string {
 
 // describeHolders gives each holding session's process and terminal, for finding it, and says when
 // a shell holds the lane though its directory has left it.
-func describeHolders(holders []state.Session, lanePaths []string) []Holder {
+func describeHolders(ctx context.Context, holders []state.Session, lanePaths []string) []Holder {
 	out := make([]Holder, len(holders))
 	for i, h := range holders {
 		out[i] = Holder{Session: h.HarnessSession, Harness: h.Harness, PID: h.PID}
@@ -491,9 +491,9 @@ func describeHolders(holders []state.Session, lanePaths []string) []Holder {
 		if h.PID <= 0 {
 			continue
 		}
-		out[i].TTY = ttyOf(h.PID)
+		out[i].TTY = ttyOf(ctx, h.PID)
 		if h.Harness == "shell" {
-			if cwd := cwdOf(h.PID); cwd != "" && !inside(cwd, lanePaths) {
+			if cwd := cwdOf(ctx, h.PID); cwd != "" && !inside(cwd, lanePaths) {
 				out[i].Idle = "its directory is no longer in the lane (it is in " + cwd + ")"
 			}
 		}
@@ -546,7 +546,7 @@ func endSteps(holders []Holder) []string {
 }
 
 // cwdOf is a process's working directory, or "" when it cannot be read.
-func cwdOf(pid int) string {
+func cwdOf(ctx context.Context, pid int) string {
 	if runtime.GOOS == "linux" {
 		dir, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
 		if err != nil {
@@ -554,11 +554,11 @@ func cwdOf(pid int) string {
 		}
 		return dir
 	}
-	out, err := exec.Command("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn").Output()
+	out, err := subprocess.New("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn").Output(ctx)
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		if dir, ok := strings.CutPrefix(line, "n"); ok && filepath.IsAbs(dir) {
 			return dir
 		}
@@ -568,12 +568,12 @@ func cwdOf(pid int) string {
 
 // ttyOf is the terminal a process runs on, such as ttys003 or pts/2, or "" when it has none or it
 // cannot be read. ps reports it the same way on Linux and macOS.
-func ttyOf(pid int) string {
-	out, err := exec.Command("ps", "-o", "tty=", "-p", strconv.Itoa(pid)).Output()
+func ttyOf(ctx context.Context, pid int) string {
+	out, err := subprocess.New("ps", "-o", "tty=", "-p", strconv.Itoa(pid)).Output(ctx)
 	if err != nil {
 		return ""
 	}
-	tty := strings.TrimSpace(string(out))
+	tty := strings.TrimSpace(out)
 	if tty == "" || tty == "?" || tty == "??" || strings.ContainsFunc(tty, func(r rune) bool { return r < ' ' }) {
 		return ""
 	}

@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -84,11 +85,10 @@ func (i *Infra) compose(ctx context.Context, out io.Writer, args ...string) erro
 	extra, _ := filepath.Glob(filepath.Join(i.Owner, "infra", "compose.d", "*.yaml"))
 	slices.Sort(extra)
 	files = append(files, extra...)
-	c := exec.CommandContext(ctx, "docker", append([]string{"compose", "-p", i.Project}, args...)...)
-	c.Dir, c.Stdout, c.Stderr = i.Owner, out, out
-	c.Env = append(append(append(os.Environ(), i.PortEnv...), ComposeEnv(files, i.Offset, i.RehearsalNamespace)...), "COMPOSE_FILE="+strings.Join(files, ":"), "COMPOSE_PATH_SEPARATOR=:")
-	if err := c.Run(); err != nil {
-		return fmt.Errorf("docker compose %s failed: %w → its output is above", args[0], err)
+	env := append(append(slices.Clone(i.PortEnv), ComposeEnv(files, i.Offset, i.RehearsalNamespace)...), "COMPOSE_FILE="+strings.Join(files, ":"), "COMPOSE_PATH_SEPARATOR=:")
+	c := subprocess.Cmd{Argv: append([]string{"docker", "compose", "-p", i.Project}, args...), Dir: i.Owner, Env: env, Stdout: out, Stderr: out}
+	if err := c.Run(ctx); err != nil {
+		return problem.Errorf("docker compose %s failed: %w", args[0], subprocess.Reason(err)).WithFix("its output is above")
 	}
 	return nil
 }

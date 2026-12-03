@@ -9,11 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
-	"strings"
 	"time"
 
 	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 )
 
 // Version is the protocol version aw speaks.
@@ -40,19 +39,19 @@ func CallWithin(ctx context.Context, limit time.Duration, dir, command, verb str
 	if err != nil {
 		return nil, err
 	}
-	c := exec.CommandContext(ctx, "sh", "-c", command+` "$@"`, "sh", verb)
-	c.Dir, c.Stdin = dir, bytes.NewReader(input)
-	c.WaitDelay = time.Second
-	var stdout, stderr bytes.Buffer
-	c.Stdout, c.Stderr = &stdout, &stderr
-	if err := c.Run(); err != nil {
+	stdout, err := subprocess.Cmd{Argv: []string{"sh", "-c", command + ` "$@"`, "sh", verb}, Dir: dir, Stdin: bytes.NewReader(input), WaitDelay: time.Second}.Output(ctx)
+	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, fmt.Errorf("%s %s took longer than %s", command, verb, limit)
 		}
-		return nil, fmt.Errorf("%s %s failed: %v: %s", command, verb, err, strings.TrimSpace(stderr.String()))
+		var stderr string
+		if e := (*subprocess.Error)(nil); errors.As(err, &e) {
+			stderr = e.Stderr
+		}
+		return nil, fmt.Errorf("%s %s failed: %v: %s", command, verb, subprocess.Reason(err), stderr)
 	}
 	var reply map[string]any
-	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &reply); err != nil {
+	if err := json.Unmarshal(bytes.TrimSpace([]byte(stdout)), &reply); err != nil {
 		return nil, fmt.Errorf("%s %s did not write one JSON object (%v)", command, verb, err)
 	}
 	if ok, _ := reply["ok"].(bool); !ok {

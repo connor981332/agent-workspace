@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/launcher"
 	"github.com/connor981332/agent-workspace/internal/modules"
 	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/upgrade"
 )
 
@@ -48,11 +48,11 @@ func MovePin(errOut io.Writer, owner, from, target string, env []string) error {
 		restore()
 		return err
 	}
-	fetch := exec.Command(filepath.Join(owner, launcher.ScriptPath), "version")
-	fetch.Env, fetch.Stderr = env, errOut
-	if err := fetch.Run(); err != nil {
+	// The pin is already moved: the fetch runs to the end, or the pin goes back below.
+	fetch := subprocess.Cmd{Argv: []string{filepath.Join(owner, launcher.ScriptPath), "version"}, Environ: env, Stdout: io.Discard, Stderr: errOut}
+	if err := fetch.Run(context.Background()); err != nil {
 		restore()
-		return fmt.Errorf("could not fetch and verify aw %s (%v), so the workspace stays on %s", target, err, from)
+		return fmt.Errorf("could not fetch and verify aw %s (%v), so the workspace stays on %s", target, subprocess.Reason(err), from)
 	}
 	return nil
 }
@@ -74,9 +74,9 @@ func MigrateConfig(out, errOut io.Writer, owner string) error {
 	if err := os.WriteFile(path, []byte(next), 0o644); err != nil {
 		return err
 	}
-	diff := exec.CommandContext(context.Background(), "git", "-C", owner, "--no-pager", "diff", "--no-color", "--", config.TeamFile)
-	diff.Stdout, diff.Stderr = out, errOut
-	_ = diff.Run() // it only shows what is already done
+	// It only shows what is already done, so nothing stops it and its failure is not one.
+	diff := subprocess.Cmd{Argv: []string{"git", "-C", owner, "--no-pager", "diff", "--no-color", "--", config.TeamFile}, Stdout: out, Stderr: errOut}
+	_ = diff.Run(context.Background())
 	return nil
 }
 

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/term"
+
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 )
 
 // A keeper (S8) is a host process that stays attached to a command in a container. The container's
@@ -60,7 +62,7 @@ func dockerExec(ctx context.Context, container, user, script string) error {
 	if user != "" {
 		args = append(args, "-u", user)
 	}
-	return exec.CommandContext(ctx, "docker", append(args, container, "sh", "-c", script)...).Run()
+	return subprocess.New(append(append([]string{"docker"}, args...), container, "sh", "-c", script)...).Run(ctx)
 }
 
 func signalName(s syscall.Signal) string {

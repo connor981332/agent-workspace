@@ -11,10 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 )
 
 // Availability values.
@@ -111,11 +112,10 @@ func (c *Client) call(ctx context.Context, args []string) any {
 	c.calls++
 	ctx, cancel := context.WithTimeout(ctx, min(5*time.Second, left))
 	defer cancel()
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
-	cmd.WaitDelay = 500 * time.Millisecond // a child the CLI left behind must not hold its output open
-	out, err := cmd.Output()
+	// A child the CLI left behind must not hold its output open.
+	out, err := subprocess.Cmd{Argv: args, WaitDelay: 500 * time.Millisecond}.Output(ctx)
 	var v any
-	if err == nil && json.Unmarshal(out, &v) != nil {
+	if err == nil && json.Unmarshal([]byte(out), &v) != nil {
 		v = nil
 	}
 	if err != nil {
@@ -269,11 +269,11 @@ func (c *Client) Open(ctx context.Context, id Identity, branch, title, body stri
 	if c.kind == "gitlab" {
 		tool, args = "glab", []string{"mr", "create", "--repo", id.Project, "--source-branch", branch, "--target-branch", id.Target, "--title", title, "--description", body, "--yes"}
 	}
-	out, err := exec.CommandContext(ctx, tool, args...).Output()
+	out, err := subprocess.New(append([]string{tool}, args...)...).Output(ctx)
 	if err != nil {
-		return "", fmt.Errorf("%s could not open a merge request for %s: %w", tool, id.Project, err)
+		return "", fmt.Errorf("%s could not open a merge request for %s: %w", tool, id.Project, subprocess.Reason(err))
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(out), nil
 }
 
 // Describe replaces a change request's description.
@@ -283,8 +283,8 @@ func (c *Client) Describe(ctx context.Context, id Identity, url, branch, body st
 	if c.kind == "gitlab" {
 		tool, args = "glab", []string{"mr", "update", branch, "--repo", id.Project, "--description", body, "--yes"}
 	}
-	if err := exec.CommandContext(ctx, tool, args...).Run(); err != nil {
-		return fmt.Errorf("%s could not link the merge request in %s: %w", tool, id.Project, err)
+	if err := subprocess.New(append([]string{tool}, args...)...).Run(ctx); err != nil {
+		return fmt.Errorf("%s could not link the merge request in %s: %w", tool, id.Project, subprocess.Reason(err))
 	}
 	return nil
 }
