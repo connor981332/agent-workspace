@@ -159,6 +159,12 @@ var hardRules = []hardRule{
 		find: uncommentedCalls("context", "Background"),
 	},
 	{
+		name:    "a list of harnesses or their directories",
+		why:     "what aw knows about each harness is in internal/harness/descriptor, so that adding one touches the table and harness/launch only (plans/architecture.md, phase 3)",
+		allowed: []string{"internal/harness/descriptor"},
+		find:    harnessLists,
+	},
+	{
 		name:    "text cut at the arrow",
 		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
 		allowed: []string{"internal/problem"},
@@ -353,4 +359,38 @@ func uncommentedCalls(pkg, name string) finder {
 		}
 		return out
 	}
+}
+
+// harnessWords are the harness names and directories a list of harnesses would hold.
+var harnessWords = map[string]bool{
+	"claude": true, "codex": true, "grok": true, "opencode": true,
+	".claude": true, ".codex": true, ".grok": true, ".opencode": true, ".agents": true,
+}
+
+// harnessLists finds slice and array literals that name two or more harnesses or their directories.
+func harnessLists(s sourceFile) []token.Pos {
+	var out []token.Pos
+	ast.Inspect(s.file, func(n ast.Node) bool {
+		cl, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		if _, isList := cl.Type.(*ast.ArrayType); !isList {
+			return true
+		}
+		found := map[string]bool{}
+		ast.Inspect(cl, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if v, err := strconv.Unquote(lit.Value); err == nil && harnessWords[strings.TrimSuffix(v, "/")] {
+					found[strings.TrimSuffix(v, "/")] = true
+				}
+			}
+			return true
+		})
+		if len(found) >= 2 {
+			out = append(out, cl.Pos())
+		}
+		return true
+	})
+	return out
 }

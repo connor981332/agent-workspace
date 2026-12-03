@@ -15,6 +15,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/shell"
@@ -36,18 +37,18 @@ func issuedIdentities() ([]issued, error) {
 		// AW_SESSION holds the name aw new made up, until the harness says its own. A hook has replaced
 		// that name in the record by now, and /clear gives a new ID, so the harness's is the true one.
 		if neverIdentified(state.Session{HarnessSession: id}) {
-			for _, e := range app.HarnessEnv {
-				if real := os.Getenv(e.Env); e.Harness == h && real != "" {
-					return []issued{{h, real, e.Env}}, nil
+			for _, e := range descriptor.All() {
+				if real := os.Getenv(e.SessionEnv); e.Name == h && real != "" {
+					return []issued{{h, real, e.SessionEnv}}, nil
 				}
 			}
 		}
 		return []issued{{h, id, "AW_SESSION"}}, nil
 	}
 	var found []issued
-	for _, e := range app.HarnessEnv {
-		if id := os.Getenv(e.Env); id != "" {
-			found = append(found, issued{e.Harness, id, e.Env})
+	for _, e := range descriptor.All() {
+		if id := os.Getenv(e.SessionEnv); id != "" {
+			found = append(found, issued{e.Name, id, e.SessionEnv})
 		}
 	}
 	return found, nil

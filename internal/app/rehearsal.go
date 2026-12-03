@@ -20,6 +20,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/config"
 	gitrun "github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/inspect"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
@@ -266,8 +267,8 @@ func parseEnv(text string) map[string]string {
 // rehearsalEnv runs aw in the copy as nobody's session, with this very binary.
 func rehearsalEnv(exe, dir string) []string {
 	drop := []string{"AW_SESSION=", "AW_SESSION_PID=", "AW_TOOL_PATH=", "AW_LAUNCHED=", "PWD="}
-	for _, e := range HarnessEnv {
-		drop = append(drop, e.Env+"=")
+	for _, d := range descriptor.All() {
+		drop = append(drop, d.SessionEnv+"=")
 	}
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return slices.ContainsFunc(drop, func(p string) bool { return strings.HasPrefix(kv, p) })

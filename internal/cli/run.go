@@ -13,6 +13,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
@@ -147,7 +148,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "aw: lane %s %s, starting %s\n", c.Dir, c.Lane.Name, harnessLabel(harness))
 	printNotes(cmd.ErrOrStderr(), c.Notes)
-	if harness != app.ShellHarness && !slices.Contains(knownHarnesses, harness) && w.Cfg.Harnesses[harness] == nil {
+	if harness != app.ShellHarness && !slices.Contains(descriptor.Names(), harness) && w.Cfg.Harnesses[harness] == nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: %s has no hooks here, so nothing confines it to the lane. It gets the instructions in AGENTS.md, and bin/aw is its way in (docs/harnesses.md)\n", harness)
 	}
 	mx := w.Cfg.User.Multiplexer

@@ -13,14 +13,27 @@ import (
 	"strings"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
 // workspaceRoots are the paths in a workspace repository that a lane root needs: the launcher, the
-// configuration, the instructions and each harness's hooks. aw setup writes them, and they work
-// before anyone has committed them.
-var workspaceRoots = []string{"bin/aw", "workspace.toml", "AGENTS.md", "CLAUDE.md", ".aw", ".claude", ".codex", ".grok", ".opencode", ".agents"}
+// configuration, the instructions and each harness's own instructions file and directories, which
+// hold its hooks. aw setup writes them, and they work before anyone has committed them.
+var workspaceRoots = func() []string {
+	out := []string{"bin/aw", "workspace.toml", "AGENTS.md"}
+	for _, d := range descriptor.All() {
+		if d.Instructions != "" {
+			out = append(out, d.Instructions)
+		}
+	}
+	out = append(out, ".aw")
+	for _, d := range descriptor.All() {
+		out = append(out, d.Dirs...)
+	}
+	return out
+}()
 
 // plainRoot reports whether the lane root cannot be a worktree of the workspace repository: there
 // is none, or it has no commit yet.

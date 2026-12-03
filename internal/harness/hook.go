@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/platform"
 	"github.com/connor981332/agent-workspace/internal/policy"
 	"github.com/connor981332/agent-workspace/internal/problem"
@@ -27,8 +28,8 @@ import (
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
-// Harnesses are the tier-1 harnesses, whose hooks aw enforces.
-var Harnesses = []string{"claude", "codex", "grok", "opencode"}
+// Harnesses are the tier-1 harnesses, whose hooks aw enforces: every harness in the descriptor table.
+var Harnesses = descriptor.Names()
 
 // Exit codes of a hook call. Harnesses and Git read 2 as a refusal.
 const (
@@ -532,9 +533,9 @@ func capturePurpose(p Payload) {
 const maxPersonal = 16 << 10
 
 // personalContext is the personal layer for a harness with no personal file of its own (S13). Claude
-// Code reads CLAUDE.local.md. An unreadable file adds nothing: it is advice, not a guard.
+// Code reads CLAUDE.local.md, its Personal file. An unreadable file adds nothing: it is advice, not a guard.
 func personalContext(harness, namespace string) string {
-	if harness == "claude" || namespace == "" {
+	if d, _ := descriptor.Get(harness); d.Personal != "" || namespace == "" {
 		return ""
 	}
 	data, err := os.ReadFile(config.PersonalInstructions(namespace))

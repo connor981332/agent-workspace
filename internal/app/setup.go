@@ -196,4 +196,4 @@ func ApplySkills(owner string, take ...string) ([]string, []string, error) {
 }
 
 // PersonalPath is the harness's personal instructions file, which Git does not see.
-const PersonalPath = compose.PersonalPath
+var PersonalPath = compose.PersonalPath

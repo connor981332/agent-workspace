@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
-	"github.com/connor981332/agent-workspace/internal/harness"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/policy"
 	"github.com/connor981332/agent-workspace/internal/shell"
@@ -32,7 +32,7 @@ func agentContext() string {
 	if why := ui.AgentEnv(); why != "" {
 		return why
 	}
-	for _, h := range harness.Harnesses {
+	for _, h := range descriptor.Names() {
 		if app.HarnessAncestor(os.Getpid(), h) > 0 {
 			return "it runs under " + h
 		}
@@ -211,8 +211,8 @@ func savePair(ctx context.Context, store *state.Store, s state.Session) error {
 func grantPair(ctx context.Context, w *app.App, session string, cmd *cobra.Command) error {
 	store := w.Store
 	h, id, ok := strings.Cut(session, ":")
-	if !ok || id == "" || !slices.Contains(harness.Harnesses, h) {
-		return &usageError{fmt.Errorf("--session takes <harness>:<session id>, with a harness among %v", harness.Harnesses)}
+	if !ok || id == "" || !slices.Contains(descriptor.Names(), h) {
+		return &usageError{fmt.Errorf("--session takes <harness>:<session id>, with a harness among %v", descriptor.Names())}
 	}
 	rec, err := state.SessionByHarnessID(store.DB(), h, id)
 	switch {

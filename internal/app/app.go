@@ -9,6 +9,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/config"
 	gitrun "github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/problem"
@@ -189,7 +190,7 @@ func (a *App) openForWrite(ctx context.Context) error {
 // checkSandbox names the setting to change when Codex's sandbox keeps the state directory read-only
 // (plan risk 7): SQLite's own error would say only that it cannot write.
 func checkSandbox(dir string) error {
-	if os.Getenv("CODEX_THREAD_ID") == "" {
+	if codex, _ := descriptor.Get("codex"); os.Getenv(codex.SessionEnv) == "" {
 		return nil
 	}
 	if _, err := os.Stat(dir); err != nil {

@@ -3,10 +3,18 @@ package ui
 import (
 	"os"
 	"strings"
+
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 )
 
 // agentMarkers are the environment variables harnesses set in their tool calls.
-var agentMarkers = []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "GROK_SESSION_ID", "OPENCODE_SESSION_ID"}
+var agentMarkers = func() []string {
+	var out []string
+	for _, d := range descriptor.All() {
+		out = append(append(out, d.SessionEnv), d.Markers...)
+	}
+	return out
+}()
 
 // ShellSession is the harness name aw new --shell puts in AW_SESSION, for a person's own shell.
 const ShellSession = "shell"

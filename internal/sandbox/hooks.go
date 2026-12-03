@@ -8,13 +8,21 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 )
 
-// HarnessFiles are the files aw merges its hooks into. Grok also runs Claude Code's file, and tells
-// its payloads apart, so it needs none of its own.
-var HarnessFiles = []struct{ Harness, Path string }{
-	{"claude", ".claude/settings.json"}, {"codex", ".codex/hooks.json"},
-}
+// HarnessFiles are the files aw merges its hooks into: each harness's HookConfig. Grok also runs
+// Claude Code's file, and tells its payloads apart, so it needs none of its own.
+var HarnessFiles = func() []struct{ Harness, Path string } {
+	var out []struct{ Harness, Path string }
+	for _, d := range descriptor.All() {
+		if d.HookConfig != "" {
+			out = append(out, struct{ Harness, Path string }{d.Name, d.HookConfig})
+		}
+	}
+	return out
+}()
 
 // IsAWHook reports whether one hook group in a harness file is aw's.
 func IsAWHook(entry any) bool {
