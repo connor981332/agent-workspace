@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/doctor"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
@@ -45,10 +46,7 @@ It only reads, so it is safe before setup and from any lane. It exits 1 if any c
 					if color {
 						mark = "\x1b[" + colors[c.Status] + "m" + mark + "\x1b[0m"
 					}
-					line := fmt.Sprintf("%s %s: %s", mark, c.Name, ui.Clean(c.Message))
-					if c.Fix != "" {
-						line += " → " + ui.Clean(c.Fix)
-					}
+					line := fmt.Sprintf("%s %s: %s", mark, c.Name, problem.Problem{What: ui.Clean(c.Message), Fix: ui.Clean(c.Fix)}.Text())
 					fmt.Fprintln(out, line)
 				}
 				for _, p := range r.Timings {

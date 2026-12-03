@@ -1,9 +1,11 @@
 package policy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/shell"
 )
 
@@ -17,7 +19,7 @@ func decideBroken(s Scope, c Call, cwd shell.Dir) Decision {
 		if s.Role == Pair {
 			also = ", git switch, bin/aw upgrade"
 		}
-		return deny("config", "the workspace configuration is invalid, so guards cannot decide: %s → bin/aw doctor, bin/aw config validate, git status, git log and git diff%s still work; the human fixes workspace.toml, or runs bin/aw upgrade if it needs a newer aw", s.Broken, also)
+		return deny("config", problem.Errorf("the workspace configuration is invalid, so guards cannot decide: %s", s.Broken).WithFix(fmt.Sprintf("bin/aw doctor, bin/aw config validate, git status, git log and git diff%s still work; the human fixes workspace.toml, or runs bin/aw upgrade if it needs a newer aw", also)).Protecting("every lane and the owner checkout, while the guards cannot read their configuration"))
 	}
 	if c.Tool != Shell {
 		return refuse() // the secrets a read could reach are named in the configuration

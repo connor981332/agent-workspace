@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/shell"
 )
 
@@ -32,18 +33,18 @@ func computedRule(s Scope, c shell.Command) Decision {
 		return allow()
 	}
 	if !c.Args[0].Known {
-		return deny("computed", "the name of this command depends on a value aw cannot determine, so it is refused → write the command itself")
+		return deny("computed", problem.New("the name of this command depends on a value aw cannot determine, so it is refused", "write the command itself").Protecting("the owner's and other lanes' work, which this command could reach"))
 	}
 	name := c.Name()
 	if s.Role == Lane && fileChanging[name] {
 		for _, a := range c.Args[1:] {
 			if !a.Known {
-				return deny("computed", "%s is given a value aw cannot determine, so it could reach outside the lane, and it is refused → write the path out", name)
+				return deny("computed", problem.Errorf("%s is given a value aw cannot determine, so it could reach outside the lane, and it is refused", name).WithFix("write the path out").Protecting("the owner's and other lanes' work, which this command could reach"))
 			}
 		}
 	}
 	if shells[name] && (len(c.Args) == 1 || (len(c.Args) == 2 && c.Args[1].Text == "-s")) {
-		return deny("computed", "%s would run whatever is on its standard input, which aw cannot read, so it is refused → save the script to a file in the lane, read it, and run that", name)
+		return deny("computed", problem.Errorf("%s would run whatever is on its standard input, which aw cannot read, so it is refused", name).WithFix("save the script to a file in the lane, read it, and run that").Protecting("the owner's and other lanes' work, which this command could reach"))
 	}
 	return allow()
 }
@@ -60,7 +61,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 	// An unknown path may name a secret, which the secrets safeguard keeps from being read.
 	unknownReadOK := !s.safeguard("secrets")
 	if !c.Dir.Known && !(reads && unknownReadOK) {
-		return deny("boundary", "this command runs after a cd to a directory aw cannot determine, so it is refused → cd to a literal path inside the lane, %s; a variable set earlier in the same command is fine", shell.Quote(s.LaneRoot))
+		return deny("boundary", problem.New("this command runs after a cd to a directory aw cannot determine, so it is refused", fmt.Sprintf("cd to a literal path inside the lane, %s; a variable set earlier in the same command is fine", shell.Quote(s.LaneRoot))).Protecting("the owner's and other lanes' work"))
 	}
 	// Each command must run in the lane: from the owner checkout, a session starts with cd into it.
 	// cd is that step, and attaching or asking who it is is allowed. A command that only reads may
@@ -69,9 +70,9 @@ func pathsRule(s Scope, c shell.Command) Decision {
 		!(reads && (c.Dir.Physical != s.start.Physical || namesPathsAbsolutely(c))) {
 		if reads {
 			// Reading the owner checkout disturbs nothing: the warn tier.
-			return allowWith(fmt.Sprintf("aw: this session belongs to lane %s, but this ran in %s, so it read the owner's files → for the lane's, start it with cd %s &&", s.LaneName, shell.Quote(c.Dir.Logical), shell.Quote(s.LaneRoot)))
+			return allowWith(problem.Errorf("aw: this session belongs to lane %s, but this ran in %s, so it read the owner's files", s.LaneName, shell.Quote(c.Dir.Logical)).WithFix("for the lane's, start it with cd " + shell.Quote(s.LaneRoot) + " &&"))
 		}
-		return deny("boundary", "this session belongs to lane %s, but this command would run in %s, the owner's, and could change it → start it with cd %s &&", s.LaneName, shell.Quote(c.Dir.Logical), shell.Quote(s.LaneRoot))
+		return deny("boundary", problem.Errorf("this session belongs to lane %s, but this command would run in %s, the owner's, and could change it", s.LaneName, shell.Quote(c.Dir.Logical)).WithFix(fmt.Sprintf("start it with cd %s &&", shell.Quote(s.LaneRoot))).Protecting("the owner's and other lanes' work"))
 	}
 	// A command whose writes are known (cp, mv, redirects…) only reads its other paths.
 	targets, understood := unattachedWrites(c)
@@ -101,7 +102,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 			if !write && unknownReadOK {
 				return allow()
 			}
-			return deny("boundary", "aw reads %s as a path, and its value depends on something aw cannot determine, so it is refused → write the path literally; a variable set earlier in the same command, or a for loop over literal words, is fine", shell.Quote(w.Text))
+			return deny("boundary", problem.Errorf("aw reads %s as a path, and its value depends on something aw cannot determine, so it is refused", shell.Quote(w.Text)).WithFix("write the path literally; a variable set earlier in the same command, or a for loop over literal words, is fine").Protecting("the owner's and other lanes' work"))
 		}
 		if harmless[text] {
 			return allow()
@@ -114,7 +115,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 			if !write && unknownReadOK {
 				return allow()
 			}
-			return deny("boundary", "the path %s is relative to a directory aw cannot determine → use an absolute path inside the lane", shell.Quote(text))
+			return deny("boundary", problem.Errorf("the path %s is relative to a directory aw cannot determine", shell.Quote(text)).WithFix("use an absolute path inside the lane").Protecting("the owner's and other lanes' work"))
 		}
 		if project := s.notCheckedOut(abs); project != "" {
 			return s.useRedirect(project)
@@ -181,7 +182,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 			return d
 		}
 	}
-	return allowWith(strings.Join(notes, " "))
+	return allowNotes(notes)
 }
 
 // namesPathsAbsolutely reports whether a command names at least one path, and every path it names
@@ -213,7 +214,7 @@ func awForcePush(s Scope, c shell.Command) Decision {
 			continue // a name, not an option
 		}
 		if !a.Known || a.Text == "--force-with-lease" || strings.HasPrefix(a.Text, "--force-with-lease=") {
-			return ask("git", "aw push --force-with-lease replaces the remote branch's history, which cannot be taken back, so the human decides → approve it if you asked for this")
+			return ask("git", problem.New("aw push --force-with-lease replaces the remote branch's history, which cannot be taken back, so the human decides", "approve it if you asked for this").Protecting("the remote branch's history"))
 		}
 	}
 	return allow()
@@ -433,7 +434,7 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 		return allow() // these never widen anyone's authority
 	}
 	if sub == "serve" && slices.Contains(s.RoleDeny, "servers") {
-		return deny("role", "this lane's role may not hold servers → ask the human, or hand this to a session in another role")
+		return deny("role", problem.New("this lane's role may not hold servers", "ask the human, or hand this to a session in another role").Protecting("the division of work between the lane's role and the human"))
 	}
 	if sub == "infra" {
 		// Starting and reading are safe from any session; taking it down is the human's (R73).
@@ -455,14 +456,14 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 		}
 	}
 	if why, ok := ownerOnly[sub]; ok {
-		return ask("owner-only", "aw %s %s, which only the human does%s → approve it if you asked for this", sub, why, where)
+		return ask("owner-only", problem.Errorf("aw %s %s, which only the human does%s", sub, why, where).WithFix("approve it if you asked for this").Protecting("the human's decisions about lanes and branches"))
 	}
 	if sub == "archives" && hasArg(rest, "--restore") {
-		return ask("owner-only", "aw archives --restore makes branches in the owner's repositories, which only the human does%s → approve it if you asked for this; aw archives, without --restore, lists them", where)
+		return ask("owner-only", problem.Errorf("aw archives --restore makes branches in the owner's repositories, which only the human does%s", where).WithFix("approve it if you asked for this; aw archives, without --restore, lists them").Protecting("the human's decisions about lanes and branches"))
 	}
 	if sub == "sweep" && (hasArg(rest, "--apply") || hasArg(rest, "--retry")) {
 		// A maintenance delegation was allowed above; --pushed removes unmerged work, which none covers.
-		return ask("owner-only", "aw sweep --apply removes lanes, which only the human does%s → approve it if you asked for this; aw sweep, without --apply, shows what it would do", where)
+		return ask("owner-only", problem.Errorf("aw sweep --apply removes lanes, which only the human does%s", where).WithFix("approve it if you asked for this; aw sweep, without --apply, shows what it would do").Protecting("the human's decisions about lanes and branches"))
 	}
 	return allow()
 }
@@ -590,12 +591,12 @@ func gitRule(s Scope, c shell.Command) Decision {
 		if !shared {
 			return allow()
 		}
-		return deny("git", "this git command has an option aw cannot determine, so it is refused → write its options literally")
+		return deny("git", problem.New("this git command has an option aw cannot determine, so it is refused", "write its options literally").Protecting("history and branches that cannot be taken back"))
 	}
 	for _, kv := range config {
 		key, _, _ := strings.Cut(strings.ToLower(kv), "=")
 		if shared && (key == "core.hookspath" || key == "core.fsmonitor" || key == "core.sshcommand" || strings.HasPrefix(key, "alias.")) {
-			return deny("git", "git -c %s changes how Git runs hooks or commands, which bypasses the workspace's protections → run git without it", key)
+			return deny("git", problem.Errorf("git -c %s changes how Git runs hooks or commands, which bypasses the workspace's protections", key).WithFix("run git without it").Protecting("the workspace's protections, which Git's hooks enforce"))
 		}
 	}
 	// The guard tier: what cannot be taken back, or is someone else's, goes to the human, who
@@ -604,16 +605,16 @@ func gitRule(s Scope, c shell.Command) Decision {
 		if !safety {
 			return allow()
 		}
-		return ask("git", "git %s %s, which cannot be taken back, so the human decides → approve it if you asked for this", sub, what)
+		return ask("git", problem.Errorf("git %s %s, which cannot be taken back, so the human decides", sub, what).WithFix("approve it if you asked for this").Protecting("history and branches that cannot be taken back"))
 	}
 	destructive := func(what string) Decision {
 		if !safety {
 			return allow()
 		}
 		if s.Role == Lane {
-			return ask("git", "git %s %s, in this lane → approve it if you asked for this", sub, what)
+			return ask("git", problem.Errorf("git %s %s, in this lane", sub, what).WithFix("approve it if you asked for this").Protecting("this lane's history, which cannot be taken back"))
 		}
-		return ask("git", "git %s %s in the owner checkout, which is the human's → approve it if you asked for this", sub, what)
+		return ask("git", problem.Errorf("git %s %s in the owner checkout, which is the human's", sub, what).WithFix("approve it if you asked for this").Protecting("the owner checkout's history, which is the human's"))
 	}
 	switch sub {
 	case "push":
@@ -664,7 +665,7 @@ func gitRule(s Scope, c shell.Command) Decision {
 		// The ref hook refuses this too, but only after Git has moved the files, which leaves the
 		// worktree full of staged changes. Refusing here leaves it untouched.
 		if s.Role == Lane && hasArg(args, "-c", "-C", "--create", "--force-create", "--orphan", "-b", "-B") && !s.recreatesLaneBranch(args) {
-			return deny("git", "git %s here would make a new branch, and a lane works only on its own branch → commit on this one, or run bin/aw attach from a new session for separate work; to publish under another name, run bin/aw push --as <name>", sub)
+			return deny("git", problem.Errorf("git %s here would make a new branch, and a lane works only on its own branch", sub).WithFix("commit on this one, or run bin/aw attach from a new session for separate work; to publish under another name, run bin/aw push --as <name>").Protecting("the lane's branch, which aw tracks its work by"))
 		}
 	case "stash":
 		if st, _ := subcommand(args); st == "drop" || st == "clear" {
@@ -682,15 +683,15 @@ func gitRule(s Scope, c shell.Command) Decision {
 		return destructive("rewrites history")
 	case "worktree":
 		if st, _ := subcommand(args); st != "list" {
-			return deny("git", "git worktree %s changes the workspace's worktrees, which aw manages → use aw attach for a lane", st)
+			return deny("git", problem.Errorf("git worktree %s changes the workspace's worktrees, which aw manages", st).WithFix("use aw attach for a lane").Protecting("the worktrees aw manages"))
 		}
 	case "config":
 		if shared && gitConfigWrites(args) {
-			return ask("git", "git config writes shared Git configuration, which the owner checkout and every lane use, so the human decides → approve it if you asked for this")
+			return ask("git", problem.New("git config writes shared Git configuration, which the owner checkout and every lane use, so the human decides", "approve it if you asked for this").Protecting("Git configuration the owner checkout and every lane share"))
 		}
 	case "remote":
 		if st, _ := subcommand(args); shared && st != "" && st != "show" && st != "get-url" {
-			return ask("git", "git remote %s changes shared Git configuration, which the owner checkout and every lane use, so the human decides → approve it if you asked for this", st)
+			return ask("git", problem.Errorf("git remote %s changes shared Git configuration, which the owner checkout and every lane use, so the human decides", st).WithFix("approve it if you asked for this").Protecting("Git configuration the owner checkout and every lane share"))
 		}
 	case "gc", "prune", "repack":
 		if hasArg(args, "--prune") || sub == "prune" {
@@ -714,7 +715,7 @@ func (s Scope) laneBranchChange(args []shell.Word) Decision {
 	}
 	publish := fmt.Sprintf("to publish it under another name, run bin/aw push --as <name>, which pushes %s to that name", own)
 	if hasArg(args, "--move", "--copy") || hasShortFlag(args, 'm') || hasShortFlag(args, 'M') || hasShortFlag(args, 'c') || hasShortFlag(args, 'C') {
-		return deny("git", "git branch would rename or copy a branch, and a lane keeps its branch, %s, which aw tracks its work by → %s", own, publish)
+		return deny("git", problem.Errorf("git branch would rename or copy a branch, and a lane keeps its branch, %s, which aw tracks its work by", own).WithFix(publish).Protecting("the lane's branch, which aw tracks its work by"))
 	}
 	listing := hasArg(args, "--list", "--delete", "--set-upstream-to", "--unset-upstream", "--edit-description", "--contains", "--no-contains",
 		"--merged", "--no-merged", "--points-at", "--show-current", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose") ||
@@ -723,7 +724,7 @@ func (s Scope) laneBranchChange(args []shell.Word) Decision {
 	if listing || len(names) == 0 || slices.Contains(s.LaneBranches, names[0]) {
 		return allow()
 	}
-	return deny("git", "git branch %s would make a new branch, and a lane works only on its own branch, %s → commit on that one; %s", names[0], own, publish)
+	return deny("git", problem.Errorf("git branch %s would make a new branch, and a lane works only on its own branch, %s", names[0], own).WithFix(fmt.Sprintf("commit on that one; %s", publish)).Protecting("the lane's branch, which aw tracks its work by"))
 }
 
 // recreatesLaneBranch reports whether git switch -c or checkout -b names the lane's own branch,
@@ -781,7 +782,7 @@ func containerRule(s Scope, c shell.Command) Decision {
 	name := c.Name()
 	args := c.Args[1:]
 	refuse := func(what string) Decision {
-		return ask("containers", "%s %s changes shared containers, which other lanes and the owner use, so the human decides → approve it if you asked for this; aw run runs a command in the lane's container", name, what)
+		return ask("containers", problem.Errorf("%s %s changes shared containers, which other lanes and the owner use, so the human decides", name, what).WithFix("approve it if you asked for this; aw run runs a command in the lane's container").Protecting("the containers other lanes and the owner use"))
 	}
 	switch name {
 	case "docker", "podman", "nerdctl":
@@ -821,7 +822,7 @@ func killRule(s Scope, c shell.Command) Decision {
 	name := c.Name()
 	args := c.Args[1:]
 	refuse := func() Decision {
-		return ask("processes", "%s stops processes, and the owner's run on the same machine, so the human decides → approve it if you asked for this; aw stop <resource> stops a server this lane holds", name)
+		return ask("processes", problem.Errorf("%s stops processes, and the owner's run on the same machine, so the human decides", name).WithFix("approve it if you asked for this; aw stop <resource> stops a server this lane holds").Protecting("the owner's and other lanes' processes"))
 	}
 	switch name {
 	case "kill", "pkill", "killall", "skill", "slay", "taskkill":
@@ -872,7 +873,7 @@ func serverRule(s Scope, c shell.Command) Decision {
 		}
 		if match {
 			project, server, _ := strings.Cut(sv.Name, ".")
-			return deny("servers", "this starts the %s server of %s directly; servers take a seat through aw → bin/aw serve <resource> (the resource that runs %s.%s)", server, project, project, server)
+			return deny("servers", problem.Errorf("this starts the %s server of %s directly; servers take a seat through aw", server, project).WithFix(fmt.Sprintf("bin/aw serve <resource> (the resource that runs %s.%s)", project, server)).Protecting("the seats other lanes and the owner hold"))
 		}
 	}
 	return allow()
@@ -892,7 +893,7 @@ func (s Scope) secretLinkWrite(c shell.Command) Decision {
 	}
 	for _, t := range targets {
 		if abs, ok := absolute(t.Text, c.Dir); t.Known && ok && s.isSecret(abs) {
-			return ask("secrets", "%s is a link to the owner's secret file, so the human decides → approve it if you asked for this change", shell.Quote(t.Text))
+			return ask("secrets", problem.Errorf("%s is a link to the owner's secret file, so the human decides", shell.Quote(t.Text)).WithFix("approve it if you asked for this change").Protecting("the workspace's secrets"))
 		}
 	}
 	return allow()
@@ -912,7 +913,7 @@ func secretRule(s Scope, c shell.Command) Decision {
 		args = args[1:]
 	}
 	echo := func(what string) Decision {
-		return deny("secrets", "%s prints the environment, which holds secrets → print one variable you need, such as echo \"$PATH\", or let the tool read its own configuration", what)
+		return deny("secrets", problem.Errorf("%s prints the environment, which holds secrets", what).WithFix("print one variable you need, such as echo \"$PATH\", or let the tool read its own configuration").Protecting("the secrets in the environment"))
 	}
 	switch name {
 	case "env", "printenv":
@@ -943,12 +944,12 @@ func secretRule(s Scope, c shell.Command) Decision {
 	}
 	for _, a := range args {
 		if t, ok := mentions(a); ok {
-			return ask("secrets", "this command reads %s, which holds secrets, so the human decides → approve it if you asked for this; otherwise tools that need it read it themselves", shell.Quote(t))
+			return ask("secrets", problem.Errorf("this command reads %s, which holds secrets, so the human decides", shell.Quote(t)).WithFix("approve it if you asked for this; otherwise tools that need it read it themselves").Protecting("the workspace's secrets"))
 		}
 	}
 	for _, r := range c.Redirs {
 		if t, ok := mentions(r.Target); ok {
-			return ask("secrets", "this command reads or writes %s, which holds secrets, so the human decides → approve it if you asked for this; otherwise leave the file to the tools that use it", shell.Quote(t))
+			return ask("secrets", problem.Errorf("this command reads or writes %s, which holds secrets, so the human decides", shell.Quote(t)).WithFix("approve it if you asked for this; otherwise leave the file to the tools that use it").Protecting("the workspace's secrets"))
 		}
 	}
 	return allow()
@@ -1090,11 +1091,11 @@ func muxRule(s Scope, c shell.Command) Decision {
 	name := c.Name()
 	args := c.Args[1:]
 	refuse := func() Decision {
-		return deny("multiplexer", "%s would run a command in a pane outside this lane, where the guards cannot see it → run it here, in the lane's shell", name)
+		return deny("multiplexer", problem.Errorf("%s would run a command in a pane outside this lane, where the guards cannot see it", name).WithFix("run it here, in the lane's shell").Protecting("the guards, which cannot see a command run in another pane"))
 	}
 	for _, a := range args {
 		if a.Known && strings.Contains(a.Text, "herdr") && strings.Contains(a.Text, ".sock") {
-			return deny("multiplexer", "this command talks to herdr's socket, which can run commands outside this lane → run it here, in the lane's shell")
+			return deny("multiplexer", problem.New("this command talks to herdr's socket, which can run commands outside this lane", "run it here, in the lane's shell").Protecting("the guards, which cannot see a command run in another pane"))
 		}
 	}
 	switch name {
@@ -1245,14 +1246,14 @@ func unattachedRule(s Scope, c shell.Command) Decision {
 			case !ok:
 				unclear = true
 			case within(abs, s.Owner):
-				return deny("attach", "%s changes %s, and this session is not attached to a lane: the owner checkout belongs to the human %s", what, shell.Quote(t.Text), s.attachHint())
+				return deny("attach", problem.Errorf("%s changes %s, and this session is not attached to a lane: the owner checkout belongs to the human", what, shell.Quote(t.Text)).WithFix(s.attachHint()).Protecting("the owner checkout, which belongs to the human"))
 			}
 		}
 		if !unclear {
 			return allow()
 		}
 	}
-	return ask("attach", "%s may change files, and this session is not attached to a lane, so the human decides → approve it if it only reads; otherwise %s", what, strings.TrimPrefix(s.attachHint(), "→ "))
+	return ask("attach", problem.Errorf("%s may change files, and this session is not attached to a lane, so the human decides", what).WithFix(fmt.Sprintf("approve it if it only reads; otherwise %s", s.attachHint())).Protecting("the owner checkout, which belongs to the human"))
 }
 
 // unattachedWrites are what a command writes, and whether that is all it can write: a reading command
@@ -1305,7 +1306,7 @@ func (s Scope) publishDecision(action string, c shell.Command, args []shell.Word
 		capability = "merge"
 	}
 	if s.Role == Lane && slices.Contains(s.RoleDeny, capability) {
-		d := deny("role", "this lane's role does not %s → commit your work and report back; a session in another role, or the human, does that", capability)
+		d := deny("role", problem.Errorf("this lane's role does not %s", capability).WithFix("commit your work and report back; a session in another role, or the human, does that").Protecting("the division of work between the lane's role and the human"))
 		return &d
 	}
 	if s.Role != Lane {
@@ -1487,12 +1488,12 @@ func publicationRule(s Scope, c shell.Command) Decision {
 	if action := publishAction(name, sub, sub2, c, args); action != "" && s.preauthorized(action, c) {
 		switch {
 		case actsOnAnMR(args) && !s.ownMergeRequest(args):
-			return deny("publication", "%s, and only this lane's own merge request is pre-approved, which aw cannot tell from a number or another repository → run it from the project's worktree with no number, so that it means this lane's branch; if it is not this lane's, ask the human to do it", what)
+			return deny("publication", problem.Errorf("%s, and only this lane's own merge request is pre-approved, which aw cannot tell from a number or another repository", what).WithFix("run it from the project's worktree with no number, so that it means this lane's branch; if it is not this lane's, ask the human to do it").Protecting("what reaches the forge in the team's name"))
 		case action == "push" && !isAW(c) && !s.pushesOwnBranch(args):
-			return deny("publication", "%s, and only this lane's own branch is pre-approved → run git push -u origin HEAD from the worktree; for anything else, ask the human to do it", what)
+			return deny("publication", problem.Errorf("%s, and only this lane's own branch is pre-approved", what).WithFix("run git push -u origin HEAD from the worktree; for anything else, ask the human to do it").Protecting("what reaches the forge in the team's name"))
 		}
 	}
-	return ask("publication", "%s, which needs the human's approval → approve it, or stop being asked by adding it to [publication] allow in workspace.toml or your own aw settings (push, open-merge-request, merge)", what)
+	return ask("publication", problem.Errorf("%s, which needs the human's approval", what).WithFix("approve it, or stop being asked by adding it to [publication] allow in workspace.toml or your own aw settings (push, open-merge-request, merge)").Protecting("what reaches the forge in the team's name"))
 }
 
 // UnpreparedHint is how the note on a project that is not set up yet begins, so that the hook can
@@ -1513,8 +1514,8 @@ func unpreparedRule(s Scope, c shell.Command) Decision {
 	}
 	for dir, project := range s.Unprepared {
 		if within(c.Dir.Physical, dir) {
-			return allowWith(fmt.Sprintf("%s (its install and setup hooks run on first use) → run its commands as bin/aw run %s <command>, which sets it up first, or run bin/aw setup %s --project %s now",
-				UnpreparedHint(project), project, s.LaneName, project))
+			return allowWith(problem.Errorf("%s (its install and setup hooks run on first use)", UnpreparedHint(project)).WithFix(
+				fmt.Sprintf("run its commands as bin/aw run %s <command>, which sets it up first, or run bin/aw setup %s --project %s now", project, s.LaneName, project)))
 		}
 	}
 	return allow()

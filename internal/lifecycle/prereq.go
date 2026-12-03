@@ -16,6 +16,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/gitx/gitenv"
+	"github.com/connor981332/agent-workspace/internal/problem"
 )
 
 // Prerequisites (plans/dogfood-0.3.md, decision 8): what the machine must have before a project's
@@ -55,15 +56,12 @@ func (r PrereqResult) Fresh(now time.Time) bool {
 }
 
 // Unmet says what is missing and what the human does about it, in one line.
-func (r PrereqResult) Unmet() string {
-	s := fmt.Sprintf("prerequisite %s is not met", r.Name)
+func (r PrereqResult) Unmet() problem.Problem {
+	what := fmt.Sprintf("prerequisite %s is not met", r.Name)
 	if r.Message != "" {
-		s += " (" + r.Message + ")"
+		what += " (" + r.Message + ")"
 	}
-	if r.Fix != "" {
-		s += " → " + r.Fix
-	}
-	return s
+	return problem.Problem{What: what, Fix: r.Fix}
 }
 
 // LastPrereqs reads the results kept in the workspace's state directory, without checking anything.
@@ -153,7 +151,7 @@ func (r *Runner) awaitPrereqs(ctx context.Context, s Step, wait func(detail stri
 		var unmet []string
 		for _, n := range names {
 			if res := Prereq(ctx, r.Owner, r.CacheDir, n, r.Cfg.Prerequisites[n]); !res.Met {
-				unmet = append(unmet, res.Unmet())
+				unmet = append(unmet, res.Unmet().Text())
 			}
 		}
 		if len(unmet) == 0 {
@@ -165,7 +163,7 @@ func (r *Runner) awaitPrereqs(ctx context.Context, s Step, wait func(detail stri
 			wait(detail)
 		}
 		if time.Now().After(deadline) {
-			return false, strings.Join(unmet, "; ") + ", for half an hour → meet it, then aw setup " + r.Lane.Name
+			return false, problem.Problem{What: strings.Join(unmet, "; ") + ", for half an hour", Fix: "meet it, then aw setup " + r.Lane.Name}.Text()
 		}
 		select {
 		case <-ctx.Done():

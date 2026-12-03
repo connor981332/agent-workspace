@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/connor981332/agent-workspace/internal/problem"
 )
 
 // SchemaVersion is the state schema this binary reads and writes: the number of migrations.
@@ -237,7 +239,7 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("replacing the old backup %s: %w", backup, err)
 		}
 		if _, err := s.db.Exec(`VACUUM INTO ?`, backup); err != nil {
-			return fmt.Errorf("backing up %s before migrating it: %w → free some disk space, then retry; nothing was changed", s.path, err)
+			return problem.Errorf("backing up %s before migrating it: %w", s.path, err).WithFix("free some disk space, then retry; nothing was changed")
 		}
 		if err := os.Chmod(backup, 0o600); err != nil {
 			return err
@@ -247,7 +249,7 @@ func (s *Store) migrate() error {
 	if from == 0 {
 		var mode string
 		if err := s.db.QueryRow(`PRAGMA journal_mode = WAL`).Scan(&mode); err != nil || mode != "wal" {
-			return fmt.Errorf("putting %s in WAL mode: %v (mode %q) → check that the file system supports it", s.path, err, mode)
+			return problem.Errorf("putting %s in WAL mode: %v (mode %q)", s.path, err, mode).WithFix("check that the file system supports it")
 		}
 	}
 	tx, err := s.db.Begin()
@@ -257,7 +259,7 @@ func (s *Store) migrate() error {
 	defer tx.Rollback()
 	for v := from; v < SchemaVersion; v++ {
 		if _, err := tx.Exec(migrations[v]); err != nil {
-			return fmt.Errorf("migrating %s from state schema %d to %d: %w → nothing was changed; report this with the output of aw doctor", s.path, v, v+1, err)
+			return problem.Errorf("migrating %s from state schema %d to %d: %w", s.path, v, v+1, err).WithFix("nothing was changed; report this with the output of aw doctor")
 		}
 	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion)); err != nil {

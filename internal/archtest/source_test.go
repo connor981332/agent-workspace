@@ -1,0 +1,221 @@
+package archtest
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// The source check enforces rules about the code itself, which go list cannot see: who constructs
+// what, who calls what, which conventions are on their way out (plans/architecture.md, "The source
+// check"). It parses non-test files only, without type checking, so it stays fast.
+//
+// A hard rule allows a pattern only in named packages. A ratchet is a count per package that may
+// fall but not rise; when it falls, lower the table here, so that the table always says where
+// things stand.
+
+type sourceFile struct {
+	dir  string // module-relative, e.g. internal/cli
+	path string // module-relative file path
+	fset *token.FileSet
+	file *ast.File
+}
+
+func (s sourceFile) pos(p token.Pos) string {
+	return s.path + ":" + strconv.Itoa(s.fset.Position(p).Line)
+}
+
+var (
+	parseOnce   sync.Once
+	parsedFiles []sourceFile
+	parseErr    error
+)
+
+func moduleSource(t *testing.T) []sourceFile {
+	t.Helper()
+	parseOnce.Do(func() {
+		root, err := filepath.Abs("../..")
+		if err != nil {
+			parseErr = err
+			return
+		}
+		for _, top := range []string{"cmd", "internal"} {
+			parseErr = filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if d.IsDir() {
+					if d.Name() == "testdata" {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+					return nil
+				}
+				fset := token.NewFileSet()
+				f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+				if err != nil {
+					return err
+				}
+				rel, _ := filepath.Rel(root, path)
+				rel = filepath.ToSlash(rel)
+				parsedFiles = append(parsedFiles, sourceFile{dir: filepath.ToSlash(filepath.Dir(rel)), path: rel, fset: fset, file: f})
+				return nil
+			})
+			if parseErr != nil {
+				return
+			}
+		}
+	})
+	if parseErr != nil {
+		t.Fatalf("parsing the module: %v", parseErr)
+	}
+	return parsedFiles
+}
+
+// finder returns the positions in one file where a pattern occurs.
+type finder func(s sourceFile) []token.Pos
+
+type hardRule struct {
+	name    string
+	why     string
+	allowed []string // packages, with their subpackages, where the pattern may occur
+	find    finder
+}
+
+type ratchet struct {
+	name  string
+	why   string
+	find  finder
+	table map[string]int // package → the most it may have
+}
+
+var hardRules = []hardRule{
+	{
+		name:    "text cut at the arrow",
+		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
+		allowed: []string{"internal/problem"},
+		find: calls(func(c *ast.CallExpr) bool {
+			return isCall(c, "strings", "Cut") && len(c.Args) == 2 && isStringLit(c.Args[1], " → ")
+		}),
+	},
+}
+
+var ratchets = []ratchet{
+	{
+		name: "messages with the fix after an arrow",
+		why:  "a message and its fix are a problem.Problem, not text joined by an arrow (plans/architecture.md, phase 1)",
+		find: stringLiterals(func(s string) bool { return strings.Contains(s, " → ") }),
+		table: map[string]int{
+			"internal/cli": 133, "internal/lanes": 91, "internal/runners": 39,
+			"internal/providers": 24, "internal/harness": 15, "internal/app": 9,
+			"internal/mux": 8, "internal/launcher": 6, "internal/broker": 5,
+			"internal/workspace": 4, "internal/modules": 3, "internal/config": 2,
+			"internal/compose": 3, "internal/upgrade": 2, "internal/procs": 2, "internal/inspect": 2, "internal/problem": 1,
+		},
+	},
+}
+
+func TestHardRules(t *testing.T) {
+	files := moduleSource(t)
+	for _, r := range hardRules {
+		for _, s := range files {
+			if under(s.dir, r.allowed) {
+				continue
+			}
+			for _, p := range r.find(s) {
+				t.Errorf("%s: %s outside %s: %s", s.pos(p), r.name, strings.Join(r.allowed, ", "), r.why)
+			}
+		}
+	}
+}
+
+func TestRatchets(t *testing.T) {
+	files := moduleSource(t)
+	for _, r := range ratchets {
+		counts := map[string]int{}
+		where := map[string][]string{}
+		for _, s := range files {
+			for _, p := range r.find(s) {
+				counts[s.dir]++
+				where[s.dir] = append(where[s.dir], s.pos(p))
+			}
+		}
+		dirs := make([]string, 0, len(counts)+len(r.table))
+		for d := range counts {
+			dirs = append(dirs, d)
+		}
+		for d := range r.table {
+			if _, ok := counts[d]; !ok {
+				dirs = append(dirs, d)
+			}
+		}
+		sort.Strings(dirs)
+		for _, d := range dirs {
+			got, limit := counts[d], r.table[d]
+			switch {
+			case got > limit:
+				t.Errorf("%s: %d %s, more than the %d allowed (%s). New ones: %s", d, got, r.name, limit, r.why, strings.Join(where[d], ", "))
+			case got < limit:
+				t.Errorf("%s: %d %s, fewer than the table's %d: lower it to %d in internal/archtest/source_test.go", d, got, r.name, limit, got)
+			}
+		}
+	}
+}
+
+// stringLiterals finds string literals whose value matches.
+func stringLiterals(match func(string) bool) finder {
+	return func(s sourceFile) []token.Pos {
+		var out []token.Pos
+		ast.Inspect(s.file, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if v, err := strconv.Unquote(lit.Value); err == nil && match(v) {
+					out = append(out, lit.Pos())
+				}
+			}
+			return true
+		})
+		return out
+	}
+}
+
+// calls finds call expressions that match.
+func calls(match func(*ast.CallExpr) bool) finder {
+	return func(s sourceFile) []token.Pos {
+		var out []token.Pos
+		ast.Inspect(s.file, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok && match(c) {
+				out = append(out, c.Pos())
+			}
+			return true
+		})
+		return out
+	}
+}
+
+// isCall reports whether c calls pkg.name.
+func isCall(c *ast.CallExpr, pkg, name string) bool {
+	se, ok := c.Fun.(*ast.SelectorExpr)
+	if !ok || se.Sel.Name != name {
+		return false
+	}
+	id, ok := se.X.(*ast.Ident)
+	return ok && id.Name == pkg
+}
+
+func isStringLit(e ast.Expr, want string) bool {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return false
+	}
+	v, err := strconv.Unquote(lit.Value)
+	return err == nil && v == want
+}

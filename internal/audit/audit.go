@@ -18,6 +18,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/runners"
 	"github.com/connor981332/agent-workspace/internal/upgrade"
 )
@@ -47,6 +48,9 @@ type Suggestion struct {
 	Message string `json:"message"`
 	Fix     string `json:"fix"`
 }
+
+// Problem is the suggestion's message and fix.
+func (s Suggestion) Problem() problem.Problem { return problem.Problem{What: s.Message, Fix: s.Fix} }
 
 // Suggest returns the suggestions for a workspace whose owner checkout is owner, leaving out the
 // ones the team declined. version is the running aw's.

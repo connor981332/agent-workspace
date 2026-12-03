@@ -21,6 +21,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/evidence"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/problem"
 )
 
 // Project is what could be found out about one project.
@@ -59,6 +60,9 @@ type Finding struct {
 	Message string `json:"message"`
 	Fix     string `json:"fix"`
 }
+
+// Problem is the finding's message and fix.
+func (f Finding) Problem() problem.Problem { return problem.Problem{What: f.Message, Fix: f.Fix} }
 
 var skipDirs = []string{".git", ".worktrees", "node_modules", "vendor", "dist", "build", "tmp", "target", ".venv", "log", "coverage"}
 

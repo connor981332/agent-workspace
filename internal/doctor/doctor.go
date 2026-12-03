@@ -30,6 +30,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/launcher"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/platform"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/runners"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/state"
@@ -52,6 +53,14 @@ type Check struct {
 	Message string `json:"message"`
 	Fix     string `json:"fix,omitempty"`
 }
+
+// CheckOf is a check whose message and fix come from a problem.
+func CheckOf(name, status string, p problem.Problem) Check {
+	return Check{Name: name, Status: status, Message: p.What, Fix: p.Fix}
+}
+
+// Problem is the check's message and fix.
+func (c Check) Problem() problem.Problem { return problem.Problem{What: c.Message, Fix: c.Fix} }
 
 // Report is every check, in order.
 type Report struct {
@@ -99,7 +108,8 @@ func RunWith(dir, version string, o Options) *Report {
 	ws, err := workspace.Find(dir)
 	t.Mark("find workspace")
 	if err != nil {
-		msg, fix, _ := strings.Cut(err.Error(), " → ")
+		p := problem.From(err)
+		msg, fix := p.What, p.Fix
 		add(Check{Name: "workspace", Status: Fail, Message: msg, Fix: fix})
 		addMachine(add)
 		return r
@@ -211,7 +221,8 @@ func checkOwnerCheckout(ws *workspace.Workspace, c *config.Config, add func(Chec
 	m := &lanes.Manager{WS: ws, Cfg: c}
 	drift := m.OwnerConfigDrift(ctx)
 	for _, d := range drift {
-		msg, fix, _ := strings.Cut(d, " → ")
+		p := problem.Parse(d, nil)
+		msg, fix := p.What, p.Fix
 		add(Check{Name: "owner checkout", Status: Warn, Message: msg, Fix: fix})
 	}
 	if len(drift) == 0 {
@@ -235,10 +246,12 @@ func checkLanes(ws *workspace.Workspace, c *config.Config, stateDir string, add 
 		}
 		switch {
 		case r.Blocked != "":
-			msg, fix, _ := strings.Cut(r.Blocked, " → ")
+			p := problem.Parse(r.Blocked, nil)
+			msg, fix := p.What, p.Fix
 			add(Check{Name: name, Status: Fail, Message: msg, Fix: fix})
 		case r.Warning != "":
-			msg, fix, _ := strings.Cut(r.Warning, " → ")
+			p := problem.Parse(r.Warning, nil)
+			msg, fix := p.What, p.Fix
 			add(Check{Name: name, Status: Warn, Message: msg, Fix: fix})
 		case r.Note != "":
 			add(Check{Name: name, Status: Info, Message: r.Note})
@@ -283,10 +296,10 @@ func keyed(e *config.Error) string {
 	return e.Msg
 }
 
-func firstPart(err error) string { m, _, _ := strings.Cut(err.Error(), " → "); return m }
+func firstPart(err error) string { return problem.From(err).What }
 
 func fixPart(err error, fallback string) string {
-	if _, fix, ok := strings.Cut(err.Error(), " → "); ok {
+	if fix := problem.From(err).Fix; fix != "" {
 		return fix
 	}
 	return fallback

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/connor981332/agent-workspace/internal/policy"
+	"github.com/connor981332/agent-workspace/internal/problem"
 )
 
 func fixture(t *testing.T, dir, name string) []byte {
@@ -225,18 +226,18 @@ func TestGrokShape(t *testing.T) {
 		t.Errorf("a truncated tool input was accepted")
 	}
 	var out, errOut bytes.Buffer
-	if code := replyGrok(p, policy.Decision{Verdict: policy.Deny, Message: "no"}, &out, &errOut); code != Deny || !strings.Contains(out.String(), `"decision":"deny"`) {
+	if code := replyGrok(p, policy.Decision{Verdict: policy.Deny, Problem: problem.Problem{What: "no"}}, &out, &errOut); code != Deny || !strings.Contains(out.String(), `"decision":"deny"`) {
 		t.Errorf("a Grok deny: %d %s", code, out.String())
 	}
 }
 
 func TestClaudeReplies(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := replyClaude(Payload{}, policy.Decision{Verdict: policy.Deny, Message: "outside the lane"}, &out, &errOut); code != Deny || !strings.Contains(errOut.String(), "outside the lane") {
+	if code := replyClaude(Payload{}, policy.Decision{Verdict: policy.Deny, Problem: problem.Problem{What: "outside the lane"}}, &out, &errOut); code != Deny || !strings.Contains(errOut.String(), "outside the lane") {
 		t.Errorf("deny: %d %q", code, errOut.String())
 	}
 	out.Reset()
-	if code := replyClaude(Payload{}, policy.Decision{Verdict: policy.Ask, Message: "push?"}, &out, &errOut); code != Allow || !strings.Contains(out.String(), `"permissionDecision":"ask"`) {
+	if code := replyClaude(Payload{}, policy.Decision{Verdict: policy.Ask, Problem: problem.Problem{What: "push?"}}, &out, &errOut); code != Allow || !strings.Contains(out.String(), `"permissionDecision":"ask"`) {
 		t.Errorf("ask: %d %q", code, out.String())
 	}
 	out.Reset()
