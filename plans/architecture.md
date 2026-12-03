@@ -10,19 +10,33 @@ This is a refactor. Behaviour does not change, and nothing is rewritten in anoth
 
 ## Status
 
-**State:** PLANNED
+**State:** PARTIALLY IMPLEMENTED
 
-**Updated:** 2026-12-02
+**Updated:** 2026-12-03
 
-**Branches / MRs:** #158 (this plan, the review and the owner's direction).
+**Branches / MRs:** #158 (this plan, the review and the owner's direction). Phase 1: #159.
 
-**Done:** The plan. Phases 1 and 2 are designed in detail; phases 3 to 6 have scope, intent and
-done-criteria, and each gets a short design pass, recorded here, when it starts.
+**Done:** Phase 1, every done-criterion met. Differences from the plan as written:
+- Each phase is one branch and one PR, with one commit per planned PR step (1.1 to 1.4), so that
+  the four-platform CI runs once per phase, as the owner prefers for milestones; acceptance and
+  unit tests run locally after every step.
+- The ratchet table starts from counts of string literals in parsed source, which differ slightly
+  from the review's grep: `cli` 135, `lanes` 91, `policy` 56, `runners` 39, `state` 8.
+- 1.3: `lifecycle.Incomplete` keeps the log's tail after the fix by wrapping the problem, which
+  `problem.From` reads as before. `state.UnreadableError` and the state's other messages moved too,
+  so that `state` reaches zero.
+- 1.4: notes on allowed calls are built from problems as well, so that `policy` reaches zero. An
+  ask that becomes a deny, for a harness that cannot ask, keeps its text: the fix becomes the
+  original fix, then the reason and the fix that applies, joined with `problem.Arrow`. Team guards'
+  messages are the team's own text, read with `problem.Parse`.
+- Arrow ratchet after phase 1: `cli` 133, `lanes` 91, `runners` 39, `providers` 24, `harness` 15,
+  `app` 9, `mux` 8, `launcher` 6, `broker` 5, `workspace` 4, `modules` 3, `compose` 3, `config` 2
+  (the server cycle joins names with an arrow), `upgrade` 2, `procs` 2, `inspect` 2, `problem` 1.
+- Bench (relative to master 16ac762): every operation passes; hook p50 13.3 ms against 14.2 ms.
 
 **In progress:** Nothing.
 
-**Next step:** Phase 1, PR 1.1: add `internal/problem` and the source-check test
-([Phase 1](#phase-1-one-message-and-fix-type-f4)).
+**Next step:** Phase 2, PR 2.1: `app.Open` ([Phase 2](#phase-2-the-application-layer-f1-and-f7s-command-side-half)).
 
 ## Rules for every phase
 
