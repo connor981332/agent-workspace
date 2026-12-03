@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/shell"
 )
 
 // Launch is what to run, and where.
@@ -27,18 +28,17 @@ type Launch struct {
 }
 
 // Quote quotes a word for a POSIX shell.
-func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // shell is the launch as one shell command, which carries its own directory and environment, since
 // a multiplexer's server has neither.
 func (l Launch) shell() string {
 	var b strings.Builder
-	b.WriteString("cd " + Quote(l.Dir) + " && exec env")
+	b.WriteString("cd " + shell.Quote(l.Dir) + " && exec env")
 	for _, e := range l.Env {
-		b.WriteString(" " + Quote(e))
+		b.WriteString(" " + shell.Quote(e))
 	}
 	for _, a := range l.Argv {
-		b.WriteString(" " + Quote(a))
+		b.WriteString(" " + shell.Quote(a))
 	}
 	return b.String()
 }
@@ -108,7 +108,7 @@ func openTmux(ctx context.Context, l Launch, background bool) (string, error) {
 	if _, err := run(ctx, "tmux", "new-session", "-d", "-s", l.Name, l.shell()); err != nil {
 		return "", err
 	}
-	return "tmux session " + l.Name + " (tmux attach -t " + Quote(l.Name) + ")", nil
+	return "tmux session " + l.Name + " (tmux attach -t " + shell.Quote(l.Name) + ")", nil
 }
 
 func openHerdr(ctx context.Context, l Launch, background bool) (string, error) {
@@ -237,7 +237,7 @@ func rootPane(reply []byte) (string, error) {
 }
 
 func openTemplate(ctx context.Context, template string, l Launch) (string, error) {
-	line := strings.NewReplacer("{name}", Quote(l.Name), "{cmd}", "sh -c "+Quote(l.shell())).Replace(template)
+	line := strings.NewReplacer("{name}", shell.Quote(l.Name), "{cmd}", "sh -c "+shell.Quote(l.shell())).Replace(template)
 	var stderr strings.Builder
 	c := exec.CommandContext(ctx, "sh", "-c", line)
 	c.Stderr = &stderr

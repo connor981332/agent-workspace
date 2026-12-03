@@ -484,31 +484,11 @@ func (d *Devcontainer) WriteFragment() error {
 			return fmt.Errorf("cannot write %s: %w → make its directory writable", name, err)
 		}
 	}
-	exclude := filepath.Join(d.Dir, ".git", "info", "exclude")
 	line := ".devcontainer/" + frag
 	if d.overlay != nil {
 		line = ".devcontainer/aw/"
 	}
-	old, err := os.ReadFile(exclude)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if slices.Contains(strings.Split(string(old), "\n"), line) {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if len(old) > 0 && !bytes.HasSuffix(old, []byte("\n")) {
-		line = "\n" + line
-	}
-	_, err = fmt.Fprintln(f, line)
-	return err
+	return workspace.Exclude(d.Dir, line)
 }
 
 // inspected is what aw reads of docker inspect.

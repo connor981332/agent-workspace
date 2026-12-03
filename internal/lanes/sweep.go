@@ -22,6 +22,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/providers"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/state"
+	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -326,7 +327,7 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 	}
 	// An open note is work the lane's agent left outside it, which no merge proves done.
 	if notes, err := state.OpenNotes(m.Store.DB(), l.Number, l.Generation); held == "" && (err != nil || len(notes) > 0) {
-		held = fmt.Sprintf("it has %d open note%s, such as %q → do them, or mark them done with aw note --done <n> in the lane", len(notes), plural(len(notes)), firstNote(notes))
+		held = fmt.Sprintf("it has %d open note%s, such as %q → do them, or mark them done with aw note --done <n> in the lane", len(notes), ui.Plural(len(notes)), firstNote(notes))
 	}
 	root := m.Root(l.Number)
 	if info, err := os.Lstat(root); err != nil {

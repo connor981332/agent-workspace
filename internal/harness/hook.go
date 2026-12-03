@@ -487,7 +487,7 @@ func waitingText(msg string) string {
 const maxPurpose = 80
 
 // firstLine is the start of a prompt, short enough to show as a purpose.
-func firstLine(prompt string) string {
+func purposeOf(prompt string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
 	line = strings.TrimSpace(line)
 	if r := []rune(line); len(r) > maxPurpose {
@@ -499,7 +499,7 @@ func firstLine(prompt string) string {
 // capturePurpose names a session that has no purpose after its first prompt (ux.md, "The session
 // record"). Only a session aw knows and that has none is written to, once, and it never waits.
 func capturePurpose(p Payload) {
-	purpose := firstLine(p.Prompt)
+	purpose := purposeOf(p.Prompt)
 	if purpose == "" || !filepath.IsAbs(p.Cwd) {
 		return
 	}
@@ -581,13 +581,13 @@ func startText(s policy.Scope) string {
 	switch s.Role {
 	case policy.Lane:
 		return fmt.Sprintf("You are working in lane %s, at %s. Change files only inside it; you may read anywhere. If your working directory is elsewhere (your original harness cwd), start every shell command with cd %s && and use absolute paths inside the lane for file tools. Run bin/aw whoami if you are unsure.",
-			s.LaneName, policy.Quote(s.LaneRoot), policy.Quote(s.LaneRoot))
+			s.LaneName, shell.Quote(s.LaneRoot), shell.Quote(s.LaneRoot))
 	case policy.Pair:
 		return "This is a pair session in the owner checkout, granted by the human. You act for the human: you may edit here and in the lanes, change the workspace's own configuration, and run the human's aw commands, such as aw upgrade, aw discard and aw sweep --apply. The team's guards and the safeguards it turned on still apply."
 	}
 	pair := "aw pair"
 	if s.Session != "" {
-		pair = "aw pair --session " + policy.Quote(s.Session)
+		pair = "aw pair --session " + shell.Quote(s.Session)
 	}
 	return `You are in the owner checkout, which belongs to the human. Read-only work needs no attach. Before changing anything, run bin/aw attach "<what you are working on>", then work in the lane root it prints. If the human wants you here instead, they can run ` + pair + `.`
 }

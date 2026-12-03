@@ -20,6 +20,9 @@ func TestGeneratedOverlayPreservesProjectAndRegenerates(t *testing.T) {
 			if err := os.Symlink(dir, alias); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil { // a clone
+				t.Fatal(err)
+			}
 			dev := filepath.Join(dir, ".devcontainer")
 			if err := os.MkdirAll(dev, 0o755); err != nil {
 				t.Fatal(err)

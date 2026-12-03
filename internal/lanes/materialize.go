@@ -111,11 +111,7 @@ func (m *Manager) materialize(ctx context.Context, root string, plans []repoPlan
 			excludes = append(excludes, "/"+d)
 		}
 	}
-	common, err := workspace.GitCommonDir(plans[inGit].owner)
-	if err != nil {
-		return err
-	}
-	return addExcludes(filepath.Join(common, "info", "exclude"), excludes)
+	return workspace.Exclude(plans[inGit].owner, excludes...)
 }
 
 // uncommitted lists the workspace files the owner checkout has and the lane's commit does not, or
@@ -259,11 +255,7 @@ func copyLocalFiles(ctx context.Context, p repoPlan) error {
 		}
 		excludes = append(excludes, "/"+filepath.ToSlash(rel))
 	}
-	common, err := workspace.GitCommonDir(p.owner)
-	if err != nil {
-		return err
-	}
-	return addExcludes(filepath.Join(common, "info", "exclude"), excludes)
+	return workspace.Exclude(p.owner, excludes...)
 }
 
 func cloneFile(ctx context.Context, src, dst string) error {

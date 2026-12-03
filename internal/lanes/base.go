@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -62,13 +63,13 @@ func ownerDrift(ctx context.Context, g run.Git, p *repoPlan, def string) {
 			label(*p), p.current, shortRef(def), p.current, p.current))
 	case n > 0:
 		p.notes = append(p.notes, fmt.Sprintf("%s: your checkout has %d commit%s that %s lacks, and the lane starts without %s → push %s to include %s in new lanes",
-			label(*p), n, plural(n), shortRef(def), them(n), them(n), them(n)))
+			label(*p), n, ui.Plural(n), shortRef(def), them(n), them(n), them(n)))
 	case p.project == "":
 		// The workspace repository holds the configuration lanes are built from, which aw reads from
 		// the owner checkout: one behind origin builds lanes from an older design.
 		if behind := count(ctx, g, def, "^HEAD"); behind > 0 {
 			p.notes = append(p.notes, fmt.Sprintf("%s: your checkout is %d commit%s behind %s, and lanes are configured from its workspace.toml → aw pull",
-				label(*p), behind, plural(behind), shortRef(def)))
+				label(*p), behind, ui.Plural(behind), shortRef(def)))
 		}
 	}
 }
@@ -89,11 +90,11 @@ func (m *Manager) OwnerConfigDrift(ctx context.Context) []string {
 		switch {
 		case current != name && behind > 0:
 			out = append(out, fmt.Sprintf("on %s, %d commit%s behind %s; lanes are configured from its workspace.toml → git switch %s && aw pull",
-				orDetached(current), behind, plural(behind), shortRef(def), name))
+				orDetached(current), behind, ui.Plural(behind), shortRef(def), name))
 		case current != name:
 			out = append(out, fmt.Sprintf("on %s, not %s; lanes are configured from its workspace.toml → git switch %s when that branch is merged", orDetached(current), name, name))
 		case behind > 0:
-			out = append(out, fmt.Sprintf("%d commit%s behind %s as last fetched; lanes are configured from its workspace.toml → aw pull", behind, plural(behind), shortRef(def)))
+			out = append(out, fmt.Sprintf("%d commit%s behind %s as last fetched; lanes are configured from its workspace.toml → aw pull", behind, ui.Plural(behind), shortRef(def)))
 		}
 	}
 	if status, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--", "workspace.toml"); err == nil && strings.TrimSpace(status) != "" {
@@ -156,17 +157,10 @@ func staleNote(plans []repoPlan, now time.Time) string {
 
 func age(d time.Duration) string {
 	if days := int(d.Hours() / 24); days >= 1 {
-		return fmt.Sprintf("%d day%s", days, plural(days))
+		return fmt.Sprintf("%d day%s", days, ui.Plural(days))
 	}
 	h := max(1, int(d.Hours()))
-	return fmt.Sprintf("%d hour%s", h, plural(h))
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
+	return fmt.Sprintf("%d hour%s", h, ui.Plural(h))
 }
 
 func them(n int) string {

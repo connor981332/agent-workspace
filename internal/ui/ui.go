@@ -97,3 +97,17 @@ func Brief(s string, max int) string {
 	}
 	return cut + "…"
 }
+
+// Plural is "s" unless n is 1, for a count in a message.
+func Plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+// FirstLine is the first line of s once leading and trailing space is gone.
+func FirstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return line
+}

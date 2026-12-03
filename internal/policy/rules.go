@@ -60,7 +60,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 	// An unknown path may name a secret, which the secrets safeguard keeps from being read.
 	unknownReadOK := !s.safeguard("secrets")
 	if !c.Dir.Known && !(reads && unknownReadOK) {
-		return deny("boundary", "this command runs after a cd to a directory aw cannot determine, so it is refused → cd to a literal path inside the lane, %s; a variable set earlier in the same command is fine", quote(s.LaneRoot))
+		return deny("boundary", "this command runs after a cd to a directory aw cannot determine, so it is refused → cd to a literal path inside the lane, %s; a variable set earlier in the same command is fine", shell.Quote(s.LaneRoot))
 	}
 	// Each command must run in the lane: from the owner checkout, a session starts with cd into it.
 	// cd is that step, and attaching or asking who it is is allowed. A command that only reads may
@@ -69,9 +69,9 @@ func pathsRule(s Scope, c shell.Command) Decision {
 		!(reads && (c.Dir.Physical != s.start.Physical || namesPathsAbsolutely(c))) {
 		if reads {
 			// Reading the owner checkout disturbs nothing: the warn tier.
-			return allowWith(fmt.Sprintf("aw: this session belongs to lane %s, but this ran in %s, so it read the owner's files → for the lane's, start it with cd %s &&", s.LaneName, quote(c.Dir.Logical), quote(s.LaneRoot)))
+			return allowWith(fmt.Sprintf("aw: this session belongs to lane %s, but this ran in %s, so it read the owner's files → for the lane's, start it with cd %s &&", s.LaneName, shell.Quote(c.Dir.Logical), shell.Quote(s.LaneRoot)))
 		}
-		return deny("boundary", "this session belongs to lane %s, but this command would run in %s, the owner's, and could change it → start it with cd %s &&", s.LaneName, quote(c.Dir.Logical), quote(s.LaneRoot))
+		return deny("boundary", "this session belongs to lane %s, but this command would run in %s, the owner's, and could change it → start it with cd %s &&", s.LaneName, shell.Quote(c.Dir.Logical), shell.Quote(s.LaneRoot))
 	}
 	// A command whose writes are known (cp, mv, redirects…) only reads its other paths.
 	targets, understood := unattachedWrites(c)
@@ -101,7 +101,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 			if !write && unknownReadOK {
 				return allow()
 			}
-			return deny("boundary", "aw reads %s as a path, and its value depends on something aw cannot determine, so it is refused → write the path literally; a variable set earlier in the same command, or a for loop over literal words, is fine", quote(w.Text))
+			return deny("boundary", "aw reads %s as a path, and its value depends on something aw cannot determine, so it is refused → write the path literally; a variable set earlier in the same command, or a for loop over literal words, is fine", shell.Quote(w.Text))
 		}
 		if harmless[text] {
 			return allow()
@@ -114,7 +114,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 			if !write && unknownReadOK {
 				return allow()
 			}
-			return deny("boundary", "the path %s is relative to a directory aw cannot determine → use an absolute path inside the lane", quote(text))
+			return deny("boundary", "the path %s is relative to a directory aw cannot determine → use an absolute path inside the lane", shell.Quote(text))
 		}
 		if project := s.notCheckedOut(abs); project != "" {
 			return s.useRedirect(project)
@@ -892,7 +892,7 @@ func (s Scope) secretLinkWrite(c shell.Command) Decision {
 	}
 	for _, t := range targets {
 		if abs, ok := absolute(t.Text, c.Dir); t.Known && ok && s.isSecret(abs) {
-			return ask("secrets", "%s is a link to the owner's secret file, so the human decides → approve it if you asked for this change", quote(t.Text))
+			return ask("secrets", "%s is a link to the owner's secret file, so the human decides → approve it if you asked for this change", shell.Quote(t.Text))
 		}
 	}
 	return allow()
@@ -943,12 +943,12 @@ func secretRule(s Scope, c shell.Command) Decision {
 	}
 	for _, a := range args {
 		if t, ok := mentions(a); ok {
-			return ask("secrets", "this command reads %s, which holds secrets, so the human decides → approve it if you asked for this; otherwise tools that need it read it themselves", quote(t))
+			return ask("secrets", "this command reads %s, which holds secrets, so the human decides → approve it if you asked for this; otherwise tools that need it read it themselves", shell.Quote(t))
 		}
 	}
 	for _, r := range c.Redirs {
 		if t, ok := mentions(r.Target); ok {
-			return ask("secrets", "this command reads or writes %s, which holds secrets, so the human decides → approve it if you asked for this; otherwise leave the file to the tools that use it", quote(t))
+			return ask("secrets", "this command reads or writes %s, which holds secrets, so the human decides → approve it if you asked for this; otherwise leave the file to the tools that use it", shell.Quote(t))
 		}
 	}
 	return allow()
@@ -1245,7 +1245,7 @@ func unattachedRule(s Scope, c shell.Command) Decision {
 			case !ok:
 				unclear = true
 			case within(abs, s.Owner):
-				return deny("attach", "%s changes %s, and this session is not attached to a lane: the owner checkout belongs to the human %s", what, quote(t.Text), s.attachHint())
+				return deny("attach", "%s changes %s, and this session is not attached to a lane: the owner checkout belongs to the human %s", what, shell.Quote(t.Text), s.attachHint())
 			}
 		}
 		if !unclear {

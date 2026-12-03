@@ -45,7 +45,7 @@ still holds an earlier purpose's commits.`,
 			}
 			for _, r := range results {
 				fmt.Fprintf(out, "%s: reset %s to %s (%s), after archiving its %d commit%s at %s → git branch <name> %s brings them back\n",
-					ui.Clean(r.Repo), ui.Clean(r.Branch), ui.Clean(r.Base), short(r.To), r.Commits, plural(r.Commits), r.Archived, r.Archived)
+					ui.Clean(r.Repo), ui.Clean(r.Branch), ui.Clean(r.Base), short(r.To), r.Commits, ui.Plural(r.Commits), r.Archived, r.Archived)
 			}
 			if err == nil && len(results) == 0 {
 				fmt.Fprintf(out, "Lane %s has no commits of its own to reset.\n", l.Name)
@@ -67,7 +67,7 @@ func leftoverNote(cmd *cobra.Command, m *lanes.Manager, l state.Lane) {
 	var work []string
 	for _, r := range ss[0].Repos {
 		if r.Ahead > 0 {
-			work = append(work, fmt.Sprintf("%s: %d commit%s, %s", r.Project, r.Ahead, plural(r.Ahead), r.Push))
+			work = append(work, fmt.Sprintf("%s: %d commit%s, %s", r.Project, r.Ahead, ui.Plural(r.Ahead), r.Push))
 		}
 	}
 	if len(work) == 0 {

@@ -10,11 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"github.com/connor981332/agent-workspace/internal/workspace"
-	"path"
 	"slices"
 	"strings"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
 // Proof kinds.
@@ -194,7 +194,7 @@ func prove(ctx context.Context, g run.Git, r Repo, baseRef string) Repo {
 			r.Proof = Patch
 			return r
 		}
-		r.Reason = fmt.Sprintf("not proven merged: %d commit%s not in %s: its head is not there, no commit there has the same patch", unmerged, plural(unmerged), baseRef)
+		r.Reason = fmt.Sprintf("not proven merged: %d commit%s not in %s: its head is not there, no commit there has the same patch", unmerged, ui.Plural(unmerged), baseRef)
 	}
 	// A squash or rebase merge leaves neither the commits nor their patches in the base, but the
 	// base then holds every change the lane made: merging the lane in would change nothing. This
@@ -235,7 +235,7 @@ func sameAsBase(ctx context.Context, g run.Git, base, head string) (bool, string
 		return false, "merging it would change the base"
 	}
 	n := len(strings.Fields(changed))
-	return false, fmt.Sprintf("merging it would change %d file%s", n, plural(n))
+	return false, fmt.Sprintf("merging it would change %d file%s", n, ui.Plural(n))
 }
 
 // declaresInside reports whether a declared path could lie inside dir ("dir/"): one under it, or a
@@ -277,34 +277,13 @@ func Declared(entry string, lists ...[]string) bool {
 			ps := strings.Split(p, "/")
 			// A pattern that matches a directory above the entry covers it too.
 			for i := len(segs); i >= 1; i-- {
-				if segmentsMatch(ps, segs[:i]) {
+				if workspace.MatchSegments(ps, segs[:i]) {
 					return true
 				}
 			}
 		}
 	}
 	return false
-}
-
-// segmentsMatch matches path segments against pattern segments, where ** spans any number of
-// directories, none included.
-func segmentsMatch(pattern, p []string) bool {
-	if len(pattern) == 0 {
-		return len(p) == 0
-	}
-	if pattern[0] == "**" {
-		for i := 0; i <= len(p); i++ {
-			if segmentsMatch(pattern[1:], p[i:]) {
-				return true
-			}
-		}
-		return false
-	}
-	if len(p) == 0 {
-		return false
-	}
-	ok, err := path.Match(pattern[0], p[0])
-	return ok && err == nil && segmentsMatch(pattern[1:], p[1:])
 }
 
 func summarize(what, out string) string {
@@ -321,11 +300,4 @@ func summarize(what, out string) string {
 		more = fmt.Sprintf(" and %d more", len(lines)-3)
 	}
 	return fmt.Sprintf("%d %s (%s%s)", len(lines), what, strings.Join(shown, ", "), more)
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
 }

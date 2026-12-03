@@ -329,10 +329,10 @@ func failureContext(err error, output string) string {
 func offerDelegation(cmd *cobra.Command, w *writeContext, setupErr, laneErr error) {
 	var why []string
 	if setupErr != nil {
-		why = append(why, "Setup did not finish: "+firstLine(setupErr.Error())+".")
+		why = append(why, "Setup did not finish: "+ui.FirstLine(setupErr.Error())+".")
 	}
 	if laneErr != nil {
-		why = append(why, "No lane could be created: "+firstLine(laneErr.Error())+".")
+		why = append(why, "No lane could be created: "+ui.FirstLine(laneErr.Error())+".")
 	}
 	what := "The agent will look into this with you. Let it run aw setup, aw sweep --apply and aw park for the next hour, to try its fixes?"
 	for _, line := range why {
@@ -377,7 +377,7 @@ func reportPreflight(cmd *cobra.Command, ws *workspace.Workspace, c *config.Conf
 	case 0:
 		step.Done("nothing found")
 	default:
-		step.Done(fmt.Sprintf("%d finding%s in %s, for the agent to go through with you (aw inspect shows them)", n, plural(n), strings.Join(where, ", ")))
+		step.Done(fmt.Sprintf("%d finding%s in %s, for the agent to go through with you (aw inspect shows them)", n, ui.Plural(n), strings.Join(where, ", ")))
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -1114,10 +1114,4 @@ func (r *rehearsal) dropArchives(ctx context.Context, ws *workspace.Workspace, n
 			g.Run(ctx, "update-ref", "-d", ref)
 		}
 	}
-}
-
-// firstLine is the first line of s, which is what a question has room for.
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	return line
 }

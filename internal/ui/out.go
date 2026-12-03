@@ -33,20 +33,6 @@ type Out struct {
 	logPath string
 }
 
-// agentMarkers are the environment variables harnesses set in their tool calls. An agent reads
-// what it is given: redrawn lines and colour codes only cost it, and can mislead it.
-var agentMarkers = []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "GROK_SESSION_ID", "OPENCODE_SESSION_ID"}
-
-// Agent reports whether this process runs in an agent's tool call, as far as the environment says.
-func Agent() bool {
-	for _, m := range agentMarkers {
-		if os.Getenv(m) != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // NewOut renders to w: live and in colour when w is a terminal and no agent is reading it.
 func NewOut(w io.Writer) *Out {
 	o := &Out{w: w}

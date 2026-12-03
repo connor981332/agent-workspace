@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/connor981332/agent-workspace/internal/sandbox"
+	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
 // hookEvents are the events aw needs, as harnesses name them and as aw hook names them.
@@ -114,10 +115,7 @@ func InstallHarnessConfig(owner string) ([]ConfigResult, error) {
 		data := buf.Bytes()
 		res := ConfigResult{Path: c.Path, Changed: string(old) != string(data)}
 		if res.Changed {
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return out, err
-			}
-			if err := os.WriteFile(path, data, 0o644); err != nil {
+			if err := workspace.WriteFile(path, data); err != nil {
 				return out, err
 			}
 		}
@@ -137,8 +135,5 @@ func installOpenCodePlugin(owner string) (ConfigResult, error) {
 	if res.Changed = string(old) != OpenCodePlugin; !res.Changed {
 		return res, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return res, err
-	}
-	return res, os.WriteFile(path, []byte(OpenCodePlugin), 0o644)
+	return res, workspace.WriteFile(path, []byte(OpenCodePlugin))
 }

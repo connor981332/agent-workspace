@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
 // Paths of the two files, relative to a lane root or the owner checkout.
@@ -57,13 +59,6 @@ func InstallWithDirs(root string, writable, dirs []string) ([]Result, error) {
 		return nil, err
 	}
 	return []Result{c, x}, nil
-}
-
-func write(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o644)
 }
 
 func installClaude(root string, writable []string) (Result, error) {
@@ -124,7 +119,7 @@ func installClaude(root string, writable []string) (Result, error) {
 		return res, nil
 	}
 	res.Changed = true
-	return res, write(path, buf.Bytes())
+	return res, workspace.WriteFile(path, buf.Bytes())
 }
 
 func codexText(writable []string) []byte {
@@ -150,7 +145,7 @@ func installCodex(root string, writable []string) (Result, error) {
 		return res, err
 	}
 	res.Changed = true
-	return res, write(path, want)
+	return res, workspace.WriteFile(path, want)
 }
 
 // Remove deletes what aw wrote in a lane root that is going away or being recycled. Claude Code's
@@ -227,44 +222,11 @@ func Missing(root string, writable []string) []string {
 // Exclude keeps the files out of Git in every worktree of the repository at dir, through the
 // exclude file they share, which no commit carries.
 func Exclude(dir string) error {
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
-		return nil // a workspace kept as plain files has no Git to keep them out of
+	patterns := make([]string, len(Files))
+	for i, f := range Files {
+		patterns[i] = "/" + f
 	}
-	path := filepath.Join(dir, ".git", "info", "exclude")
-	old, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	lines := strings.Split(string(old), "\n")
-	var add strings.Builder
-	if len(old) > 0 && !bytes.HasSuffix(old, []byte("\n")) {
-		add.WriteByte('\n')
-	}
-	changed := false
-	for _, f := range Files {
-		if !slices.Contains(lines, "/"+f) {
-			add.WriteString("/" + f + "\n")
-			changed = true
-		}
-	}
-	if !changed {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	// Lane claims share this file. Rewriting a stale snapshot can erase another claim's
-	// exclusions (and make aw's local records look like the lane's own tracked work).
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	_, writeErr := f.WriteString(add.String())
-	closeErr := f.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	return closeErr
+	return workspace.Exclude(dir, patterns...)
 }
 
 // RehearseCommand is the one command aw onboard lets its lane's agent run without a prompt.
@@ -323,5 +285,5 @@ func AllowRehearse(root string, allow bool) error {
 	if err := enc.Encode(settings); err != nil {
 		return err
 	}
-	return write(path, buf.Bytes())
+	return workspace.WriteFile(path, buf.Bytes())
 }

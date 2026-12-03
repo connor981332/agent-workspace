@@ -261,7 +261,7 @@ func encloses(rec state.Session) bool {
 
 // shellHarness stands for the user's own shell: aw new --shell and aw resume --shell set up the lane
 // and hand it to a person, with no agent and no hooks (plans/agent-feedback.md, 3.2).
-const shellHarness = "shell"
+const shellHarness = ui.ShellSession
 
 // harnessPath finds the program to start for a harness: $SHELL for the shell.
 func harnessPath(harness string) (string, error) {
