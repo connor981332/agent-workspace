@@ -7,9 +7,11 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/ui"
-	"github.com/spf13/cobra"
 )
 
 func newUseCmd() *cobra.Command {
@@ -34,7 +36,7 @@ names another, which only the human does.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			n := m.CallerLane()
 			if lane != "" {
 				l, err := m.Resolve(lane)
@@ -51,8 +53,7 @@ names another, which only the human does.`,
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 			defer stop()
-			progress := cmd.ErrOrStderr()
-			m.Progress = func(line string) { fmt.Fprintln(progress, "aw: "+line) }
+			app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: ")
 			u, err := m.Use(ctx, n, args)
 			if err != nil {
 				return err
@@ -62,10 +63,10 @@ names another, which only the human does.`,
 			var note string
 			if len(u.Added) > 0 {
 				var projects []string
-				if lifecycle.Lazy(w.cfg) {
+				if lifecycle.Lazy(w.Cfg) {
 					projects = []string{}
 				}
-				switch err := runSetup(ctx, w, m, u.Lane, progress, projects); {
+				switch err := w.RunSetup(ctx, m, u.Lane, cmd.ErrOrStderr(), projects); {
 				case errors.Is(err, lifecycle.ErrRunning):
 					note = "the lane's setup is still running, so their prepare runs on their first aw run or aw serve"
 				case err != nil:
@@ -81,7 +82,7 @@ names another, which only the human does.`,
 				fmt.Fprintf(out, "Lane %s already has %s.\n", ui.Clean(u.Lane.Name), strings.Join(args, ", "))
 			default:
 				then := "Their setup runs on their first aw run or aw serve."
-				if !lifecycle.Lazy(w.cfg) {
+				if !lifecycle.Lazy(w.Cfg) {
 					then = "They are set up."
 				}
 				fmt.Fprintf(out, "Checked out %s in lane %s, on its branch. %s\n", strings.Join(u.Added, ", "), ui.Clean(u.Lane.Name), then)

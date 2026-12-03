@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,11 +13,9 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/audit"
-	"github.com/connor981332/agent-workspace/internal/compose"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/doctor"
 	"github.com/connor981332/agent-workspace/internal/launcher"
-	"github.com/connor981332/agent-workspace/internal/modules"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/upgrade"
 	"github.com/connor981332/agent-workspace/internal/workspace"
@@ -81,7 +77,7 @@ the same version applies those choices.`,
 				fmt.Fprintf(cmd.ErrOrStderr(), "aw: AW_TOOL_PATH is set, and aw upgrade ignores it: aw %s itself finishes the upgrade\n", target)
 			}
 			if target != from {
-				if err := movePin(cmd, ws.Owner, from, target, env); err != nil {
+				if err := app.MovePin(cmd.ErrOrStderr(), ws.Owner, from, target, env); err != nil {
 					return err
 				}
 			}
@@ -102,45 +98,6 @@ the same version applies those choices.`,
 	cmd.Flags().StringArrayVar(&eject, "eject", nil, "keep this hand-edited managed file, and stop aw managing it")
 	cmd.Flags().StringArrayVar(&take, "take", nil, "replace this hand-edited managed file with the new version")
 	return cmd
-}
-
-// movePin rewrites the pin and has the launcher fetch and verify the new binary. If that fails the
-// pin goes back, so that a failed download leaves the workspace as it was.
-func movePin(cmd *cobra.Command, owner, from, target string, env []string) error {
-	lock, platforms, err := launcher.Lock(launcher.Mirror(target), target)
-	if err != nil {
-		return err
-	}
-	if len(platforms) < len(launcher.Platforms) {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: aw %s has binaries for only %s\n", target, strings.Join(platforms, ", "))
-	}
-	versionPath, lockPath := filepath.Join(owner, launcher.VersionPath), filepath.Join(owner, launcher.LockPath)
-	oldVersion, err := os.ReadFile(versionPath)
-	if err != nil {
-		return err
-	}
-	oldLock, err := os.ReadFile(lockPath)
-	if err != nil {
-		return err
-	}
-	restore := func() {
-		os.WriteFile(versionPath, oldVersion, 0o644)
-		os.WriteFile(lockPath, oldLock, 0o644)
-	}
-	if err := os.WriteFile(versionPath, []byte(target+"\n"), 0o644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(lockPath, lock, 0o644); err != nil {
-		restore()
-		return err
-	}
-	fetch := exec.Command(filepath.Join(owner, launcher.ScriptPath), "version")
-	fetch.Env, fetch.Stderr = env, cmd.ErrOrStderr()
-	if err := fetch.Run(); err != nil {
-		restore()
-		return fmt.Errorf("could not fetch and verify aw %s (%v), so the workspace stays on %s", target, err, from)
-	}
-	return nil
 }
 
 func newUpgradeFinishCmd() *cobra.Command {
@@ -196,7 +153,7 @@ func finishUpgrade(cmd *cobra.Command, from string, eject, take []string) error 
 	}
 
 	// The configuration comes first: everything else reads it.
-	if err := migrateConfig(cmd, ws.Owner); err != nil {
+	if err := app.MigrateConfig(cmd.OutOrStdout(), cmd.ErrOrStderr(), ws.Owner); err != nil {
 		return err
 	}
 	ws, c, err := loadConfig()
@@ -210,11 +167,11 @@ func finishUpgrade(cmd *cobra.Command, from string, eject, take []string) error 
 	}
 	w.Close()
 
-	edited, err := regenerate(cmd, ws.Owner, c, eject, take)
+	edited, err := app.Regenerate(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), ws.Owner, c, eject, take)
 	if err != nil {
 		return err
 	}
-	report := doctor.Run(ws.Owner, to, false)
+	report := app.Doctor(cmd.Context(), ws.Owner, to, doctor.Options{})
 	for _, check := range report.Checks {
 		if check.Status == doctor.Warn || check.Status == doctor.Fail {
 			fmt.Fprintf(errOut, "doctor: %s: %s\n", check.Name, ui.Clean(check.Message))
@@ -237,100 +194,6 @@ func finishUpgrade(cmd *cobra.Command, from string, eject, take []string) error 
 	// default branch with a workspace.toml its own pinned aw cannot read.
 	fmt.Fprintln(out, "Put any workspace.toml change that needs this version in the same merge request: merged apart, the default branch is broken in between.")
 	return nil
-}
-
-// migrateConfig brings workspace.toml to this binary's schema and shows what changed.
-func migrateConfig(cmd *cobra.Command, owner string) error {
-	path := filepath.Join(owner, config.TeamFile)
-	old, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	next, err := upgrade.Migrate(string(old), config.SchemaVersion)
-	if err != nil {
-		return err
-	}
-	if next == string(old) {
-		return nil
-	}
-	if err := os.WriteFile(path, []byte(next), 0o644); err != nil {
-		return err
-	}
-	diff := exec.CommandContext(context.Background(), "git", "-C", owner, "--no-pager", "diff", "--no-color", "--", config.TeamFile)
-	diff.Stdout, diff.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
-	_ = diff.Run() // it only shows what is already done
-	return nil
-}
-
-// regenerate refreshes the managed files, and returns those left alone because of a hand edit.
-func regenerate(cmd *cobra.Command, owner string, c *config.Config, eject, take []string) ([]string, error) {
-	// A --take aw cannot act on says so, rather than being ignored.
-	generated, err := modules.Paths(owner, c.Workspace.Namespace, c.Workspace.Name)
-	if err != nil {
-		return nil, err
-	}
-	generated = append(append(generated, compose.SkillPaths()...), launcher.ScriptPath)
-	for _, f := range take {
-		if !slices.Contains(generated, f) {
-			return nil, fmt.Errorf("--take %s: aw does not generate that file, so there is no new version to take → name a file from the list of hand-edited files, as a path from the workspace root", f)
-		}
-	}
-	for _, f := range eject {
-		if f != launcher.ScriptPath {
-			if _, err := modules.Eject(owner, c.Workspace.Namespace, c.Workspace.Name, f); err != nil {
-				return nil, err
-			}
-		}
-	}
-	edited, err := modules.Refresh(owner, c.Workspace.Namespace, c.Workspace.Name, take)
-	if err != nil {
-		return nil, err
-	}
-	path := filepath.Join(owner, launcher.ScriptPath)
-	recorded := upgrade.Recorded(owner, launcher.ScriptPath)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	switch {
-	case slices.Contains(eject, launcher.ScriptPath):
-		if err := upgrade.Record(owner, launcher.ScriptPath, ""); err != nil {
-			return nil, err
-		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s is yours now: aw will not manage it\n", launcher.ScriptPath)
-	case recorded == "":
-		// Ejected earlier: it stays the team's.
-	case upgrade.Hash(data) != recorded && !slices.Contains(take, launcher.ScriptPath):
-		edited = append(edited, launcher.ScriptPath)
-	default:
-		if err := os.WriteFile(path, launcher.Script, 0o755); err != nil {
-			return nil, err
-		}
-		if err := upgrade.Record(owner, launcher.ScriptPath, upgrade.Hash(launcher.Script)); err != nil {
-			return nil, err
-		}
-	}
-	if _, skillEdits, err := compose.ApplySkills(owner, take...); err != nil {
-		return nil, err
-	} else {
-		edited = append(edited, skillEdits...)
-	}
-	if _, err := app.InstallGitHooks(cmd.Context(), owner, c); err != nil {
-		return nil, err
-	}
-	if _, err := app.InstallHarnessConfig(owner); err != nil {
-		return nil, err
-	}
-	instructions, err := compose.Apply(cmd.Context(), owner, c.Workspace.Name, c.Workspace.Namespace)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range instructions {
-		if r.Edited {
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", r.Note)
-		}
-	}
-	return edited, nil
 }
 
 // auditHint points to aw audit when the upgrade brought changes that touch keys this workspace sets,

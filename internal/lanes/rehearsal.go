@@ -113,7 +113,7 @@ func (m *Manager) BuildRehearsal(ctx context.Context, l state.Lane, id string, s
 	if r.Cfg, err = config.Load(r.Owner); err != nil {
 		return r, fmt.Errorf("the lane's configuration is invalid: %w", err)
 	}
-	problems, skipped := checkIsolated(r.Owner, m.Cfg.Workspace.Namespace, r.Cfg)
+	problems, skipped := checkIsolated(ctx, r.Owner, m.Cfg.Workspace.Namespace, r.Cfg)
 	for _, s := range skipped {
 		say("skipped, as an accepted finding: " + s)
 	}
@@ -405,7 +405,7 @@ func relTo(dir, file string) string {
 // skipped, and returned as skipped, with the reason (0.1.5 change requests, B1): aw does not start
 // them, and cannot see whether the project's scripts do, so the person's review decides. What aw
 // itself starts, the infrastructure and devcontainers, is always checked.
-func checkIsolated(owner, realNamespace string, c *config.Config) (problems, skipped []string) {
+func checkIsolated(ctx context.Context, owner, realNamespace string, c *config.Config) (problems, skipped []string) {
 	var files []string
 	infra, _ := filepath.Glob(filepath.Join(owner, "infra", "*.y*ml"))
 	more, _ := filepath.Glob(filepath.Join(owner, "infra", "compose.d", "*.y*ml"))
@@ -515,7 +515,7 @@ func checkIsolated(owner, realNamespace string, c *config.Config) (problems, ski
 				private = slices.Concat(pr.Secrets, pr.LocalFiles)
 			}
 		}
-		notRead := inspect.NotReadable(context.Background(), root, private)
+		notRead := inspect.NotReadable(ctx, root, private)
 		filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil

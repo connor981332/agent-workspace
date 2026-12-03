@@ -6,21 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
-	gitrun "github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/harness"
-	"github.com/connor981332/agent-workspace/internal/harness/launch"
 	"github.com/connor981332/agent-workspace/internal/lanes"
-	"github.com/connor981332/agent-workspace/internal/mux"
-	"github.com/connor981332/agent-workspace/internal/platform"
 	"github.com/connor981332/agent-workspace/internal/policy"
-	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -38,7 +33,7 @@ func agentContext() string {
 		return why
 	}
 	for _, h := range harness.Harnesses {
-		if platform.HarnessAncestor(os.Getpid(), h) > 0 {
+		if app.HarnessAncestor(os.Getpid(), h) > 0 {
 			return "it runs under " + h
 		}
 	}
@@ -54,7 +49,7 @@ func unguardedAgent() string {
 		return ""
 	}
 	if cwd, err := os.Getwd(); err == nil {
-		if ws, err := workspace.Find(cwd); err == nil && sandbox.HasAWHooks(ws.Owner) {
+		if ws, err := workspace.Find(cwd); err == nil && app.HasAWHooks(ws.Owner) {
 			return ""
 		}
 	}
@@ -132,10 +127,10 @@ session that is refused a write prints the exact command. Only you can grant pai
 				return err
 			}
 			defer w.Close()
-			if w.ws.LaneRoot != "" {
-				return fmt.Errorf("aw pair is for the owner checkout, and this is the lane at %s → run it from %s", w.ws.LaneRoot, w.ws.Owner)
+			if w.WS.LaneRoot != "" {
+				return fmt.Errorf("aw pair is for the owner checkout, and this is the lane at %s → run it from %s", w.WS.LaneRoot, w.WS.Owner)
 			}
-			others, err := state.PairSessions(w.store.DB())
+			others, err := state.PairSessions(w.Store.DB())
 			if err != nil {
 				return err
 			}
@@ -159,35 +154,35 @@ session that is refused a write prints the exact command. Only you can grant pai
 
 // startPairSession replaces this process with the harness, in the owner checkout. It returns only
 // when something stopped that.
-func startPairSession(cmd *cobra.Command, w *writeContext, harnessName string, useMux bool, args []string) error {
+func startPairSession(cmd *cobra.Command, w *app.App, harnessName string, useMux bool, args []string) error {
 	var err error
 	if harnessName == "" {
-		harnessName = w.cfg.User.Harness
+		harnessName = w.Cfg.User.Harness
 	}
 	if err := lanes.CheckName(harnessName); err != nil {
 		return fmt.Errorf("%q is not a harness name", harnessName)
 	}
-	path, err := exec.LookPath(harnessName)
+	path, err := app.HarnessPath(harnessName)
 	if err != nil {
 		return fmt.Errorf("the harness %s is not installed (not on PATH) → install it, or choose another with --harness or [user] harness", harnessName)
 	}
 	if useMux {
-		if err := mux.Check(w.cfg.User.Multiplexer); err != nil {
+		if err := app.CheckMux(w.Cfg.User.Multiplexer); err != nil {
 			return err
 		}
 	}
-	id := "pair-" + randomHex(8)
+	id := "pair-" + app.RandomHex(8)
 	pid, start := os.Getpid(), ""
 	if useMux {
 		pid = 0 // the harness's own process is recorded by its first hook call
-	} else if start, err = platform.ProcessIdentity(pid); err != nil {
+	} else if start, err = app.ProcessStart(pid); err != nil {
 		return err
 	}
-	if err := savePair(cmd.Context(), w.store, state.Session{Harness: harnessName, HarnessSession: id, PID: pid, PIDStart: start}); err != nil {
+	if err := savePair(cmd.Context(), w.Store, state.Session{Harness: harnessName, HarnessSession: id, PID: pid, PIDStart: start}); err != nil {
 		return err
 	}
-	args = append(launch.SandboxArgs(harnessName, manager(w).SandboxRoots("")), args...)
-	owner, mx := w.ws.Owner, w.cfg.User.Multiplexer
+	args = app.HarnessArgs(harnessName, w.Lanes().SandboxRoots(""), args)
+	owner, mx := w.WS.Owner, w.Cfg.User.Multiplexer
 	w.Close()
 	if useMux {
 		return openInMux(cmd, mx, "pair", owner, harnessName, id, append([]string{harnessName}, args...))
@@ -213,8 +208,8 @@ func savePair(ctx context.Context, store *state.Store, s state.Session) error {
 // only the human runs it. A lane the session held is released, and its work stays there; when that
 // work is uncommitted, a warning says so. The session's process is not known here; its next hook
 // call records it.
-func grantPair(ctx context.Context, w *writeContext, session string, cmd *cobra.Command) error {
-	store := w.store
+func grantPair(ctx context.Context, w *app.App, session string, cmd *cobra.Command) error {
+	store := w.Store
 	h, id, ok := strings.Cut(session, ":")
 	if !ok || id == "" || !slices.Contains(harness.Harnesses, h) {
 		return &usageError{fmt.Errorf("--session takes <harness>:<session id>, with a harness among %v", harness.Harnesses)}
@@ -242,37 +237,14 @@ func grantPair(ctx context.Context, w *writeContext, session string, cmd *cobra.
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Session %s is now a pair session in the owner checkout.\n", session)
 	if left != nil {
-		if err := newBroker(w).ReleaseLane(ctx, left.Number); err != nil {
+		if err := w.Broker().ReleaseLane(ctx, left.Number); err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: lane %s's seats could not be given back (%v) → aw stop releases them\n", ui.Clean(left.Name), err)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "It no longer holds lane %s.\n", ui.Clean(left.Name))
-		if dirty := uncommitted(ctx, store, left.Number); len(dirty) > 0 {
+		if dirty := app.Uncommitted(ctx, store, left.Number); len(dirty) > 0 {
 			fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: lane %s has uncommitted work in %s, which stays in the lane → the pair session can still commit it there (cd %s)\n",
-				ui.Clean(left.Name), strings.Join(dirty, ", "), shell.Quote(manager(w).Root(left.Number)))
+				ui.Clean(left.Name), strings.Join(dirty, ", "), shell.Quote(w.Lanes().Root(left.Number)))
 		}
 	}
 	return nil
-}
-
-// uncommitted names a lane's repositories that have uncommitted changes.
-func uncommitted(ctx context.Context, store *state.Store, lane int) []string {
-	repos, err := state.LaneRepos(store.DB(), lane)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, r := range repos {
-		status, err := gitrun.In(r.Path).Run(ctx, "--no-optional-locks", "status", "--porcelain=v1")
-		if err != nil {
-			continue
-		}
-		if status = workspace.WithoutMaterialized(r.Path, status); status != "" {
-			name := r.Project
-			if name == "" {
-				name = "the workspace repository"
-			}
-			out = append(out, name)
-		}
-	}
-	return out
 }

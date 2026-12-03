@@ -61,7 +61,7 @@ func moduleSource(t *testing.T) []sourceFile {
 					return nil
 				}
 				fset := token.NewFileSet()
-				f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+				f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution|parser.ParseComments)
 				if err != nil {
 					return err
 				}
@@ -88,6 +88,7 @@ type hardRule struct {
 	name    string
 	why     string
 	allowed []string // packages, with their subpackages, where the pattern may occur
+	in      []string // when set, the only packages the rule covers
 	find    finder
 }
 
@@ -99,6 +100,64 @@ type ratchet struct {
 }
 
 var hardRules = []hardRule{
+	{
+		name:    "a lanes.Manager built by hand",
+		why:     "app.Lanes wires every Manager the same way; one built field by field works only for the methods its builder thought of (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/lanes"},
+		find:    compositeLiterals("lanes", "Manager", false),
+	},
+	{
+		name:    "a broker.Broker built by hand",
+		why:     "app.Broker wires the broker to the containers and extensions it needs; broker.ForConfig reads resources only (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/app", "internal/broker"},
+		find:    compositeLiterals("broker", "Broker", false),
+	},
+	{
+		name:    "a Manager's progress set by hand",
+		why:     "app.ReportProgress sends it to ui.Out (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/app", "internal/lanes"},
+		find:    assignments("", "Progress"),
+	},
+	{
+		name:    "lanes.New",
+		why:     "internal/app is where a Manager is wired (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/app"},
+		find:    calls(func(c *ast.CallExpr) bool { return isCall(c, "lanes", "New") }),
+	},
+	{
+		name:    "run.LogDir set",
+		why:     "app.Open sets where Git's failure logs go, once (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/app"},
+		find:    assignments("", "LogDir"),
+	},
+	{
+		name:    "os.Setenv",
+		why:     "a subprocess gets its environment passed to it; only cli's proxy to the pinned version marks the process itself (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/cli"},
+		find:    calls(func(c *ast.CallExpr) bool { return isCall(c, "os", "Setenv") }),
+	},
+	{
+		name:    "doctor run directly",
+		why:     "app.Doctor gives doctor the lane checks of a Manager wired as every other is (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/app", "internal/doctor"},
+		find: calls(func(c *ast.CallExpr) bool {
+			return isCall(c, "doctor", "Run") || isCall(c, "doctor", "RunWith")
+		}),
+	},
+	{
+		name: "a subprocess started with os/exec",
+		why:  "doctor runs Git through gitx/run, which never prompts, bounds the time and keeps the failure's output (plans/architecture.md, phase 2)",
+		in:   []string{"internal/doctor"},
+		find: calls(func(c *ast.CallExpr) bool {
+			return isCall(c, "exec", "Command") || isCall(c, "exec", "CommandContext")
+		}),
+	},
+	{
+		name: "context.Background() without a comment saying why",
+		why:  "work takes the caller's context, so that a stop reaches it; where it must outlive a stop, context.WithoutCancel(ctx) or a comment says so (plans/architecture.md, decision 7)",
+		in:   []string{"internal/doctor", "internal/lifecycle", "internal/lanes", "internal/procs"},
+		find: uncommentedCalls("context", "Background"),
+	},
 	{
 		name:    "text cut at the arrow",
 		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
@@ -115,7 +174,7 @@ var ratchets = []ratchet{
 		why:  "a message and its fix are a problem.Problem, not text joined by an arrow (plans/architecture.md, phase 1)",
 		find: stringLiterals(func(s string) bool { return strings.Contains(s, " → ") }),
 		table: map[string]int{
-			"internal/cli": 133, "internal/lanes": 91, "internal/runners": 39,
+			"internal/cli": 100, "internal/lanes": 91, "internal/runners": 39,
 			"internal/providers": 24, "internal/harness": 15, "internal/app": 9,
 			"internal/mux": 8, "internal/launcher": 6, "internal/broker": 5,
 			"internal/workspace": 4, "internal/modules": 3, "internal/config": 2,
@@ -128,11 +187,15 @@ func TestHardRules(t *testing.T) {
 	files := moduleSource(t)
 	for _, r := range hardRules {
 		for _, s := range files {
-			if under(s.dir, r.allowed) {
+			if under(s.dir, r.allowed) || (r.in != nil && !under(s.dir, r.in)) {
 				continue
 			}
 			for _, p := range r.find(s) {
-				t.Errorf("%s: %s outside %s: %s", s.pos(p), r.name, strings.Join(r.allowed, ", "), r.why)
+				if r.allowed == nil {
+					t.Errorf("%s: %s in %s: %s", s.pos(p), r.name, strings.Join(r.in, ", "), r.why)
+				} else {
+					t.Errorf("%s: %s outside %s: %s", s.pos(p), r.name, strings.Join(r.allowed, ", "), r.why)
+				}
 			}
 		}
 	}
@@ -218,4 +281,76 @@ func isStringLit(e ast.Expr, want string) bool {
 	}
 	v, err := strconv.Unquote(lit.Value)
 	return err == nil && v == want
+}
+
+// compositeLiterals finds composite literals of pkg.typ (or typ, inside the package itself when
+// local is true), including through &.
+func compositeLiterals(pkg, typ string, local bool) finder {
+	return func(s sourceFile) []token.Pos {
+		var out []token.Pos
+		ast.Inspect(s.file, func(n ast.Node) bool {
+			if cl, ok := n.(*ast.CompositeLit); ok && isTypeName(cl.Type, pkg, typ, local) {
+				out = append(out, cl.Pos())
+			}
+			return true
+		})
+		return out
+	}
+}
+
+// assignments finds assignments to a field or variable named sel on any receiver (x.sel = …), or to
+// pkg.sel when pkg is not "".
+func assignments(pkg, sel string) finder {
+	return func(s sourceFile) []token.Pos {
+		var out []token.Pos
+		ast.Inspect(s.file, func(n ast.Node) bool {
+			as, ok := n.(*ast.AssignStmt)
+			if !ok {
+				return true
+			}
+			for _, l := range as.Lhs {
+				se, ok := l.(*ast.SelectorExpr)
+				if !ok || se.Sel.Name != sel {
+					continue
+				}
+				if pkg == "" {
+					out = append(out, l.Pos())
+				} else if id, ok := se.X.(*ast.Ident); ok && id.Name == pkg {
+					out = append(out, l.Pos())
+				}
+			}
+			return true
+		})
+		return out
+	}
+}
+
+func isTypeName(e ast.Expr, pkg, typ string, local bool) bool {
+	switch x := e.(type) {
+	case *ast.SelectorExpr:
+		id, ok := x.X.(*ast.Ident)
+		return ok && id.Name == pkg && x.Sel.Name == typ
+	case *ast.Ident:
+		return local && x.Name == typ
+	}
+	return false
+}
+
+// uncommentedCalls finds calls to pkg.name with no comment on their line or the line above.
+func uncommentedCalls(pkg, name string) finder {
+	return func(s sourceFile) []token.Pos {
+		commented := map[int]bool{}
+		for _, g := range s.file.Comments {
+			for _, c := range g.List {
+				commented[s.fset.Position(c.Pos()).Line] = true
+			}
+		}
+		var out []token.Pos
+		for _, p := range calls(func(c *ast.CallExpr) bool { return isCall(c, pkg, name) })(s) {
+			if line := s.fset.Position(p).Line; !commented[line] && !commented[line-1] {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
 }

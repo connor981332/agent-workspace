@@ -480,11 +480,12 @@ func (r *Runner) Run(ctx context.Context) error {
 		wg.Wait()
 	}
 	if r.After != nil {
-		if err := r.After(context.Background()); err != nil {
+		// After runs even when setup was stopped, as its comment on Runner says.
+		if err := r.After(context.WithoutCancel(ctx)); err != nil {
 			r.say("warning: %v", err)
 		}
 	}
-	return r.finish()
+	return r.finish(ctx)
 }
 
 type begun struct {
@@ -558,12 +559,14 @@ func (r *Runner) step(ctx context.Context, s Step, b *begun) bool {
 		if !ready {
 			ok, why := r.awaitPrereqs(ctx, s, func(detail string) {
 				r.say("%s: %s", s.Name, detail)
-				_ = r.Store.Write(context.Background(), func(tx *sql.Tx) error {
+				// What the step waits on is recorded even as the wait is stopped.
+				_ = r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
 					return state.WaitStep(tx, r.Lane.Number, r.Lane.Generation, s.Name, detail)
 				})
 			})
 			if !ok {
-				_ = r.Store.Write(context.Background(), func(tx *sql.Tx) error {
+				// A stop may be why the wait ended, and the failure is recorded all the same.
+				_ = r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
 					return state.EndStep(tx, r.Lane.Number, r.Lane.Generation, s.Name, state.StepFailed, why, nil)
 				})
 				return false
@@ -575,7 +578,7 @@ func (r *Runner) step(ctx context.Context, s Step, b *begun) bool {
 	}
 	end := func(status, detail string, exit *int) bool {
 		// Recording the end must survive a stop: the context may be why the step ended.
-		if err := r.Store.Write(context.Background(), func(tx *sql.Tx) error {
+		if err := r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
 			return state.EndStep(tx, r.Lane.Number, r.Lane.Generation, s.Name, status, detail, exit)
 		}); err != nil {
 			r.say("%s: could not record its end: %v", s.Name, err)
@@ -671,9 +674,10 @@ func InstallStamp(run string, files []string, dir string) string {
 }
 
 // finish moves the lane on, gives up the setup, and reports the first failure.
-func (r *Runner) finish() error {
+func (r *Runner) finish(ctx context.Context) error {
 	var failed *state.Step
-	err := r.Store.Write(context.Background(), func(tx *sql.Tx) error {
+	// The record of how setup ended is written even when it was stopped.
+	err := r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
 		steps, err := state.Steps(tx, r.Lane.Number, r.Lane.Generation)
 		if err != nil {
 			return err

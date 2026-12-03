@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
@@ -117,7 +118,7 @@ func seatsOf(stateDir string, c *config.Config, lane int) ([]served, []string) {
 	if err != nil {
 		return out, warnings
 	}
-	b := &broker.Broker{Cfg: c}
+	b := broker.ForConfig(c)
 	for _, l := range leases {
 		if l.Lane != lane {
 			continue
@@ -137,7 +138,7 @@ func seatsOf(stateDir string, c *config.Config, lane int) ([]served, []string) {
 		}
 		s := served{Resource: l.Resource, Seat: l.Seat, Token: l.Token}
 		if r.Kind == "process" {
-			s.URLs = urlsOf(c, r, l)
+			s.URLs = app.URLsOf(c, r, l)
 		}
 		out = append(out, s)
 	}

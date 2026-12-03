@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
@@ -35,7 +36,7 @@ where it must be instead. With the git-safety safeguard on, the human approves i
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			var named []string
 			if laneName != "" {
 				named = []string{laneName}
@@ -48,7 +49,7 @@ where it must be instead. With the git-safety safeguard on, the human approves i
 				return fmt.Errorf("this runs in another lane, and a lane pushes only its own branch → run it from lane %s's root, or from the owner checkout", l.Name)
 			}
 			if !asJSON {
-				m.Progress = func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), "aw: "+s) }
+				app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: ")
 			}
 			results, err := m.Push(cmd.Context(), l, lanes.PushOptions{As: as, Lease: lease}, args)
 			if err != nil {

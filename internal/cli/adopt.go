@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
@@ -29,7 +30,7 @@ that the branch does not hold.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			var named []string
 			if laneName != "" {
 				named = []string{laneName}
@@ -42,7 +43,7 @@ that the branch does not hold.`,
 				return fmt.Errorf("this runs in another lane, and a lane adopts a branch only into its own → run it from lane %s's root, or from the owner checkout", l.Name)
 			}
 			if !asJSON {
-				m.Progress = func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), "aw: "+s) }
+				app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: ")
 			}
 			adopted, err := m.Adopt(cmd.Context(), l, args[0], args[1:])
 			if err != nil {

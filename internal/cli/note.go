@@ -32,7 +32,7 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			l, err := laneArg(m, nil)
 			if err != nil {
 				return err
@@ -42,7 +42,7 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 			case done > 0 && len(args) > 0:
 				return &usageError{errors.New("give a note's text, or --done with its number, not both")}
 			case done > 0:
-				err := w.store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.CloseNote(tx, l.Number, l.Generation, done) })
+				err := w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.CloseNote(tx, l.Number, l.Generation, done) })
 				if errors.Is(err, state.ErrNoNote) {
 					return fmt.Errorf("lane %s has no open note %d → aw note lists them", l.Name, done)
 				}
@@ -57,7 +57,7 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 					return &usageError{errors.New(`a note needs text: aw note "delete the temporary CI schedule"`)}
 				}
 				var id int
-				if err := w.store.Write(cmd.Context(), func(tx *sql.Tx) error {
+				if err := w.Store.Write(cmd.Context(), func(tx *sql.Tx) error {
 					id, err = state.AddNote(tx, l.Number, l.Generation, text)
 					return err
 				}); err != nil {
@@ -66,7 +66,7 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 				fmt.Fprintf(out, "Noted on lane %s as %d. aw note --done %d when it is done.\n", l.Name, id, id)
 				return nil
 			}
-			notes, err := state.OpenNotes(w.store.DB(), l.Number, l.Generation)
+			notes, err := state.OpenNotes(w.Store.DB(), l.Number, l.Generation)
 			if err != nil {
 				return err
 			}

@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -11,28 +9,18 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
-	"github.com/connor981332/agent-workspace/internal/compose"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/modules"
 	"github.com/connor981332/agent-workspace/internal/plans"
-	"github.com/connor981332/agent-workspace/internal/procs"
-	"github.com/connor981332/agent-workspace/internal/runners"
-	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
-
-func infraOf(ws *workspace.Workspace, c *config.Config) *runners.Infra {
-	services, ports := modules.Services(ws.Owner)
-	return runners.NewInfra(ws.Owner, c.Workspace.Namespace, services, ports, c.Ports.Offset)
-}
 
 func newAddCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "add", Short: "Add a module or a project to this workspace"}
@@ -66,22 +54,7 @@ func newAddCmd() *cobra.Command {
 					fmt.Fprintf(out, "%s: wrote %s\n", name, f)
 				}
 			}
-			if services, _ := modules.Services(ws.Owner); len(services) > 0 {
-				base := filepath.Join(ws.Owner, "infra", "compose.yaml")
-				if _, err := os.Stat(base); err != nil {
-					if err := os.MkdirAll(filepath.Dir(base), 0o755); err != nil {
-						return err
-					}
-					infra := infraOf(ws, c)
-					if err := os.WriteFile(base, []byte(runners.BaseCompose(infra.Project, infra.Network)), 0o644); err != nil {
-						return err
-					}
-				}
-			}
-			if c, err = config.Load(ws.Owner); err != nil {
-				return err
-			}
-			if _, err := compose.Apply(cmd.Context(), ws.Owner, c.Workspace.Name, c.Workspace.Namespace); err != nil {
+			if err := app.AfterModules(cmd.Context(), ws, c); err != nil {
 				return err
 			}
 			fmt.Fprintln(out, "Next: review and commit these files.")
@@ -139,48 +112,47 @@ func newEjectCmd() *cobra.Command {
 	}
 }
 
+// infra is what aw infra does with the shared infrastructure.
+type infra interface {
+	Configured() bool
+	Up(ctx context.Context, out io.Writer) error
+	Down(ctx context.Context, out io.Writer) error
+	Status(ctx context.Context, out io.Writer) error
+	Logs(ctx context.Context, out io.Writer, args []string) error
+}
+
 func newInfraCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "infra", Short: "Start, inspect or take down the shared infrastructure"}
-	verb := func(use, short string, f func(ctx context.Context, i *runners.Infra, out io.Writer, args []string) error) *cobra.Command {
+	verb := func(use, short string, f func(ctx context.Context, i infra, out io.Writer, args []string) error) *cobra.Command {
 		return &cobra.Command{Use: use, Short: short, RunE: run(func(cmd *cobra.Command, args []string) error {
 			ws, c, err := loadConfig()
 			if err != nil {
 				return err
 			}
-			i := infraOf(ws, c)
+			i := app.InfraOf(ws, c)
 			if !i.Configured() {
 				return fmt.Errorf("this workspace has no shared infrastructure → aw modules lists what can provide it")
 			}
 			return f(cmd.Context(), i, cmd.OutOrStdout(), args)
 		})}
 	}
-	down := verb("down", "Take down the shared infrastructure, keeping its volumes (the human's)", func(ctx context.Context, i *runners.Infra, out io.Writer, _ []string) error {
+	down := verb("down", "Take down the shared infrastructure, keeping its volumes (the human's)", func(ctx context.Context, i infra, out io.Writer, _ []string) error {
 		if why := unguardedAgent(); why != "" {
 			return &commandError{fmt.Errorf("aw infra down is only for the human, and this looks like an agent session (%s) → ask the human to run it", why)}
 		}
 		return i.Down(ctx, out)
 	})
 	cmd.AddCommand(
-		verb("up", "Start whatever is not running. When everything is, it does nothing", func(ctx context.Context, i *runners.Infra, out io.Writer, _ []string) error { return i.Up(ctx, out) }),
-		verb("ps", "Show the shared containers", func(ctx context.Context, i *runners.Infra, out io.Writer, _ []string) error {
+		verb("up", "Start whatever is not running. When everything is, it does nothing", func(ctx context.Context, i infra, out io.Writer, _ []string) error { return i.Up(ctx, out) }),
+		verb("ps", "Show the shared containers", func(ctx context.Context, i infra, out io.Writer, _ []string) error {
 			return i.Status(ctx, out)
 		}),
-		verb("logs", "Show the shared containers' logs", func(ctx context.Context, i *runners.Infra, out io.Writer, args []string) error {
+		verb("logs", "Show the shared containers' logs", func(ctx context.Context, i infra, out io.Writer, args []string) error {
 			return i.Logs(ctx, out, args)
 		}),
 		down)
 	return cmd
 }
-
-type webhookRecord struct {
-	Lane  int    `json:"lane"`
-	Name  string `json:"name"`
-	PID   int    `json:"pid"`
-	Start string `json:"start"`
-	Log   string `json:"log"`
-}
-
-func webhookKey(provider string) string { return "webhook:" + provider }
 
 func newWebhookCmd() *cobra.Command {
 	var list, stop bool
@@ -198,12 +170,10 @@ to register receives them: registering stops the forwarder of the lane before, w
 			defer w.Close()
 			ctx, out := cmd.Context(), cmd.OutOrStdout()
 			if list {
-				for _, name := range slices.Sorted(mapsKeys(w.cfg.Webhooks)) {
-					raw, _ := w.store.Meta(webhookKey(name))
+				for _, name := range slices.Sorted(mapsKeys(w.Cfg.Webhooks)) {
 					who := "nobody"
-					var rec webhookRecord
-					if json.Unmarshal([]byte(raw), &rec) == nil && rec.Name != "" {
-						who = ui.Clean(rec.Name)
+					if rec := w.WebhookHolder(name); rec != "" {
+						who = ui.Clean(rec)
 					}
 					fmt.Fprintf(out, "%s → %s\n", name, who)
 				}
@@ -212,75 +182,19 @@ to register receives them: registering stops the forwarder of the lane before, w
 			if len(args) != 1 {
 				return &usageError{fmt.Errorf("name a provider, or pass --list")}
 			}
-			hook, ok := w.cfg.Webhooks[args[0]]
+			hook, ok := w.Cfg.Webhooks[args[0]]
 			if !ok {
 				return fmt.Errorf("there is no [webhooks.%s] in workspace.toml", args[0])
 			}
-			m := manager(w)
-			n := m.CallerLane()
-			name := "the owner"
-			if n > 0 {
-				l, err := state.LaneByNumber(w.store.DB(), n)
-				if err != nil {
-					return err
-				}
-				name = l.Name
+			res, err := w.ForwardWebhooks(ctx, args[0], hook, stop)
+			if err != nil {
+				return err
 			}
-			raw, _ := w.store.Meta(webhookKey(args[0]))
-			var previous webhookRecord
-			if raw != "" && json.Unmarshal([]byte(raw), &previous) == nil && previous.PID > 0 {
-				procs.Stop(procs.Proc{PID: previous.PID, Start: previous.Start, Log: previous.Log}, 2*time.Second)
-				if previous.Lane != n && previous.Lane > 0 {
-					msg := fmt.Sprintf("Lane %s now receives the %s webhooks, so this lane no longer does.", name, args[0])
-					if err := w.store.Write(ctx, addNote(previous.Lane, msg)); err != nil {
-						return err
-					}
-				}
-			}
-			if stop {
-				if err := w.store.SetMeta(ctx, webhookKey(args[0]), ""); err != nil {
-					return err
-				}
+			if res.Stopped {
 				fmt.Fprintf(out, "Stopped the %s forwarder.\n", args[0])
 				return nil
 			}
-			project, sname, s := serverOf(w.cfg, hook.Server)
-			if s == nil {
-				return fmt.Errorf("[webhooks.%s] server %q is not configured → name it as <project>.<server>", args[0], hook.Server)
-			}
-			seat := -1
-			leases, err := state.Leases(w.store.DB())
-			if err != nil {
-				return err
-			}
-			for _, l := range leases {
-				r, err := newBroker(w).Lookup(l.Resource)
-				if err == nil && l.Lane == n && slices.Contains(r.Servers, project+"."+sname) {
-					seat = l.Seat
-				}
-			}
-			if seat < 0 {
-				return fmt.Errorf("this lane holds no seat on the server that receives these webhooks → run aw serve first")
-			}
-			url := fmt.Sprintf("http://localhost:%d%s", port(w.cfg, s, seat), hook.Path)
-			where, err := m.LocateIn(n, project)
-			if err != nil {
-				return err
-			}
-			dir, err := w.ws.StateDir()
-			if err != nil {
-				return err
-			}
-			log := filepath.Join(dir, "webhooks", args[0]+".log")
-			p, err := procs.Start(ctx, procs.Spec{Command: strings.ReplaceAll(hook.Listen, "{url}", url), Dir: where.Dir, Env: where.Env, Log: log})
-			if err != nil {
-				return fmt.Errorf("the %s forwarder did not start: %w", args[0], err)
-			}
-			data, _ := json.Marshal(webhookRecord{Lane: n, Name: name, PID: p.PID, Start: p.Start, Log: log})
-			if err := w.store.SetMeta(ctx, webhookKey(args[0]), string(data)); err != nil {
-				return err
-			}
-			fmt.Fprintf(out, "%s webhooks now come to %s, at %s.\n", args[0], ui.Clean(name), url)
+			fmt.Fprintf(out, "%s webhooks now come to %s, at %s.\n", args[0], ui.Clean(res.Lane), res.URL)
 			return nil
 		}),
 	}
@@ -470,8 +384,4 @@ func newCheckDocsCmd() *cobra.Command {
 			return &silentError{fmt.Errorf("%s problems", strconv.Itoa(len(problems)))}
 		}),
 	}
-}
-
-func addNote(lane int, msg string) func(*sql.Tx) error {
-	return func(tx *sql.Tx) error { return state.AddNotification(tx, lane, "webhook", msg) }
 }

@@ -56,7 +56,7 @@ func neverCopied(rel string) bool {
 // materialize gives the lane root what it needs and its commit lacks, so lanes work before the
 // workspace's files are committed, or when they are never in Git at all. It records what it copied,
 // with hashes: an unchanged copy does not count as the lane's work, and a changed one does.
-func (m *Manager) materialize(ctx context.Context, root string, plans []repoPlan) error {
+func (m *Manager) materialize(ctx context.Context, root string, plans []repoPlan, awHooksOnly bool) error {
 	inGit := slices.IndexFunc(plans, func(p repoPlan) bool { return p.project == "" || p.rel == "." })
 	var files []string
 	var err error
@@ -68,7 +68,7 @@ func (m *Manager) materialize(ctx context.Context, root string, plans []repoPlan
 	if err != nil {
 		return err
 	}
-	if m.AWHooksOnly {
+	if awHooksOnly {
 		// A harness file the commit already has is not otherwise copied, and its hooks would still run.
 		for _, rel := range sandbox.HarnessConfigs() {
 			if !slices.Contains(files, rel) && sandbox.HasOtherHooks(filepath.Join(m.WS.Owner, filepath.FromSlash(rel))) {
@@ -86,7 +86,7 @@ func (m *Manager) materialize(ctx context.Context, root string, plans []repoPlan
 		if err != nil {
 			return fmt.Errorf("copying %s into the lane: %w", rel, err)
 		}
-		if copied && m.AWHooksOnly && slices.Contains(sandbox.HarnessConfigs(), rel) {
+		if copied && awHooksOnly && slices.Contains(sandbox.HarnessConfigs(), rel) {
 			if err := sandbox.DropOtherHooks(dst); err != nil {
 				return fmt.Errorf("turning off other hooks in %s: %w", rel, err)
 			}
@@ -215,7 +215,7 @@ func copyOne(src, dst string) (bool, error) {
 }
 
 // removeMaterialized deletes the copies still as aw wrote them, and the list.
-func removeMaterialized(worktree string) {
+func removeMaterialized(ctx context.Context, worktree string) {
 	unchanged := workspace.UnchangedMaterialized(worktree)
 	for _, rel := range unchanged {
 		os.Remove(filepath.Join(worktree, filepath.FromSlash(rel)))
@@ -224,8 +224,9 @@ func removeMaterialized(worktree string) {
 	if len(unchanged) == 0 {
 		return
 	}
-	// A copy that replaced a tracked file goes back to the commit's version.
-	g, ctx := run.In(worktree, noHooks...), context.Background()
+	// A copy that replaced a tracked file goes back to the commit's version. That finishes even when
+	// the command is stopped, so that no worktree is left half restored.
+	g, ctx := run.In(worktree, noHooks...), context.WithoutCancel(ctx)
 	tracked, _ := g.Run(ctx, append([]string{"ls-files", "-z", "--"}, unchanged...)...)
 	if files := strings.FieldsFunc(tracked, func(r rune) bool { return r == 0 }); len(files) > 0 {
 		g.Run(ctx, append([]string{"checkout", "-q", "--"}, files...)...)

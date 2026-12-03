@@ -79,19 +79,31 @@ var MinGit = [3]int{2, 34, 0}
 var ContentGit = [3]int{2, 38, 0}
 
 // Run checks the workspace that contains dir. version is the running binary's.
-func Run(dir, version string, withTimings bool) *Report {
-	return RunWith(dir, version, Options{Timings: withTimings})
+func Run(ctx context.Context, dir, version string, withTimings bool) *Report {
+	return RunWith(ctx, dir, version, Options{Timings: withTimings})
+}
+
+// LaneChecks are what doctor asks of lanes: whether the owner checkout would configure new lanes
+// from its default branch, whether a lane can be created in each repository, and what failed lanes
+// left.
+type LaneChecks interface {
+	OwnerConfigDrift(ctx context.Context) []string
+	CheckReadiness(ctx context.Context) []lanes.Readiness
+	FindOrphans(ctx context.Context, recorded []state.LaneRepo) []lanes.Orphan
 }
 
 // Options are what aw doctor does beyond its usual checks.
 type Options struct {
+	// Lanes gives the lane checks for a workspace and its configuration. Without it, doctor skips
+	// them.
+	Lanes   func(*workspace.Workspace, *config.Config) LaneChecks
 	Timings bool
 	// Prerequisites checks the workspace's prerequisites again, instead of reporting the last results.
 	Prerequisites bool
 }
 
 // RunWith is Run with options.
-func RunWith(dir, version string, o Options) *Report {
+func RunWith(ctx context.Context, dir, version string, o Options) *Report {
 	withTimings := o.Timings
 	r := &Report{Suggestions: []audit.Suggestion{}}
 	add := func(c Check) { r.Checks = append(r.Checks, c) }
@@ -111,7 +123,7 @@ func RunWith(dir, version string, o Options) *Report {
 		p := problem.From(err)
 		msg, fix := p.What, p.Fix
 		add(Check{Name: "workspace", Status: Fail, Message: msg, Fix: fix})
-		addMachine(add)
+		addMachine(ctx, add)
 		return r
 	}
 	r.Owner = ws.Owner
@@ -182,12 +194,12 @@ func RunWith(dir, version string, o Options) *Report {
 	if workspace.IsGitRepo(ws.Owner) {
 		checkIgnored(ws.Owner, c, add)
 	}
-	checkHooksPath(ws.Owner, c, add)
+	checkHooksPath(ctx, ws.Owner, c, add)
 	checkInstructions(ws.Owner, add)
 	checkMachine(ws.Owner, c, add)
 	checkDevcontainers(ws.Owner, c, add)
 	if c != nil {
-		r.Suggestions = audit.Suggest(context.Background(), ws.Owner, c, version)
+		r.Suggestions = audit.Suggest(ctx, ws.Owner, c, version)
 		t.Mark("suggestions")
 		if n := len(r.Suggestions); n > 0 {
 			ids := make([]string, n)
@@ -198,12 +210,12 @@ func RunWith(dir, version string, o Options) *Report {
 				Fix: "aw doctor --json explains each; aw audit walks through them with you"})
 		}
 	}
-	checkSandboxes(ws.Owner, c, add)
-	checkForge(ws.Owner, c, add)
-	checkOwnerCheckout(ws, c, add)
-	checkPrerequisites(ws, c, stateDir, o.Prerequisites, add)
-	checkLanes(ws, c, stateDir, add)
-	addMachine(add)
+	checkSandboxes(ctx, ws.Owner, c, add)
+	checkForge(ctx, ws.Owner, c, add)
+	checkOwnerCheckout(ctx, ws, c, o.Lanes, add)
+	checkPrerequisites(ctx, ws, c, stateDir, o.Prerequisites, add)
+	checkLanes(ctx, ws, c, o.Lanes, stateDir, add)
+	addMachine(ctx, add)
 	if withTimings {
 		r.Timings = t.Phases()
 	}
@@ -212,13 +224,13 @@ func RunWith(dir, version string, o Options) *Report {
 
 // checkOwnerCheckout warns when the owner checkout would configure new lanes from something other
 // than origin's default branch.
-func checkOwnerCheckout(ws *workspace.Workspace, c *config.Config, add func(Check)) {
-	if c == nil {
+func checkOwnerCheckout(ctx context.Context, ws *workspace.Workspace, c *config.Config, lanesFor func(*workspace.Workspace, *config.Config) LaneChecks, add func(Check)) {
+	if c == nil || lanesFor == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	m := &lanes.Manager{WS: ws, Cfg: c}
+	m := lanesFor(ws, c)
 	drift := m.OwnerConfigDrift(ctx)
 	for _, d := range drift {
 		p := problem.Parse(d, nil)
@@ -232,13 +244,13 @@ func checkOwnerCheckout(ws *workspace.Workspace, c *config.Config, add func(Chec
 
 // checkLanes dry-runs lane creation in each repository, and finds what failed lanes left. A workspace
 // whose own configuration is fine can still be one where no lane can be created.
-func checkLanes(ws *workspace.Workspace, c *config.Config, stateDir string, add func(Check)) {
-	if c == nil {
+func checkLanes(ctx context.Context, ws *workspace.Workspace, c *config.Config, lanesFor func(*workspace.Workspace, *config.Config) LaneChecks, stateDir string, add func(Check)) {
+	if c == nil || lanesFor == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	m := &lanes.Manager{WS: ws, Cfg: c}
+	m := lanesFor(ws, c)
 	for _, r := range m.CheckReadiness(ctx) {
 		name := "lane creation: " + r.Project
 		if r.Project == "" {
@@ -402,7 +414,7 @@ func checkLauncher(owner string, add func(Check)) {
 // checkHooksPath reports a repository whose core.hooksPath no longer reaches aw's dispatcher, which
 // turns off the protection of its refs (owner-checkout.md). A repository aw setup has not reached
 // yet is only noted.
-func checkHooksPath(owner string, c *config.Config, add func(Check)) {
+func checkHooksPath(ctx context.Context, owner string, c *config.Config, add func(Check)) {
 	repos := []string{"."}
 	if c != nil {
 		for _, name := range sortedKeys(c.Projects) {
@@ -412,11 +424,11 @@ func checkHooksPath(owner string, c *config.Config, add func(Check)) {
 		}
 	}
 	configured := func(dir, key string) string {
-		out, err := exec.Command("git", "-C", dir, "config", "--local", "--get", key).Output()
+		out, err := run.In(dir).Run(ctx, "config", "--local", "--get", key)
 		if err != nil {
 			return ""
 		}
-		return strings.TrimSpace(string(out))
+		return strings.TrimSpace(out)
 	}
 	notSet, changed := []string{}, []string{}
 	for _, rel := range repos {
@@ -588,7 +600,7 @@ func checkDevcontainers(owner string, c *config.Config, add func(Check)) {
 
 // checkSandboxes says when Codex's sandbox would keep aw's state read-only (plan risk 7). Before
 // aw setup the file is simply not there yet, so that is not a problem.
-func checkSandboxes(owner string, c *config.Config, add func(Check)) {
+func checkSandboxes(ctx context.Context, owner string, c *config.Config, add func(Check)) {
 	if c == nil {
 		return
 	}
@@ -603,12 +615,12 @@ func checkSandboxes(owner string, c *config.Config, add func(Check)) {
 		return
 	}
 	add(Check{Name: "harness sandboxes", Status: OK, Message: "Codex and Claude Code may write the lane, the state and the Git directories"})
-	checkClaudeDirs(owner, c, add)
+	checkClaudeDirs(ctx, owner, c, add)
 }
 
 // checkClaudeDirs checks that Claude Code reaches every lane's project worktrees without asking:
 // the owner checkout's untracked local settings list each project's .worktrees directory.
-func checkClaudeDirs(owner string, c *config.Config, add func(Check)) {
+func checkClaudeDirs(ctx context.Context, owner string, c *config.Config, add func(Check)) {
 	var dirs []string
 	for _, name := range slices.Sorted(maps.Keys(c.Projects)) {
 		p := c.Projects[name]
@@ -627,7 +639,7 @@ func checkClaudeDirs(owner string, c *config.Config, add func(Check)) {
 			Fix: "run bin/aw setup, which adds them"})
 		return
 	}
-	if _, err := run.In(owner).Run(context.Background(), "ls-files", "--error-unmatch", sandbox.ClaudeFile); err == nil {
+	if _, err := run.In(owner).Run(ctx, "ls-files", "--error-unmatch", sandbox.ClaudeFile); err == nil {
 		add(Check{Name: "Claude Code directories", Status: Warn, Message: sandbox.ClaudeFile + " is tracked by Git, so Claude Code holds its directories until the folder is trusted, and asks about each file in a lane's projects until then",
 			Fix: "git rm --cached " + sandbox.ClaudeFile + ", and keep it out of Git (aw setup excludes it)"})
 		return
@@ -712,8 +724,10 @@ func sortedKeys[V any](m map[string]V) []string {
 
 var gitVersionRE = regexp.MustCompile(`git version (\d+)\.(\d+)(?:\.(\d+))?`)
 
-func addMachine(add func(Check)) {
-	out, err := gitOutput("--version")
+func addMachine(ctx context.Context, add func(Check)) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := run.In("").Run(ctx, "--version")
 	if err != nil {
 		add(Check{Name: "git", Status: Fail, Message: "git is not installed or does not run", Fix: fmt.Sprintf("install Git %d.%d or newer", MinGit[0], MinGit[1])})
 	} else if m := gitVersionRE.FindStringSubmatch(out); m == nil {
@@ -743,23 +757,6 @@ func addMachine(add func(Check)) {
 	}
 }
 
-func gitOutput(args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	done := make(chan struct{})
-	var out []byte
-	var err error
-	go func() { out, err = cmd.Output(); close(done) }()
-	select {
-	case <-done:
-		return string(out), err
-	case <-time.After(5 * time.Second):
-		if cmd.Process != nil {
-			cmd.Process.Kill()
-		}
-		return "", errors.New("git did not answer within 5 s")
-	}
-}
-
 func have(tool string) bool { _, err := exec.LookPath(tool); return err == nil }
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
@@ -776,7 +773,7 @@ func less(a, b [3]int) bool {
 // checkForge warns when forge = "auto" recognizes no forge for a repository's origin: aw sweep then
 // cannot ask whether a squash-merged lane was merged, and nothing else said so. It reads Git's
 // configuration only; it never contacts the forge.
-func checkForge(owner string, c *config.Config, add func(Check)) {
+func checkForge(ctx context.Context, owner string, c *config.Config, add func(Check)) {
 	if c == nil || c.Workspace.Forge != "auto" {
 		return
 	}
@@ -786,7 +783,7 @@ func checkForge(owner string, c *config.Config, add func(Check)) {
 	}
 	var hosts []string
 	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
-		raw, err := run.In(filepath.Join(owner, dir)).Line(context.Background(), "config", "--get", "remote.origin.url")
+		raw, err := run.In(filepath.Join(owner, dir)).Line(ctx, "config", "--get", "remote.origin.url")
 		if err != nil {
 			continue
 		}
@@ -804,7 +801,7 @@ func checkForge(owner string, c *config.Config, add func(Check)) {
 
 // checkPrerequisites reports each prerequisite's last result, without running anything (R2), or with
 // check, runs every check again.
-func checkPrerequisites(ws *workspace.Workspace, c *config.Config, stateDir string, check bool, add func(Check)) {
+func checkPrerequisites(ctx context.Context, ws *workspace.Workspace, c *config.Config, stateDir string, check bool, add func(Check)) {
 	if c == nil || len(c.Prerequisites) == 0 {
 		return
 	}
@@ -822,7 +819,7 @@ func checkPrerequisites(ws *workspace.Workspace, c *config.Config, stateDir stri
 		name := "prerequisite " + n
 		r, ok := last[n]
 		if check {
-			r, ok = lifecycle.CheckPrereq(context.Background(), ws.Owner, stateDir, n, p), true
+			r, ok = lifecycle.CheckPrereq(ctx, ws.Owner, stateDir, n, p), true
 		}
 		switch {
 		case !ok:

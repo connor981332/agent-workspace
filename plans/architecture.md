@@ -15,6 +15,7 @@ This is a refactor. Behaviour does not change, and nothing is rewritten in anoth
 **Updated:** 2026-12-03
 
 **Branches / MRs:** #158 (this plan, the review and the owner's direction). Phase 1: #159.
+Phase 2: #160.
 
 **Done:** Phase 1, every done-criterion met. Differences from the plan as written:
 - Each phase is one branch and one PR, with one commit per planned PR step (1.1 to 1.4), so that
@@ -34,9 +35,49 @@ This is a refactor. Behaviour does not change, and nothing is rewritten in anoth
   (the server cycle joins names with an arrow), `upgrade` 2, `procs` 2, `inspect` 2, `problem` 1.
 - Bench (relative to master 16ac762): every operation passes; hook p50 13.3 ms against 14.2 ms.
 
+Phase 2, every done-criterion met. Differences from the plan as written:
+- Order. Holding seats provisions resources, which starts servers, which may run in containers,
+  so 2.1 moved that whole cluster (the plan's 2.3, 2.5 and 2.6's helpers) into `app` together with
+  `app.Open`. Then 2.2 `lanes.New`, then progress (the plan's 2.4), then the command flows in
+  four commits (setup, snapshot, team commands, keeper, modules and webhooks; serve's release and
+  the owner flows; running and launching; onboarding, setup and upgrade), then `doctor` and the
+  boundary rules.
+- `Options` has no `Out`, and flows take the writers they print to, as their callers did. Which
+  writer progress goes to, and its prefix, differ by command, so `app.ReportProgress(m, out,
+  prefix)` sets it per command and the source check keeps it in `app`. Giving `Open` an `Out` and
+  flows one output path is phase 5's work. One difference in output: every progress line is now
+  cleaned of control characters, as `aw sweep`'s already was.
+- Not every flow has the request and result shape yet: the moved flows keep their signatures,
+  with the cobra command replaced by a context and writers. Exit-code types stay in `cli`; a flow
+  that ran and failed returns it separately where `cli` must map it (`app.RehearseLane`).
+- `holder` and `pairSession` stay in `cli`: they read the session identity from the environment,
+  which phase 4 gives a home in `internal/sessions`.
+- `app` has thin wrappers over a few component calls (`CheckMux`, `HarnessArgs`, `ResumeArgs`,
+  `PromptArgs`, `ProcessStart`, `RunHost`, `OtherHooks`, `ApplyCompose`, `ApplySkills`), so that
+  `cli` imports none of those packages. Phase 3's descriptors and `Runner` replace the launch and
+  runner ones.
+- `setEnv` is gone: a container command off a terminal passes the lane's environment to the
+  docker client through `procs.KeepSpec.Env`, which is never serialized onto a command line.
+- `doctor` runs only through `app.Doctor`, which supplies the lane checks, so `Options.Lanes` is a
+  function `app` fills in rather than something `cli` passes.
+- Contexts: `removeMaterialized` and `checkIsolated` take the caller's; lifecycle's records and
+  `Runner.After` use `context.WithoutCancel(ctx)`; the keeper's two remaining
+  `context.Background()` calls say why. The rule is a hard rule over `doctor`, `lifecycle`,
+  `lanes` and `procs`.
+- `cli` still imports 13 components, each listed in archtest's `cliComponents` with the reason:
+  `lanes`, `lifecycle`, `launcher`, `audit`, `doctor`, `shell`, `policy`, `plans`, `broker`,
+  `upgrade`, `modules`, `inspect` and `harness`, almost all for result types and constants.
+- Scenarios: the ones the plan names were already covered. `doctor/names-fixes` runs `aw doctor`
+  on an unreadable `state.db` and a broken configuration; `sweep/apply-shows-progress` and
+  `cli/pull` hold standard output to JSON under `--json`; `runners/devcontainer-lane-exec` checks
+  that the lane's environment reaches `docker exec` by name.
+- Arrow ratchet after phase 2: `cli` 100, `app` 9 (moved messages became problems as they moved).
+- Bench (relative to master 16ac762): every operation passes; hook p50 13.6 ms against 14.5 ms,
+  `new-until-harness` 80.8 ms against 82.0 ms.
+
 **In progress:** Nothing.
 
-**Next step:** Phase 2, PR 2.1: `app.Open` ([Phase 2](#phase-2-the-application-layer-f1-and-f7s-command-side-half)).
+**Next step:** Phase 3's design pass: the harness descriptor table and the `Runner` interface ([Phase 3](#phase-3-one-descriptor-per-harness-and-a-runner-interface-f2-f3-f7s-rest)).
 
 ## Rules for every phase
 

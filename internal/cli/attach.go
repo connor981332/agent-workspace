@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,20 +13,15 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
-	"github.com/connor981332/agent-workspace/internal/platform"
 	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
-
-// harnessEnv names the variable through which each harness tells its tool commands their session.
-var harnessEnv = []struct{ harness, env string }{
-	{"claude", "CLAUDE_CODE_SESSION_ID"}, {"codex", "CODEX_THREAD_ID"}, {"grok", "GROK_SESSION_ID"}, {"opencode", "OPENCODE_SESSION_ID"},
-}
 
 type issued struct{ harness, id, source string }
 
@@ -42,18 +36,18 @@ func issuedIdentities() ([]issued, error) {
 		// AW_SESSION holds the name aw new made up, until the harness says its own. A hook has replaced
 		// that name in the record by now, and /clear gives a new ID, so the harness's is the true one.
 		if neverIdentified(state.Session{HarnessSession: id}) {
-			for _, e := range harnessEnv {
-				if real := os.Getenv(e.env); e.harness == h && real != "" {
-					return []issued{{h, real, e.env}}, nil
+			for _, e := range app.HarnessEnv {
+				if real := os.Getenv(e.Env); e.Harness == h && real != "" {
+					return []issued{{h, real, e.Env}}, nil
 				}
 			}
 		}
 		return []issued{{h, id, "AW_SESSION"}}, nil
 	}
 	var found []issued
-	for _, e := range harnessEnv {
-		if id := os.Getenv(e.env); id != "" {
-			found = append(found, issued{e.harness, id, e.env})
+	for _, e := range app.HarnessEnv {
+		if id := os.Getenv(e.Env); id != "" {
+			found = append(found, issued{e.Harness, id, e.Env})
 		}
 	}
 	return found, nil
@@ -88,13 +82,13 @@ func sessionIdentity(harness, session string) (lanes.Identity, error) {
 	}
 	who := lanes.Identity{Harness: found[0].harness, Session: found[0].id}
 	if pid, err := strconv.Atoi(os.Getenv("AW_SESSION_PID")); err == nil && pid > 0 {
-		if _, err := platform.ProcessIdentity(pid); errors.Is(err, platform.ErrGone) {
+		if !app.Running(pid) {
 			return lanes.Identity{}, fmt.Errorf("AW_SESSION_PID is %d, which is not a running process, so this session cannot be verified → start the session again", pid)
 		}
 		who.PID = pid
 	} else {
 		// A harness's sandbox may hide it; then the session's first hook records it.
-		who.PID = platform.HarnessAncestor(os.Getpid(), who.Harness)
+		who.PID = app.HarnessAncestor(os.Getpid(), who.Harness)
 	}
 	return who, nil
 }
@@ -131,8 +125,8 @@ end of the step's log and the command that retries it.`,
 			}
 			defer w.Close()
 			t.Mark("open")
-			m := manager(w)
-			if err := checkRole(w.cfg, role, who != lanes.Identity{}); err != nil {
+			m := w.Lanes()
+			if err := checkRole(w.Cfg, role, who != lanes.Identity{}); err != nil {
 				return err
 			}
 			c, err := m.Claim(cmd.Context(), lanes.ClaimRequest{Purpose: args[0], Branch: branch, Who: who, Projects: projects})
@@ -146,7 +140,7 @@ end of the step's log and the command that retries it.`,
 			if c.Reused && !c.Returned && !samePurpose(args[0], c.Lane.Purpose) {
 				leftoverNote(cmd, m, c.Lane)
 			}
-			startSetup(cmd.ErrOrStderr(), w, c)
+			w.StartSetup(cmd.ErrOrStderr(), c)
 			t.Mark("setup")
 			w.Close()
 			t.Mark("close")
@@ -215,11 +209,11 @@ func waitForSetup(cmd *cobra.Command, lane int, say io.Writer) error {
 	ctx := cmd.Context()
 	last := ""
 	for {
-		l, err := state.LaneByNumber(w.store.DB(), lane)
+		l, err := state.LaneByNumber(w.Store.DB(), lane)
 		if err != nil {
 			return err
 		}
-		steps, err := state.Steps(w.store.DB(), l.Number, l.Generation)
+		steps, err := state.Steps(w.Store.DB(), l.Number, l.Generation)
 		if err != nil {
 			return err
 		}
@@ -255,7 +249,7 @@ func waitForSetup(cmd *cobra.Command, lane int, say io.Writer) error {
 				break
 			}
 		}
-		if err := lifecycle.Recover(ctx, w.store); err != nil {
+		if err := lifecycle.Recover(ctx, w.Store); err != nil {
 			return err
 		}
 		select {
@@ -285,11 +279,11 @@ func checkRole(c *config.Config, role string, byAgent bool) error {
 }
 
 // applyRole records the lane's role, unless the session is simply returning to its lane.
-func applyRole(ctx context.Context, w *writeContext, c *lanes.Claimed, role string) error {
+func applyRole(ctx context.Context, w *app.App, c *lanes.Claimed, role string) error {
 	if c.Reused && role == "" {
 		return nil
 	}
-	return w.store.Write(ctx, func(tx *sql.Tx) error { return state.SetLaneRole(tx, c.Lane.Number, role) })
+	return w.Store.Write(ctx, func(tx *sql.Tx) error { return state.SetLaneRole(tx, c.Lane.Number, role) })
 }
 
 // printNotes shows how a new lane's start differs from the owner checkout.

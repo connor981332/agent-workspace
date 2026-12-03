@@ -39,6 +39,9 @@ type KeepSpec struct {
 	User      string   `json:"user"`
 	Argv      []string `json:"argv"`
 	Record    string   `json:"record"` // where to record the group, so it can be stopped if the keeper dies; "" for no record
+	// Env is added to the docker client's environment, for the -e names in Exec to read. It is never
+	// written into a spec passed on a command line.
+	Env []string `json:"-"`
 }
 
 // record is the file a keeper leaves while its command runs.
@@ -77,6 +80,9 @@ func signalName(s syscall.Signal) string {
 func Keep(s KeepSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	c := exec.Command("docker", append(append(append([]string{}, s.Exec...), "sh", "-c", wrapper, "aw-keeper"), s.Argv...)...)
 	c.Stdin, c.Stderr = stdin, stderr
+	if len(s.Env) > 0 {
+		c.Env = append(os.Environ(), s.Env...)
+	}
 	// In its own group: a signal to the keeper must not kill the client, which would leave the
 	// command running with nobody attached. Input from a terminal needs the foreground group, and
 	// there Ctrl-C reaches both, so the forward below is waited for.
@@ -127,6 +133,7 @@ func Keep(s KeepSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 				}
 				// The client is attached, so this PID is still the command's: no need to verify it.
 				forwarding.Add(1)
+				// Keep has no context of its own: a signal is forwarded whatever the caller does.
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				_ = dockerExec(ctx, s.Container, s.User, fmt.Sprintf("kill -%[1]s -%[2]d 2>/dev/null || kill -%[1]s %[2]d", name, rec.PID))
 				cancel()
@@ -193,6 +200,7 @@ func Reap(log string, grace time.Duration) {
 	if json.Unmarshal(data, &r) != nil || r.PID <= 1 || r.Start == "0" || r.Start == "" {
 		return
 	}
+	// Reaping runs to the end, within its own limit, whatever stopped the command that started it.
 	ctx, cancel := context.WithTimeout(context.Background(), grace+10*time.Second)
 	defer cancel()
 	if dockerExec(ctx, r.Container, r.User, inContainer(r, "TERM")) != nil {

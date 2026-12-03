@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,22 +11,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
-
-func manager(w *writeContext) *lanes.Manager {
-	m := &lanes.Manager{WS: w.ws, Cfg: w.cfg, Store: w.store}
-	m.Seats = func(ctx context.Context, l state.Lane, needs []string) (func(), error) {
-		h, err := ownHolder(l)
-		if err != nil {
-			return nil, err
-		}
-		return holdSeats(ctx, w, m, newBroker(w), h, needs, os.Stderr)
-	}
-	return m
-}
 
 // laneArg resolves the lane a command names, or the lane it runs in.
 func laneArg(m *lanes.Manager, args []string) (state.Lane, error) {
@@ -72,7 +60,7 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			if retry > 0 {
 				apply = true
 			}
@@ -86,7 +74,7 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 			}
 			// What --apply does, lane by lane, and a check or step that is slow, go to stderr as
 			// they happen, as aw discard's do: a long sweep never looks like a hang (#125).
-			m.Progress = func(line string) { fmt.Fprintln(cmd.ErrOrStderr(), "aw: "+ui.Clean(line)) }
+			app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: ")
 			rep, err := m.Sweep(cmd.Context(), lanes.SweepOptions{Apply: apply, Caller: m.CallerLane(), Retry: retry, Only: only, Pushed: pushed})
 			if err != nil {
 				return err
@@ -227,7 +215,7 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			if orphans {
 				return discardOrphans(cmd, m, yes, asJSON)
 			}
@@ -252,10 +240,10 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 					return errors.New("not discarded")
 				}
 			}
-			if err := newBroker(w).ReleaseLane(cmd.Context(), l.Number); err != nil {
+			if err := w.Broker().ReleaseLane(cmd.Context(), l.Number); err != nil {
 				return err
 			}
-			m.Progress = func(s string) { fmt.Fprintf(cmd.ErrOrStderr(), "aw: %s: %s\n", l.Name, s) }
+			app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: "+l.Name+": ")
 			archived, err := m.Discard(cmd.Context(), l, time.Now(), force)
 			if err != nil {
 				return err
@@ -365,7 +353,7 @@ func newParkCmd(unpark bool) *cobra.Command {
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			l, err := laneArg(m, args)
 			if err != nil {
 				return err
@@ -373,7 +361,7 @@ func newParkCmd(unpark bool) *cobra.Command {
 			if unpark {
 				l, err = m.Unpark(cmd.Context(), l)
 			} else {
-				if err = newBroker(w).ReleaseLane(cmd.Context(), l.Number); err == nil {
+				if err = w.Broker().ReleaseLane(cmd.Context(), l.Number); err == nil {
 					l, err = m.Park(cmd.Context(), l)
 				}
 			}
@@ -396,8 +384,8 @@ func newParkCmd(unpark bool) *cobra.Command {
 }
 
 // warnOpenNotes says, at a handoff, what the lane's agent wrote down and has not done.
-func warnOpenNotes(cmd *cobra.Command, w *writeContext, l state.Lane) {
-	notes, err := state.OpenNotes(w.store.DB(), l.Number, l.Generation)
+func warnOpenNotes(cmd *cobra.Command, w *app.App, l state.Lane) {
+	notes, err := state.OpenNotes(w.Store.DB(), l.Number, l.Generation)
 	if err != nil || len(notes) == 0 {
 		return
 	}
@@ -427,7 +415,7 @@ work, is not on the lane's branch, or changes while it runs.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			l, err := laneArg(m, args)
 			if err != nil {
 				return err
@@ -441,7 +429,7 @@ work, is not on the lane's branch, or changes while it runs.`,
 			}
 			// After the handoff is on record: a failure here loses nothing, and running aw finish again
 			// retries it.
-			if err := newBroker(w).ReleaseLane(cmd.Context(), l.Number); err != nil {
+			if err := w.Broker().ReleaseLane(cmd.Context(), l.Number); err != nil {
 				return fmt.Errorf("the handoff is written, but this lane's seats could not be released (%v) → run aw finish again", err)
 			}
 			if asJSON {
@@ -469,12 +457,12 @@ work, is not on the lane's branch, or changes while it runs.`,
 }
 
 // releasedLine says where a session is after it released its lane.
-func releasedLine(w *writeContext, who lanes.Identity) string {
-	rec, err := state.SessionByHarnessID(w.store.DB(), who.Harness, who.Session)
+func releasedLine(w *app.App, who lanes.Identity) string {
+	rec, err := state.SessionByHarnessID(w.Store.DB(), who.Harness, who.Session)
 	if err == nil && rec.Home == state.HomeLane {
 		return "This session no longer holds the lane. It started there, so it may still edit it; the lane will show that it changed since its handoff."
 	}
-	return fmt.Sprintf("This session no longer holds the lane, and is back in the owner checkout (%s): read-only there until it attaches again.", ui.Clean(w.ws.Owner))
+	return fmt.Sprintf("This session no longer holds the lane, and is back in the owner checkout (%s): read-only there until it attaches again.", ui.Clean(w.WS.Owner))
 }
 
 func newDetachCmd() *cobra.Command {
@@ -498,12 +486,12 @@ leaving without one. Attaching again for the same work takes the lane back.`,
 				return err
 			}
 			defer w.Close()
-			d, err := manager(w).Detach(cmd.Context(), who)
+			d, err := w.Lanes().Detach(cmd.Context(), who)
 			if err != nil {
 				return err
 			}
 			if d.Released {
-				if err := newBroker(w).ReleaseLane(cmd.Context(), d.Lane.Number); err != nil {
+				if err := w.Broker().ReleaseLane(cmd.Context(), d.Lane.Number); err != nil {
 					return fmt.Errorf("the lane is released, but its seats could not be given back (%v) → run aw detach again", err)
 				}
 			}
