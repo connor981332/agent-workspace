@@ -512,10 +512,19 @@ func (r *rehearsal) aw(ctx context.Context, dir string, args ...string) (string,
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return buf.String(), fmt.Errorf("%s: stopped by the rehearsal's time limit (%s), so its own output may be cut short", strings.Join(args, " "), rehearsalLimit)
 		}
-		return buf.String(), fmt.Errorf("%s: %s", strings.Join(args, " "), strings.TrimSpace(errBuf.String()))
+		return buf.String(), &awError{text: fmt.Sprintf("%s: %s", strings.Join(args, " "), strings.TrimSpace(errBuf.String())), code: c.ProcessState.ExitCode()}
 	}
 	return buf.String(), nil
 }
+
+// awError is an aw command the rehearsal ran that failed: what it said, and its exit status, so
+// that a decision reads the status rather than the text.
+type awError struct {
+	text string
+	code int
+}
+
+func (e *awError) Error() string { return e.text }
 
 // rehearsalLimit bounds a rehearsal, waits on the human included.
 const rehearsalLimit = 20 * time.Minute
@@ -882,7 +891,7 @@ func (r *rehearsal) exercise(ctx context.Context, ws *workspace.Workspace, c *co
 			for _, l := range lanesMade {
 				if _, err := r.aw(ctx, root(l), "serve", name); err != nil {
 					hint := " (a fixed port?)"
-					if strings.Contains(err.Error(), "in line for") {
+					if ae := (*awError)(nil); errors.As(err, &ae) && ae.code == ExitQueued {
 						hint = " (it was queued: something else holds the seats)"
 					}
 					r.collide("resource %s did not start in lane %s%s: %v", name, l.name, hint, err)

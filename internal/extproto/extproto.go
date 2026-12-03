@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/connor981332/agent-workspace/internal/problem"
 )
 
 // Version is the protocol version aw speaks.
@@ -55,10 +57,8 @@ func CallWithin(ctx context.Context, limit time.Duration, dir, command, verb str
 	}
 	if ok, _ := reply["ok"].(bool); !ok {
 		msg, _ := reply["error"].(string)
-		if fix, _ := reply["fix"].(string); fix != "" {
-			msg += " → " + fix
-		}
-		return nil, fmt.Errorf("%s %s: %s", command, verb, msg)
+		fix, _ := reply["fix"].(string)
+		return nil, problem.Errorf("%s %s: %s", command, verb, msg).WithFix(fix)
 	}
 	return reply, nil
 }

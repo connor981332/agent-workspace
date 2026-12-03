@@ -24,6 +24,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/gitx/gitenv"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/platform"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/procs"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -223,11 +224,11 @@ func Incomplete(name string, s state.Step) error {
 	if s.Log != "" {
 		where = ", log " + s.Log
 	}
-	err := fmt.Sprintf("lane %s: setup incomplete (%s%s) → aw setup %s", name, why, where, name)
+	p := problem.New(fmt.Sprintf("lane %s: setup incomplete (%s%s)", name, why, where), "aw setup "+name)
 	if t := Tail(s.Log); t != "" {
-		err += "\nThe end of its log:\n" + t
+		return fmt.Errorf("%w\nThe end of its log:\n%s", p, t)
 	}
-	return errors.New(err)
+	return p
 }
 
 const (

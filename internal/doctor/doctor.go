@@ -54,6 +54,14 @@ type Check struct {
 	Fix     string `json:"fix,omitempty"`
 }
 
+// CheckOf is a check whose message and fix come from a problem.
+func CheckOf(name, status string, p problem.Problem) Check {
+	return Check{Name: name, Status: status, Message: p.What, Fix: p.Fix}
+}
+
+// Problem is the check's message and fix.
+func (c Check) Problem() problem.Problem { return problem.Problem{What: c.Message, Fix: c.Fix} }
+
 // Report is every check, in order.
 type Report struct {
 	OK     bool    `json:"ok"`

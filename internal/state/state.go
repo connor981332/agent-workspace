@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"modernc.org/sqlite" // pure Go, so the binary stays static
+
+	"github.com/connor981332/agent-workspace/internal/problem"
 )
 
 // File is the database's name in the state directory.
@@ -35,7 +37,7 @@ const (
 )
 
 // ErrNoState means the workspace has no state database yet (before setup).
-var ErrNoState = errors.New("the workspace has no state yet → run bin/aw setup")
+var ErrNoState error = problem.New("the workspace has no state yet", "run bin/aw setup")
 
 // ReadOnlyError explains why a store is read-only. Every write returns it.
 type ReadOnlyError struct {
@@ -44,8 +46,11 @@ type ReadOnlyError struct {
 	Fix    string
 }
 
-func (e *ReadOnlyError) Error() string {
-	return fmt.Sprintf("%s is read-only: %s → %s", e.Path, e.Reason, e.Fix)
+func (e *ReadOnlyError) Error() string { return e.Problem().Text() }
+
+// Problem is what cannot be written, why, and what to do instead.
+func (e *ReadOnlyError) Problem() problem.Problem {
+	return problem.Problem{What: fmt.Sprintf("%s is read-only: %s", e.Path, e.Reason), Fix: e.Fix, Protects: "the state, which this aw cannot write safely"}
 }
 
 // Store is an open state database.
@@ -71,13 +76,13 @@ func Open(dir string, mode Mode) (*Store, error) {
 		return nil, ErrNoState
 	case errors.Is(statErr, os.ErrNotExist):
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("creating the state directory %s: %w → check that the workspace's .git directory is writable", dir, err)
+			return nil, problem.Errorf("creating the state directory %s: %w", dir, err).WithFix("check that the workspace's .git directory is writable")
 		}
 	case statErr != nil:
 		return nil, &UnreadableError{Path: path, Err: statErr}
 	}
 	if mode == ReadWrite && !writable(dir) {
-		return nil, fmt.Errorf("the workspace state in %s cannot be written (permission denied) → make that directory writable by you (chmod u+w); a sandboxed harness needs it among its writable roots", dir)
+		return nil, problem.Errorf("the workspace state in %s cannot be written (permission denied)", dir).WithFix("make that directory writable by you (chmod u+w); a sandboxed harness needs it among its writable roots")
 	}
 
 	db, err := sql.Open("sqlite", dsn(path, mode))
@@ -188,9 +193,15 @@ type UnreadableError struct {
 	Err  error
 }
 
-func (e *UnreadableError) Error() string {
-	return fmt.Sprintf("%s cannot be read (%v), so every lane and lease is treated as protected → run aw doctor, and restore it from the newest %s.bak-* backup if it is damaged",
-		e.Path, e.Err, File)
+func (e *UnreadableError) Error() string { return e.Problem().Text() }
+
+// Problem says what is protected while the database cannot be read, and how to recover it.
+func (e *UnreadableError) Problem() problem.Problem {
+	return problem.Problem{
+		What:     fmt.Sprintf("%s cannot be read (%v), so every lane and lease is treated as protected", e.Path, e.Err),
+		Protects: "every lane and lease the state describes",
+		Fix:      fmt.Sprintf("run aw doctor, and restore it from the newest %s.bak-* backup if it is damaged", File),
+	}
 }
 
 func (e *UnreadableError) Unwrap() error { return e.Err }

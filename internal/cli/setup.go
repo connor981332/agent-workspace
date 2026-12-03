@@ -15,6 +15,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/compose"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/doctor"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -165,10 +166,7 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 	for _, c := range report.Checks {
 		if c.Status == doctor.Warn || c.Status == doctor.Fail {
 			problems++
-			line := fmt.Sprintf("%s: %s", c.Name, ui.Clean(c.Message))
-			if c.Fix != "" {
-				line += " → " + ui.Clean(c.Fix)
-			}
+			line := fmt.Sprintf("%s: %s", c.Name, problem.Problem{What: ui.Clean(c.Message), Fix: ui.Clean(c.Fix)}.Text())
 			if c.Status == doctor.Fail {
 				warn.Error("doctor: %s", line)
 			} else {

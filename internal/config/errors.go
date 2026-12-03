@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/connor981332/agent-workspace/internal/problem"
 )
 
 // Error is one configuration problem. Every error names the file, the line and the fix (R9).
@@ -14,20 +16,15 @@ type Error struct {
 	Fix string `json:"fix"`
 }
 
-func (e *Error) Error() string {
-	var b strings.Builder
-	b.WriteString(e.Pos.String())
-	b.WriteString(": ")
+func (e *Error) Error() string { return e.Problem().Text() }
+
+// Problem is the error with its position and key leading the message, as Error prints it.
+func (e *Error) Problem() problem.Problem {
+	what := e.Pos.String() + ": "
 	if e.Key != "" {
-		b.WriteString(e.Key)
-		b.WriteString(": ")
+		what += e.Key + ": "
 	}
-	b.WriteString(e.Msg)
-	if e.Fix != "" {
-		b.WriteString(" → ")
-		b.WriteString(e.Fix)
-	}
-	return b.String()
+	return problem.Problem{What: what + e.Msg, Fix: e.Fix}
 }
 
 // Errors is every problem found, in file and line order.
