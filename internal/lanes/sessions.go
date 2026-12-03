@@ -5,26 +5,21 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 )
-
-// Live reports whether a session's process is still running. A session with no recorded process,
-// or whose process cannot be checked, counts as live: unknown means protected.
-func Live(s state.Session) bool {
-	return s.Alive()
-}
 
 // Recover marks active sessions whose process has gone (a crash, a closed terminal, a reboot) as
 // interrupted, so they no longer hold their lanes. The lanes stay (R23, R80). State-changing
 // commands call it; read-only views only compute it.
 func (m *Manager) Recover(ctx context.Context) error {
-	sessions, err := state.Sessions(m.Store.DB())
+	all, err := state.Sessions(m.Store.DB())
 	if err != nil {
 		return err
 	}
 	var dead []int
-	for _, s := range sessions {
-		if s.State == state.SessionActive && !Live(s) {
+	for _, s := range all {
+		if sessions.Gone(s) {
 			dead = append(dead, s.ID)
 		}
 	}
@@ -33,7 +28,7 @@ func (m *Manager) Recover(ctx context.Context) error {
 	}
 	return m.Store.Write(ctx, func(tx *sql.Tx) error {
 		for _, id := range dead {
-			if _, err := tx.Exec(`UPDATE sessions SET state = ? WHERE id = ? AND state = ?`, state.SessionInterrupted, id, state.SessionActive); err != nil {
+			if err := state.InterruptIfActive(tx, id); err != nil {
 				return err
 			}
 		}
@@ -51,8 +46,8 @@ type Detached struct {
 // Detach ends a session's hold on its lane and returns it to its home (docs/spec/sessions.md): the
 // owner checkout, or the lane itself when it started there. It cannot widen anything. Detaching a
 // session that holds nothing changes nothing.
-func (m *Manager) Detach(ctx context.Context, who Identity) (*Detached, error) {
-	if !who.known() {
+func (m *Manager) Detach(ctx context.Context, who sessions.Identity) (*Detached, error) {
+	if !who.Known() {
 		return nil, errNoSession
 	}
 	d := &Detached{Home: state.HomeUnattached}

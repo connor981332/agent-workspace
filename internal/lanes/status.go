@@ -16,6 +16,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/evidence"
 	"github.com/connor981332/agent-workspace/internal/forge"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
@@ -112,7 +113,7 @@ func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, e
 	if err != nil {
 		return nil, err
 	}
-	sessions, err := state.Sessions(m.Store.DB())
+	recs, err := state.Sessions(m.Store.DB())
 	if err != nil {
 		return nil, err
 	}
@@ -122,12 +123,12 @@ func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, e
 			continue
 		}
 		ls := &LaneStatus{Number: l.Number, Dir: Dir(l.Number, m.Cfg.Lanes.Max), Name: l.Name, Purpose: l.Purpose, State: l.State, Since: l.Updated}
-		for _, s := range sessions {
+		for _, s := range recs {
 			if s.Lane != l.Number || s.LaneGeneration != l.Generation {
 				continue
 			}
 			st := s.State
-			if st == state.SessionActive && !Live(s) {
+			if sessions.Gone(s) {
 				st = state.SessionInterrupted
 			}
 			switch {

@@ -379,6 +379,32 @@ func RecordSessionPurpose(dir string, id int, purpose string) error {
 // lane (S3), which the reference-transaction hook checks.
 func RefTokenKey(token string) string { return "ref-token:" + token }
 
+// InterruptIfActive marks an active session interrupted: its process has gone, so it no longer
+// holds its lane. A session that is no longer active is left as it is.
+func InterruptIfActive(tx *sql.Tx, id int) error {
+	_, err := tx.Exec(`UPDATE sessions SET state = ? WHERE id = ? AND state = ?`, SessionInterrupted, id, SessionActive)
+	return err
+}
+
+// DetachSession takes a harness's session off its lane, generation included.
+func DetachSession(tx *sql.Tx, harness, harnessSession string) error {
+	_, err := tx.Exec(`UPDATE sessions SET lane = NULL, lane_generation = NULL WHERE harness = ? AND harness_session = ?`, harness, harnessSession)
+	return err
+}
+
+// DetachLaneSessions takes every session off a lane that is being recycled or destroyed. Their
+// generation stays, so that each can tell its lane moved on.
+func DetachLaneSessions(tx *sql.Tx, lane int) error {
+	_, err := tx.Exec(`UPDATE sessions SET lane = NULL WHERE lane = ?`, lane)
+	return err
+}
+
+// ForgetAllLaneData removes everything a destroyed lane's data providers recorded.
+func ForgetAllLaneData(tx *sql.Tx, lane int) error {
+	_, err := tx.Exec(`DELETE FROM lane_data WHERE lane = ?`, lane)
+	return err
+}
+
 // IssueRefToken records a token valid until expires, and removes expired ones.
 func IssueRefToken(tx *sql.Tx, token string, expires time.Time) error {
 	at := func(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000000000Z") }

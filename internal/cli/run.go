@@ -15,6 +15,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lanes"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -125,7 +126,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	} else if line := enclosingSessionWarning(w); line != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), line)
 	}
-	id := "new-" + app.RandomHex(8)
+	id := sessions.NewID(sessions.New)
 	m := w.Lanes()
 	errOut := cmd.ErrOrStderr()
 	fmt.Fprintf(errOut, "aw: creating a lane for %q\n", ui.Clean(purpose))
@@ -139,7 +140,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	}
 	c, err := m.Claim(cmd.Context(), lanes.ClaimRequest{Purpose: purpose, Branch: branch, Projects: projects,
 		AWHooksOnly: awHooksOnly, Onboarding: onboarding,
-		Who: lanes.Identity{Harness: harness, Session: id, PID: pid}, StartsInLane: true})
+		Who: sessions.Identity{Harness: harness, Session: id, PID: pid}, StartsInLane: true})
 	if err != nil {
 		return err
 	}
@@ -177,7 +178,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	if err := os.Chdir(c.Root); err != nil {
 		return err
 	}
-	env := append(os.Environ(), "AW_SESSION="+harness+":"+id, fmt.Sprintf("AW_SESSION_PID=%d", os.Getpid()), "PWD="+c.Root)
+	env := append(append(os.Environ(), sessions.Env(harness, id, os.Getpid())...), "PWD="+c.Root)
 	env = append(env, shellEnv...)
 	// The harness replaces this process: it keeps this PID, so the session's process identity
 	// recorded at the claim stays true.
@@ -190,15 +191,15 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 // not leave the lane, so without a word each aw new nests one session deeper and every enclosing
 // one keeps holding its lane (#123). It returns "" when there is nothing to say.
 func enclosingSessionWarning(w *app.App) string {
-	if os.Getenv("AW_SESSION") == "" {
+	if os.Getenv(sessions.Var) == "" {
 		return ""
 	}
-	ids, err := issuedIdentities()
+	ids, err := sessions.IssuedBy(os.Getenv)
 	if err != nil || len(ids) == 0 {
 		return ""
 	}
-	rec, err := state.SessionByHarnessID(w.Store.DB(), ids[0].harness, ids[0].id)
-	if err != nil || rec.Pair || rec.Lane == 0 || rec.State != state.SessionActive || !rec.Alive() || !app.Encloses(rec) {
+	rec, err := state.SessionByHarnessID(w.Store.DB(), ids[0].Harness, ids[0].ID)
+	if err != nil || rec.Pair || rec.Lane == 0 || !sessions.Running(rec) || !sessions.Encloses(rec, os.Getenv) {
 		return ""
 	}
 	lane := fmt.Sprintf("lane %02d", rec.Lane)
@@ -336,7 +337,7 @@ func (c muxChoice) resolve(out io.Writer, m config.Multiplexer, namespace string
 
 // openInMux starts a session in the multiplexer and says where it went.
 func openInMux(cmd *cobra.Command, m config.Multiplexer, name, dir, harness, id string, argv []string) error {
-	where, err := app.OpenInMux(cmd.Context(), m, name, dir, []string{"AW_SESSION=" + harness + ":" + id}, argv, false)
+	where, err := app.OpenInMux(cmd.Context(), m, name, dir, sessions.Env(harness, id, 0), argv, false)
 	if err != nil {
 		return err
 	}

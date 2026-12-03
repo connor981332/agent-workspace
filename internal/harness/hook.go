@@ -22,6 +22,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/platform"
 	"github.com/connor981332/agent-workspace/internal/policy"
 	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
@@ -418,17 +419,9 @@ func recordStart(stateDir string, p Payload, s state.Session) {
 // it made up), and the session's process when that was not known; a harness's tool commands may be
 // unable to see it, but a hook can. Neither waits: a busy database is tried again on the next call.
 func attachment(s *state.Store, stateDir string, p Payload) (attached, error) {
-	rec, err := state.SessionByHarnessID(s.DB(), p.Harness, p.Session)
-	adopted := false
+	rec, adopted, err := sessions.Lookup(s.DB(), os.Getenv, p.Harness, p.Session)
 	if errors.Is(err, state.ErrNotFound) {
-		h, id, ok := strings.Cut(os.Getenv("AW_SESSION"), ":")
-		if !ok || h != p.Harness || id == p.Session {
-			return attached{}, nil
-		}
-		adopted = true
-		if rec, err = state.SessionByHarnessID(s.DB(), h, id); errors.Is(err, state.ErrNotFound) {
-			return attached{}, nil
-		}
+		return attached{}, nil
 	}
 	if err != nil {
 		return attached{}, err
@@ -459,7 +452,7 @@ func attachment(s *state.Store, stateDir string, p Payload) (attached, error) {
 			}
 		}
 	}
-	if rec.State != state.SessionActive || !rec.Alive() {
+	if !sessions.Running(rec) {
 		return current, nil // it no longer holds its lane, but its scope is still its own
 	}
 	if adopted || rec.PID == 0 {
@@ -518,12 +511,7 @@ func capturePurpose(p Payload) {
 		return
 	}
 	defer s.Close()
-	rec, err := state.SessionByHarnessID(s.DB(), p.Harness, p.Session)
-	if errors.Is(err, state.ErrNotFound) {
-		if h, id, ok := strings.Cut(os.Getenv("AW_SESSION"), ":"); ok && h == p.Harness {
-			rec, err = state.SessionByHarnessID(s.DB(), h, id)
-		}
-	}
+	rec, _, err := sessions.Lookup(s.DB(), os.Getenv, p.Harness, p.Session)
 	if err == nil && rec.Purpose == "" {
 		_ = state.RecordSessionPurpose(stateDir, rec.ID, purpose) // best effort: the next prompt tries again
 	}

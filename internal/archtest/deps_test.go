@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ const module = "github.com/connor981332/agent-workspace"
 var leaves = []string{
 	"internal/config", "internal/state", "internal/workspace", "internal/gitx", "internal/gitx/run",
 	"internal/extproto", "internal/platform", "internal/ui", "internal/timing", "internal/problem",
-	"internal/harness/descriptor", "internal/subprocess",
+	"internal/harness/descriptor", "internal/subprocess", "internal/sessions",
 }
 
 // The hot path (rule 3). Subpackages are included, except the ones in hotPathExcluded, which exist
@@ -285,6 +286,29 @@ func TestCLIGoesThroughApp(t *testing.T) {
 	for c := range cliComponents {
 		if !imported[c] {
 			t.Errorf("internal/cli no longer imports %s: remove it from cliComponents", c)
+		}
+	}
+}
+
+// TestListedPackagesExist keeps every list in this file to packages that exist, so that a rule
+// about a package checks real code: the hot path once listed internal/sessions before there was one.
+func TestListedPackagesExist(t *testing.T) {
+	exists := map[string]bool{}
+	for _, p := range modulePackages(listPackages(t)) {
+		// An entry covers its subpackages, so a directory of packages counts as one.
+		for r := rel(p.ImportPath); r != "." && r != ""; r = path.Dir(r) {
+			exists[r] = true
+		}
+	}
+	lists := map[string][]string{"leaves": leaves, "hotPath": hotPath, "hotPathExcluded": hotPathExcluded, "cliForbidden": cliForbidden}
+	for c := range cliComponents {
+		lists["cliComponents"] = append(lists["cliComponents"], c)
+	}
+	for name, list := range lists {
+		for _, p := range list {
+			if strings.HasPrefix(p, "internal/") && !exists[p] {
+				t.Errorf("%s lists %s, which holds no package", name, p)
+			}
 		}
 	}
 }

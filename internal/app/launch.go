@@ -4,10 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"os"
 	"os/exec"
-	"strconv"
 
 	"github.com/connor981332/agent-workspace/internal/compose"
 	"github.com/connor981332/agent-workspace/internal/config"
@@ -32,35 +30,6 @@ func InsideMux() string {
 		return "herdr"
 	}
 	return ""
-}
-
-// Encloses reports whether one of the session's processes is an ancestor of this process. When the
-// ancestry cannot be read, a live session that AW_SESSION names counts as enclosing.
-func Encloses(rec state.Session) bool {
-	procs := rec.Processes()
-	if pid, err := strconv.Atoi(os.Getenv("AW_SESSION_PID")); err == nil && pid > 0 {
-		procs = append(procs, state.Process{PID: pid})
-	}
-	if len(procs) == 0 {
-		return true
-	}
-	pid := os.Getpid()
-	for range 64 {
-		parent, err := platform.Parent(pid)
-		if err != nil {
-			return true
-		}
-		if parent <= 1 {
-			return false
-		}
-		for _, p := range procs {
-			if p.PID == parent {
-				return true
-			}
-		}
-		pid = parent
-	}
-	return true
 }
 
 // HarnessPath finds the program to start for a harness: $SHELL for the shell.
@@ -135,12 +104,6 @@ func PromptArgs(harness, prompt string) []string { return launch.PromptArgs(harn
 
 // ProcessStart is what tells a running process from a later one with the same PID.
 func ProcessStart(pid int) (string, error) { return platform.ProcessIdentity(pid) }
-
-// Running reports whether a process with this PID exists.
-func Running(pid int) bool {
-	_, err := platform.ProcessIdentity(pid)
-	return !errors.Is(err, platform.ErrGone)
-}
 
 // HarnessAncestor is the PID of the nearest ancestor of pid running the named harness, or 0.
 func HarnessAncestor(pid int, harness string) int { return platform.HarnessAncestor(pid, harness) }

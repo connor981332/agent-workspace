@@ -16,6 +16,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/policy"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -171,7 +172,7 @@ func startPairSession(cmd *cobra.Command, w *app.App, harnessName string, useMux
 			return err
 		}
 	}
-	id := "pair-" + app.RandomHex(8)
+	id := sessions.NewID(sessions.Pair)
 	pid, start := os.Getpid(), ""
 	if useMux {
 		pid = 0 // the harness's own process is recorded by its first hook call
@@ -190,7 +191,7 @@ func startPairSession(cmd *cobra.Command, w *app.App, harnessName string, useMux
 	if err := os.Chdir(owner); err != nil {
 		return err
 	}
-	env := append(os.Environ(), "AW_SESSION="+harnessName+":"+id, fmt.Sprintf("AW_SESSION_PID=%d", pid), "PWD="+owner)
+	env := append(append(os.Environ(), sessions.Env(harnessName, id, pid)...), "PWD="+owner)
 	// The harness replaces this process, so it keeps the PID just recorded.
 	return syscall.Exec(path, append([]string{harnessName}, args...), env)
 }

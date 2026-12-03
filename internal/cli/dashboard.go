@@ -17,6 +17,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/plans"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
@@ -334,9 +335,9 @@ or its number. aw recap shows each lane in full. It writes nothing.`,
 				Projects []string `json:"projects"`
 			}
 			rows := []row{}
-			var sessions []state.Session
+			var recs []state.Session
 			if len(all) > 0 {
-				if sessions, err = state.Sessions(m.Store.DB()); err != nil {
+				if recs, err = state.Sessions(m.Store.DB()); err != nil {
 					return err
 				}
 			}
@@ -346,7 +347,7 @@ or its number. aw recap shows each lane in full. It writes nothing.`,
 				}
 				st := l.State
 				if st == state.LaneClaimed {
-					st = lanes.QuickState(m.Store.DB(), l, sessions)
+					st = lanes.QuickState(m.Store.DB(), l, recs)
 				}
 				projects := []string{}
 				if repos, err := state.LaneRepos(m.Store.DB(), l.Number); err == nil {
@@ -384,7 +385,7 @@ or its number. aw recap shows each lane in full. It writes nothing.`,
 			ui.NewOut(out).Table(table, len(head)-1)
 			// What to do next is for the human in the owner checkout: an agent does not start
 			// sessions, and in a lane the work is already here.
-			if ids, _ := issuedIdentities(); len(ids) == 0 && m.CallerLane() == 0 && m.Store != nil {
+			if ids, _ := sessions.IssuedBy(os.Getenv); len(ids) == 0 && m.CallerLane() == 0 && m.Store != nil {
 				if err := continueHint(out, m, all); err != nil {
 					return err
 				}
@@ -519,18 +520,18 @@ func efforts(ws *workspace.Workspace, ss []*lanes.LaneStatus) []effort {
 // continueHint ends aw lanes with how to continue a lane that no session is running in: aw resume
 // for a lane whose last session can be reopened, and aw open for any of them.
 func continueHint(out io.Writer, m *lanes.Manager, all []state.Lane) error {
-	sessions, err := state.Sessions(m.Store.DB())
+	recs, err := state.Sessions(m.Store.DB())
 	if err != nil {
 		return err
 	}
 	running, last := map[int]bool{}, map[int]bool{}
-	for _, s := range sessions {
+	for _, s := range recs {
 		if s.Pair || s.Lane == 0 {
 			continue
 		}
 		for _, l := range all {
 			if l.Number == s.Lane && l.Generation == s.LaneGeneration {
-				if s.State == state.SessionActive && s.Alive() {
+				if sessions.Running(s) {
 					running[l.Number] = true
 				} else {
 					last[l.Number] = true

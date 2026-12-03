@@ -16,6 +16,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/launcher"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -54,7 +55,7 @@ type attachedInfo struct {
 func findAttachment(stateDir string, max int) (*attachedInfo, bool, []string) {
 	warnings := []string{}
 	pair := false
-	ids, err := issuedIdentities()
+	ids, err := sessions.IssuedBy(os.Getenv)
 	if err != nil || len(ids) == 0 {
 		return nil, false, warnings
 	}
@@ -65,12 +66,12 @@ func findAttachment(stateDir string, max int) (*attachedInfo, bool, []string) {
 	defer store.Close()
 	var found []*attachedInfo
 	for _, id := range ids {
-		rec, err := state.SessionByHarnessID(store.DB(), id.harness, id.id)
+		rec, err := state.SessionByHarnessID(store.DB(), id.Harness, id.ID)
 		if err != nil {
 			continue
 		}
 		if rec.Pair {
-			pair = pair || (rec.State == state.SessionActive && rec.Alive())
+			pair = pair || sessions.Running(rec)
 			continue
 		}
 		if rec.Lane == 0 && (rec.LaneGeneration == 0 || rec.Released != "") {
@@ -90,11 +91,11 @@ func findAttachment(stateDir string, max int) (*attachedInfo, bool, []string) {
 		if !rec.InLane(l) {
 			continue // it released the lane, and is back where it started
 		}
-		if rec.State != state.SessionActive || !rec.Alive() {
+		if !sessions.Running(rec) {
 			warnings = append(warnings, "this session's attachment has ended → run aw attach before editing")
 			continue
 		}
-		found = append(found, &attachedInfo{Lane: lanes.Dir(l.Number, max), Name: ui.Clean(l.Name), Harness: id.harness})
+		found = append(found, &attachedInfo{Lane: lanes.Dir(l.Number, max), Name: ui.Clean(l.Name), Harness: id.Harness})
 	}
 	if len(found) > 1 {
 		return nil, pair, append(warnings, "several harnesses' sessions are attached here, so aw cannot say which this is")
@@ -169,7 +170,7 @@ session, and the aw version. It only reads, and it works before setup.`,
 				info.Location = "lane"
 				info.LaneRoot = &ws.LaneRoot
 			}
-			if s := os.Getenv("AW_SESSION"); s != "" {
+			if s := os.Getenv(sessions.Var); s != "" {
 				clean := ui.Clean(s)
 				info.Session = &clean
 			}

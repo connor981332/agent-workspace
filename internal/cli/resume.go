@@ -17,6 +17,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/lanes"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
@@ -35,15 +36,15 @@ type candidate struct {
 
 // candidates are the sessions that are not running, newest first, one per lane.
 func candidates(w *app.App) ([]candidate, error) {
-	sessions, err := state.Sessions(w.Store.DB())
+	recs, err := state.Sessions(w.Store.DB())
 	if err != nil {
 		return nil, err
 	}
 	seen := map[int]bool{}
 	var out []candidate
 	pair := false
-	for _, s := range sessions {
-		running := s.State == state.SessionActive && s.Alive()
+	for _, s := range recs {
+		running := sessions.Running(s)
 		if s.Pair {
 			if !pair && !running {
 				out = append(out, candidate{session: s, label: "pair"})
@@ -190,7 +191,7 @@ func resumeAll(cmd *cobra.Command, w *app.App, all []candidate) error {
 			continue
 		}
 		args, known := app.ResumeArgs(c.session.Harness, c.session.HarnessSession)
-		if !known || neverIdentified(c.session) {
+		if !known || sessions.MadeUp(c.session.HarnessSession) {
 			fmt.Fprintf(cmd.ErrOrStderr(), "aw: %s cannot be resumed: %s never reported its session ID → aw open %s\n", ui.Clean(c.label), ui.Clean(c.session.Harness), ui.Clean(c.label))
 			continue
 		}
@@ -214,7 +215,7 @@ func resumeInMux(cmd *cobra.Command, w *app.App, c candidate, args []string, bac
 		dir = w.Lanes().Root(c.lane.Number)
 	}
 	where, err := app.OpenInMux(cmd.Context(), w.Cfg.User.Multiplexer, c.label, dir,
-		[]string{"AW_SESSION=" + s.Harness + ":" + s.HarnessSession}, append([]string{s.Harness}, args...), background)
+		sessions.Env(s.Harness, s.HarnessSession, 0), append([]string{s.Harness}, args...), background)
 	if err != nil {
 		return err
 	}
@@ -231,22 +232,11 @@ func resumeInMux(cmd *cobra.Command, w *app.App, c candidate, args []string, bac
 	return nil
 }
 
-// neverIdentified reports a session whose harness never told aw its own ID: aw's made-up one is
-// all there is, and no harness can resume that.
-func neverIdentified(s state.Session) bool {
-	for _, prefix := range []string{"new-", "pair-", "open-"} {
-		if strings.HasPrefix(s.HarnessSession, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
 func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 	errOut := cmd.ErrOrStderr()
 	s := c.session
 	args, known := app.ResumeArgs(s.Harness, s.HarnessSession)
-	if !known || neverIdentified(s) {
+	if !known || sessions.MadeUp(s.HarnessSession) {
 		if c.lane == nil {
 			return fmt.Errorf("this pair session cannot be resumed, because %s never reported its session ID → aw pair starts a new one", ui.Clean(s.Harness))
 		}
@@ -272,7 +262,7 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 		return err
 	}
 	fmt.Fprintf(errOut, "aw: resuming %s in %s\n", ui.Clean(s.Harness), ui.Clean(dir))
-	env := append(os.Environ(), "AW_SESSION="+s.Harness+":"+s.HarnessSession, fmt.Sprintf("AW_SESSION_PID=%d", os.Getpid()), "PWD="+dir)
+	env := append(append(os.Environ(), sessions.Env(s.Harness, s.HarnessSession, os.Getpid())...), "PWD="+dir)
 	began := time.Now()
 	code, err := app.RunHost(dir, env, append([]string{s.Harness}, args...))
 	if err != nil {
@@ -354,11 +344,11 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) erro
 	if err != nil {
 		return err
 	}
-	sessions, err := state.Sessions(w.Store.DB())
+	recs, err := state.Sessions(w.Store.DB())
 	if err != nil {
 		return err
 	}
-	for _, s := range sessions {
+	for _, s := range recs {
 		if s.Holds(l) {
 			return fmt.Errorf("lane %s already has a running session (%s) → finish it first, so that two agents do not share one lane", l.Name, ui.Clean(s.Harness))
 		}
@@ -369,14 +359,14 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) erro
 	} else if !errors.Is(err, state.ErrNotFound) {
 		return err
 	}
-	id := "open-" + app.RandomHex(8)
+	id := sessions.NewID(sessions.Open)
 	if err := claimForOpen(cmd.Context(), w, l, handoff, harnessName, id); err != nil {
 		return err
 	}
 	root := w.Lanes().Root(l.Number)
 	fmt.Fprintf(cmd.ErrOrStderr(), "aw: opening lane %s with %s\n", ui.Clean(l.Name), harnessLabel(harnessName))
 	m := w.Lanes()
-	env := append(os.Environ(), "AW_SESSION="+harnessName+":"+id, fmt.Sprintf("AW_SESSION_PID=%d", os.Getpid()), "PWD="+root)
+	env := append(append(os.Environ(), sessions.Env(harnessName, id, os.Getpid())...), "PWD="+root)
 	argv := append([]string{harnessName}, app.PromptArgs(harnessName, openPrompt(l, handoff))...)
 	if harnessName == app.ShellHarness {
 		env = append(env, laneShellEnv(m, l.Number)...)

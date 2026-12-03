@@ -38,7 +38,7 @@ func runTeamCommand(name string, c *config.Command, args []string, stdout, stder
 		return ExitError, err
 	}
 	defer w.Close()
-	h, err := holder(w, w.Lanes())
+	h, err := w.Holder(agentContext)
 	if err != nil {
 		return ExitError, err
 	}

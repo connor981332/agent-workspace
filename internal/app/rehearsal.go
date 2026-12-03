@@ -24,6 +24,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -261,7 +262,7 @@ func parseEnv(text string) map[string]string {
 
 // rehearsalEnv runs aw in the copy as nobody's session, with this very binary.
 func rehearsalEnv(exe, dir string) []string {
-	drop := []string{"AW_SESSION=", "AW_SESSION_PID=", "AW_TOOL_PATH=", "AW_LAUNCHED=", "PWD="}
+	drop := []string{sessions.Var + "=", sessions.PIDVar + "=", "AW_TOOL_PATH=", "AW_LAUNCHED=", "PWD="}
 	for _, d := range descriptor.All() {
 		drop = append(drop, d.SessionEnv+"=")
 	}
