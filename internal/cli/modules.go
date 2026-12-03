@@ -295,7 +295,7 @@ func newPlanCmd() *cobra.Command {
 			all = append(all, mine...)
 			sort.SliceStable(all, func(i, j int) bool { return all[i].Slug < all[j].Slug })
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"plans": all})
+				return writeJSON(cmd.OutOrStdout(), planListJSON{Plans: all})
 			}
 			for _, p := range all {
 				stdout.Printf("%s  %s · next: %s\n", p.Slug, p.Fields["State"], ui.Clean(p.Fields["Next step"]))
@@ -392,4 +392,9 @@ func newCheckDocsCmd() *cobra.Command {
 			return &silentError{fmt.Errorf("%s problems", strconv.Itoa(len(problems)))}
 		}),
 	}
+}
+
+// planListJSON is what aw plan list --json prints.
+type planListJSON struct {
+	Plans []*plans.Status `json:"plans"`
 }

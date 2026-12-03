@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
+	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
@@ -41,7 +42,7 @@ run this to start new lanes from the newest work. Existing lanes are not changed
 			}
 			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
-				if err := writeJSON(out, map[string]any{"repos": results}); err != nil {
+				if err := writeJSON(out, pullJSON{Repos: results}); err != nil {
 					return err
 				}
 			} else {
@@ -64,4 +65,9 @@ run this to start new lanes from the newest work. Existing lanes are not changed
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print what happened in each checkout as JSON")
 	return cmd
+}
+
+// pullJSON is what aw pull --json prints.
+type pullJSON struct {
+	Repos []lanes.PullResult `json:"repos"`
 }

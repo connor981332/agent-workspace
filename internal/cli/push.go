@@ -61,7 +61,7 @@ where it must be instead. With the git-safety safeguard on, the human approves i
 			}
 			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
-				if err := writeJSON(out, map[string]any{"repos": results}); err != nil {
+				if err := writeJSON(out, pushJSON{Repos: results}); err != nil {
 					return err
 				}
 			} else {
@@ -94,4 +94,9 @@ where it must be instead. With the git-safety safeguard on, the human approves i
 	cmd.Flags().StringVar(&laneName, "lane", "", "the lane (default: the one this runs in)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print what happened in each repository as JSON")
 	return cmd
+}
+
+// pushJSON is what aw push --json prints.
+type pushJSON struct {
+	Repos []lanes.PushResult `json:"repos"`
 }

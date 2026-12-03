@@ -51,7 +51,11 @@ up with; aw setup <lane> brings it up to date where it can.`,
 			}
 			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
-				return writeJSON(out, map[string]any{"options": list})
+				// optionsJSON is what aw options --json prints.
+				type optionsJSON struct {
+					Options []option `json:"options"`
+				}
+				return writeJSON(out, optionsJSON{Options: list})
 			}
 			if len(list) == 0 {
 				out.Println("This workspace has no options.")

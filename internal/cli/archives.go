@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
@@ -38,7 +39,7 @@ with aw new "<purpose>" --branch <branch>. Restoring is the human's.`,
 					branch = "restored/" + a.Name
 				}
 				if asJSON {
-					return writeJSON(out, map[string]any{"restored": a, "branch": branch})
+					return writeJSON(out, archiveRestoreJSON{Restored: a, Branch: branch})
 				}
 				var repos []string
 				for _, r := range a.Repos {
@@ -53,7 +54,7 @@ with aw new "<purpose>" --branch <branch>. Restoring is the human's.`,
 				return err
 			}
 			if asJSON {
-				return writeJSON(out, map[string]any{"archives": all})
+				return writeJSON(out, archivesJSON{Archives: all})
 			}
 			if len(all) == 0 {
 				out.Println("Nothing is archived.")
@@ -77,4 +78,15 @@ with aw new "<purpose>" --branch <branch>. Restoring is the human's.`,
 	cmd.Flags().StringVar(&restore, "restore", "", "make a branch from this archive: <name> or <name>/<time>")
 	cmd.Flags().StringVar(&branch, "branch", "", "the branch --restore makes (default restored/<name>)")
 	return cmd
+}
+
+// archiveRestoreJSON is what aw archives restore --json prints.
+type archiveRestoreJSON struct {
+	Branch   string        `json:"branch"`
+	Restored lanes.Archive `json:"restored"`
+}
+
+// archivesJSON is what aw archives --json prints.
+type archivesJSON struct {
+	Archives []lanes.Archive `json:"archives"`
 }

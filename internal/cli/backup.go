@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
@@ -58,7 +59,7 @@ is archived, so aw archives lists it.`,
 					return err
 				}
 				if asJSON {
-					return writeJSON(out, map[string]any{"backups": all})
+					return writeJSON(out, backupListJSON{Backups: all})
 				}
 				if len(all) == 0 {
 					out.Printf("Lane %s has no backups.\n", ui.Clean(l.Name))
@@ -74,7 +75,7 @@ is archived, so aw archives lists it.`,
 					return err
 				}
 				if asJSON {
-					return writeJSON(out, map[string]any{"restored": restored, "saved": saved})
+					return writeJSON(out, backupRestoreJSON{Restored: restored, Saved: saved})
 				}
 				if len(saved) > 0 {
 					out.Printf("Saved where the branch was as backup %s.\n", ui.Clean(saved[0].Label))
@@ -93,7 +94,7 @@ is archived, so aw archives lists it.`,
 				return err
 			}
 			if asJSON {
-				return writeJSON(out, map[string]any{"saved": saved})
+				return writeJSON(out, backupSaveJSON{Saved: saved})
 			}
 			for _, b := range saved {
 				out.Printf("%s: saved %s %s as backup %s\n", ui.Clean(b.Repo), b.Head[:min(12, len(b.Head))], ui.Clean(b.Subject), ui.Clean(b.Label))
@@ -107,4 +108,20 @@ is archived, so aw archives lists it.`,
 	cmd.Flags().StringVar(&laneName, "lane", "", "the lane (default: the one this runs in)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print it as JSON")
 	return cmd
+}
+
+// backupListJSON is what aw backup --list --json prints.
+type backupListJSON struct {
+	Backups []lanes.Backup `json:"backups"`
+}
+
+// backupRestoreJSON is what aw backup --restore --json prints.
+type backupRestoreJSON struct {
+	Restored []lanes.Backup `json:"restored"`
+	Saved    []lanes.Backup `json:"saved"`
+}
+
+// backupSaveJSON is what aw backup --json prints.
+type backupSaveJSON struct {
+	Saved []lanes.Backup `json:"saved"`
 }

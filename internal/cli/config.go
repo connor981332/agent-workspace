@@ -99,7 +99,7 @@ func newConfigGetCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
-				return writeJSON(out, map[string]any{"key": path.String(), "value": v})
+				return writeJSON(out, configGetJSON{Key: path.String(), Value: v})
 			}
 			return printValue(ui.NewOut(out), path, v)
 		}),
@@ -210,7 +210,7 @@ shown as refused, with the lock.`,
 				if provs == nil {
 					provs = []*config.Provenance{}
 				}
-				return writeJSON(out, map[string]any{"key": path.String(), "keys": provs})
+				return writeJSON(out, configExplainJSON{Key: path.String(), Keys: provs})
 			}
 			if len(provs) == 0 {
 				_, err := out.Printf("%s is not set by any layer\n", path)
@@ -337,7 +337,12 @@ its own, which is how the examples in the repository are checked.`,
 				}
 			}
 			if asJSON {
-				if err := writeJSON(out, map[string]any{"valid": invalid == 0, "results": results}); err != nil {
+				// configValidateJSON is what aw config validate --json prints.
+				type configValidateJSON struct {
+					Results []result `json:"results"`
+					Valid   bool     `json:"valid"`
+				}
+				if err := writeJSON(out, configValidateJSON{Valid: invalid == 0, Results: results}); err != nil {
 					return err
 				}
 			} else {
@@ -371,3 +376,15 @@ type silentError struct{ err error }
 
 func (e *silentError) Error() string { return e.err.Error() }
 func (e *silentError) Unwrap() error { return e.err }
+
+// configGetJSON is what aw config get --json prints.
+type configGetJSON struct {
+	Key   string `json:"key"`
+	Value any    `json:"value"`
+}
+
+// configExplainJSON is what aw config explain --json prints.
+type configExplainJSON struct {
+	Key  string               `json:"key"`
+	Keys []*config.Provenance `json:"keys"`
+}

@@ -178,6 +178,12 @@ func CloneProjects(ctx context.Context, owner string, c *config.Config, out, std
 	return nil
 }
 
+// SandboxResult is what writing one checkout's sandbox files did (sandbox.Result).
+type SandboxResult = sandbox.Result
+
+// InstructionsResult is what composing one instructions file did (compose.Result).
+type InstructionsResult = compose.Result
+
 // SetupSandboxes keeps the sandbox files out of Git and writes the owner checkout's.
 func SetupSandboxes(ws *workspace.Workspace, c *config.Config) ([]sandbox.Result, error) {
 	if err := sandbox.Exclude(ws.Owner); err != nil {

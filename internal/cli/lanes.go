@@ -249,7 +249,7 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 				return err
 			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"lane": l.Name, "archived": archived})
+				return writeJSON(cmd.OutOrStdout(), discardJSON{Lane: l.Name, Archived: archived})
 			}
 			stdout.Printf("Discarded lane %s. Archived:\n", l.Name)
 			for _, a := range archived {
@@ -317,7 +317,7 @@ func discardOrphans(cmd *cobra.Command, m *lanes.Manager, yes, asJSON bool) erro
 		if done == nil {
 			done = []lanes.DiscardedOrphan{}
 		}
-		return writeJSON(out, map[string]any{"orphans": done})
+		return writeJSON(out, discardOrphansJSON{Orphans: done})
 	}
 	if len(done) == 0 {
 		out.Println("No leftovers: every lane branch and worktree belongs to a lane.")
@@ -530,4 +530,15 @@ func journalSummary(detail string) string {
 		line += "; aw sweep --json has the full detail"
 	}
 	return line
+}
+
+// discardJSON is what aw discard --json prints.
+type discardJSON struct {
+	Archived []string `json:"archived"`
+	Lane     string   `json:"lane"`
+}
+
+// discardOrphansJSON is what aw discard --orphans --json prints.
+type discardOrphansJSON struct {
+	Orphans []lanes.DiscardedOrphan `json:"orphans"`
 }

@@ -88,11 +88,7 @@ end of the step's log and the command that retries it.`,
 						st = lanes.Working
 					}
 				}
-				if err := writeJSON(out, map[string]any{
-					"number": c.Lane.Number, "lane": c.Dir, "name": c.Lane.Name, "purpose": c.Lane.Purpose,
-					"state": st, "root": c.Root, "repos": c.Repos, "reused": c.Reused, "returned": c.Returned, "joined": c.Joined, "from_pool": c.FromPool,
-					"notes": c.Notes,
-				}); err != nil {
+				if err := writeJSON(out, attachJSON{Number: c.Lane.Number, Lane: c.Dir, Name: c.Lane.Name, Purpose: c.Lane.Purpose, State: st, Root: c.Root, Repos: c.Repos, Reused: c.Reused, Returned: c.Returned, Joined: c.Joined, FromPool: c.FromPool, Notes: c.Notes}); err != nil {
 					return err
 				}
 				return setupErr
@@ -219,4 +215,20 @@ func printNotes(w *ui.Out, notes []string) {
 	for _, n := range notes {
 		w.Printf("aw: note: %s\n", ui.Clean(n))
 	}
+}
+
+// attachJSON is what aw attach --json prints.
+type attachJSON struct {
+	FromPool bool             `json:"from_pool"`
+	Joined   bool             `json:"joined"`
+	Lane     string           `json:"lane"`
+	Name     string           `json:"name"`
+	Notes    []string         `json:"notes"`
+	Number   int              `json:"number"`
+	Purpose  string           `json:"purpose"`
+	Repos    []state.LaneRepo `json:"repos"`
+	Returned bool             `json:"returned"`
+	Reused   bool             `json:"reused"`
+	Root     string           `json:"root"`
+	State    string           `json:"state"`
 }

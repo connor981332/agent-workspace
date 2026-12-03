@@ -74,7 +74,7 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 				if notes == nil {
 					notes = []state.Note{}
 				}
-				return writeJSON(out, map[string]any{"lane": l.Name, "notes": notes})
+				return writeJSON(out, notesJSON{Lane: l.Name, Notes: notes})
 			}
 			if len(notes) == 0 {
 				out.Printf("Lane %s has no open notes.\n", l.Name)
@@ -88,4 +88,10 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 	cmd.Flags().IntVar(&done, "done", 0, "mark this note done")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the open notes as JSON")
 	return cmd
+}
+
+// notesJSON is what aw note --json prints.
+type notesJSON struct {
+	Lane  string       `json:"lane"`
+	Notes []state.Note `json:"notes"`
 }

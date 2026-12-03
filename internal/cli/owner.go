@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/policy"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -95,7 +96,7 @@ grant lasts an hour unless --ttl says otherwise.`,
 			}
 			current, active := state.CurrentDelegation(w.Store.DB())
 			if asJSON {
-				return writeJSON(out, map[string]any{"delegated": active, "delegation": current})
+				return writeJSON(out, delegationJSON{Delegated: active, Delegation: current})
 			}
 			if active {
 				out.Printf("Delegated %s to sessions in the owner checkout until %s.\n", current.Scope, current.Expires.Local().Format("15:04 Mon"))
@@ -233,7 +234,7 @@ workspace.toml. This is outward-facing, so the publication policy applies.`,
 				return err
 			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"changes": opened})
+				return writeJSON(cmd.OutOrStdout(), changesetJSON{Changes: opened})
 			}
 			for _, o := range opened {
 				stdout.Printf("%d. %s %s\n", o.Order, ui.Clean(o.Project), ui.Clean(o.URL))
@@ -244,4 +245,15 @@ workspace.toml. This is outward-facing, so the publication policy applies.`,
 	cmd.Flags().StringVar(&title, "title", "", "the title of each merge request")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
 	return cmd
+}
+
+// delegationJSON is what aw delegate --status --json prints.
+type delegationJSON struct {
+	Delegated  bool             `json:"delegated"`
+	Delegation state.Delegation `json:"delegation"`
+}
+
+// changesetJSON is what aw changeset --json prints.
+type changesetJSON struct {
+	Changes []app.OpenedChange `json:"changes"`
 }

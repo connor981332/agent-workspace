@@ -38,7 +38,7 @@ still holds an earlier purpose's commits.`,
 				if results == nil {
 					results = []lanes.ResetResult{}
 				}
-				if werr := writeJSON(out, map[string]any{"lane": l.Name, "reset": results}); werr != nil {
+				if werr := writeJSON(out, resetJSON{Lane: l.Name, Reset: results}); werr != nil {
 					return werr
 				}
 				return err
@@ -79,4 +79,10 @@ func leftoverNote(cmd *cobra.Command, m *lanes.Manager, l state.Lane) {
 		stderr.Printf("  %s\n", ui.Clean(w))
 	}
 	stderr.Println("  → to start the new work from the base, run bin/aw reset-branch, which archives them first; or bin/aw finish this lane, and attach from a new session")
+}
+
+// resetJSON is what aw reset --json prints.
+type resetJSON struct {
+	Lane  string              `json:"lane"`
+	Reset []lanes.ResetResult `json:"reset"`
 }

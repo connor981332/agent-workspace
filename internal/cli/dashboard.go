@@ -72,7 +72,7 @@ func dashboard(cmd *cobra.Command, asJSON bool) error {
 		return err
 	}
 	if asJSON {
-		return writeJSON(out, map[string]any{"lanes": all, "pair_sessions": pairs})
+		return writeJSON(out, dashboardJSON{Lanes: all, PairSessions: pairs})
 	}
 	width := ui.Width(os.Stdout)
 	printSections(ui.NewOut(out), all, width, false)
@@ -360,7 +360,11 @@ or its number. aw recap shows each lane in full. It writes nothing.`,
 				rows = append(rows, row{l.Number, lanes.Dir(l.Number, m.Cfg.Lanes.Max), l.Name, st, l.Purpose, m.Root(l.Number), projects})
 			}
 			if asJSON {
-				return writeJSON(out, map[string]any{"lanes": rows})
+				// lanesJSON is what aw lanes --json prints.
+				type lanesJSON struct {
+					Lanes []row `json:"lanes"`
+				}
+				return writeJSON(out, lanesJSON{Lanes: rows})
 			}
 			if len(rows) == 0 {
 				out.Println(`No lanes. aw new "<purpose>" starts one with a harness, and aw attach "<purpose>" claims one for this session.`)
@@ -579,4 +583,10 @@ func continueHint(out *ui.Out, m *lanes.Manager, all []state.Lane) error {
 		out.Println("   aw discard <lane>  abandon a lane's work; its branches are archived first")
 	}
 	return nil
+}
+
+// dashboardJSON is what aw --json prints.
+type dashboardJSON struct {
+	Lanes        []*lanes.LaneStatus `json:"lanes"`
+	PairSessions []state.Session     `json:"pair_sessions"`
 }

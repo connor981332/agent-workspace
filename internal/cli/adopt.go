@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
+	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
@@ -51,7 +52,7 @@ that the branch does not hold.`,
 			}
 			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
-				return writeJSON(out, map[string]any{"adopted": adopted})
+				return writeJSON(out, adoptJSON{Adopted: adopted})
 			}
 			for _, a := range adopted {
 				out.Printf("%s: %s now continues origin/%s at %s\n", ui.Clean(a.Repo), ui.Clean(a.Branch), ui.Clean(a.Remote), a.Head[:min(12, len(a.Head))])
@@ -63,4 +64,9 @@ that the branch does not hold.`,
 	cmd.Flags().StringVar(&laneName, "lane", "", "the lane (default: the one this runs in)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print what happened in each repository as JSON")
 	return cmd
+}
+
+// adoptJSON is what aw adopt --json prints.
+type adoptJSON struct {
+	Adopted []lanes.Adopted `json:"adopted"`
 }

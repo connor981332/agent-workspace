@@ -113,7 +113,7 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 		finish = &silentError{installFailed}
 	}
 	if asJSON {
-		if err := writeJSON(cmd.OutOrStdout(), map[string]any{"repos": results, "harness_config": configs, "instructions": instructions, "sandboxes": sandboxes, "doctor": report}); err != nil {
+		if err := writeJSON(cmd.OutOrStdout(), setupJSON{Repos: results, HarnessConfig: configs, Instructions: instructions, Sandboxes: sandboxes, Doctor: report}); err != nil {
 			return err
 		}
 		return finish
@@ -206,4 +206,13 @@ func repoName(c *config.Config, dir string) string {
 		return "the workspace repository"
 	}
 	return dir
+}
+
+// setupJSON is what aw setup --json prints.
+type setupJSON struct {
+	Doctor        *doctor.Report           `json:"doctor"`
+	HarnessConfig []app.ConfigResult       `json:"harness_config"`
+	Instructions  []app.InstructionsResult `json:"instructions"`
+	Repos         []app.HooksResult        `json:"repos"`
+	Sandboxes     []app.SandboxResult      `json:"sandboxes"`
 }

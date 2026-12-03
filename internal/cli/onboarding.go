@@ -45,12 +45,7 @@ func newInspectCmd() *cobra.Command {
 			inspect.Preflight(cmd.Context(), ws.Owner, c, projects)
 			unconfigured := unconfiguredRepos(ws.Owner, c)
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"projects": projects, "other_hooks": app.OtherHooks(ws.Owner), "unconfigured": unconfigured,
-					// What the workspace audit starts from: the configuration's last audit, what a program
-					// can suggest, and what changed in aw since.
-					"audited_with":    c.Workspace.AuditedWith,
-					"suggestions":     audit.Suggest(cmd.Context(), ws.Owner, c, frameworkVersion()),
-					"changelog_since": audit.Changelog(c.Workspace.AuditedWith)})
+				return writeJSON(cmd.OutOrStdout(), inspectJSON{Projects: projects, OtherHooks: app.OtherHooks(ws.Owner), Unconfigured: unconfigured, AuditedWith: c.Workspace.AuditedWith, Suggestions: audit.Suggest(cmd.Context(), ws.Owner, c, frameworkVersion()), ChangelogSince: audit.Changelog(c.Workspace.AuditedWith)})
 			}
 			for _, h := range app.OtherHooks(ws.Owner) {
 				stdout.Printf("! a hook that is not aw's, which also runs in lanes: %s\n", ui.Clean(h))
@@ -110,7 +105,7 @@ func doctorProjects(cmd *cobra.Command, asJSON bool) error {
 		findings = append(findings, p.Findings...)
 	}
 	if asJSON {
-		if err := writeJSON(cmd.OutOrStdout(), map[string]any{"findings": findings}); err != nil {
+		if err := writeJSON(cmd.OutOrStdout(), doctorProjectsJSON{Findings: findings}); err != nil {
 			return err
 		}
 	} else {
@@ -545,4 +540,19 @@ func noFreeLane(ws *workspace.Workspace, c *config.Config, purpose string) error
 	}
 	defer s.Close()
 	return lanes.Full(s.DB(), c.Lanes.Max, purpose)
+}
+
+// inspectJSON is what aw inspect --json prints.
+type inspectJSON struct {
+	AuditedWith    string             `json:"audited_with"`
+	ChangelogSince []audit.Change     `json:"changelog_since"`
+	OtherHooks     []string           `json:"other_hooks"`
+	Projects       []*inspect.Project `json:"projects"`
+	Suggestions    []audit.Suggestion `json:"suggestions"`
+	Unconfigured   []string           `json:"unconfigured"`
+}
+
+// doctorProjectsJSON is what aw doctor --projects --json prints.
+type doctorProjectsJSON struct {
+	Findings []inspect.Finding `json:"findings"`
 }

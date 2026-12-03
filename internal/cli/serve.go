@@ -105,7 +105,7 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 			if !out.Granted {
 				msg := fmt.Sprintf("position %d in line for %s → you will be told when a seat is yours; or wait with bin/aw serve %s --wait", out.Positions[r.Name], r.Name, r.Name)
 				if asJSON {
-					_ = writeJSON(cmd.OutOrStdout(), map[string]any{"queued": true, "resource": r.Name, "position": out.Positions[r.Name]})
+					_ = writeJSON(cmd.OutOrStdout(), queuedJSON{Queued: true, Resource: r.Name, Position: out.Positions[r.Name]})
 				}
 				return &queuedError{msg}
 			}
@@ -244,7 +244,11 @@ func newQueueCmd() *cobra.Command {
 				if rows == nil {
 					rows = []row{}
 				}
-				return writeJSON(out, map[string]any{"resources": rows})
+				// queueJSON is what aw queue --json prints.
+				type queueJSON struct {
+					Resources []row `json:"resources"`
+				}
+				return writeJSON(out, queueJSON{Resources: rows})
 			}
 			who := func(lane int, name string) string {
 				if lane == 0 {
@@ -266,4 +270,11 @@ func newQueueCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the queue as JSON")
 	return cmd
+}
+
+// queuedJSON is what aw serve --json, when the caller joins the queue prints.
+type queuedJSON struct {
+	Position int    `json:"position"`
+	Queued   bool   `json:"queued"`
+	Resource string `json:"resource"`
 }
