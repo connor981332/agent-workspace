@@ -16,8 +16,6 @@ import (
 	"strings"
 	"syscall"
 
-	"golang.org/x/term"
-
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/procs"
@@ -897,9 +895,4 @@ func (d *Devcontainer) Within(dir string) (string, error) {
 		return "", fmt.Errorf("%s is outside %s, which is all the %s container mounts → run this from the project's own worktree", dir, d.Dir, d.Project)
 	}
 	return dir, nil
-}
-
-// Interactive is whether docker exec should get a terminal.
-func Interactive() bool {
-	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }

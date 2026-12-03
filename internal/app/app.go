@@ -116,7 +116,7 @@ func For(ws *workspace.Workspace, c *config.Config) *App { return &App{WS: ws, C
 // Lanes is a Manager wired to this App: its state, and seat holding for teardowns when the state is
 // open for writing. Each call returns a new one, as each caller sets its own progress.
 func (a *App) Lanes() *lanes.Manager {
-	m := lanes.New(lanes.Deps{WS: a.WS, Cfg: a.Cfg, Store: a.Store})
+	m := lanes.New(lanes.Deps{WS: a.WS, Cfg: a.Cfg, Store: a.Store, Diagnostics: os.Stderr})
 	if a.Store != nil && a.Store.ReadOnly() == nil {
 		m.Seats = func(ctx context.Context, l state.Lane, needs []string) (func(), error) {
 			h, err := OwnHolder(l)

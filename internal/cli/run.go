@@ -74,7 +74,7 @@ runs the project's [projects.<p>] run.`,
 				return err
 			}
 			w.Close() // the command may run for hours; hold nothing open
-			code, err := r.Run(cmd.Context(), where.Dir, where.Env, argv)
+			code, err := r.Run(cmd.Context(), where.Dir, where.Env, argv, app.Stdio{In: cmd.InOrStdin(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr()})
 			if err != nil {
 				return err
 			}

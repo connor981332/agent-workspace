@@ -262,7 +262,7 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 	errOut.Printf("aw: resuming %s in %s\n", ui.Clean(s.Harness), ui.Clean(dir))
 	env := append(append(os.Environ(), sessions.Env(s.Harness, s.HarnessSession, os.Getpid())...), "PWD="+dir)
 	began := time.Now()
-	code, err := app.RunHost(dir, env, append([]string{s.Harness}, args...))
+	code, err := app.RunHost(dir, env, append([]string{s.Harness}, args...), app.Terminal())
 	if err != nil {
 		return err
 	}

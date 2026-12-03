@@ -9,16 +9,15 @@ import (
 	"os/signal"
 	"syscall"
 
-	"golang.org/x/term"
-
 	"github.com/connor981332/agent-workspace/internal/gitx/gitenv"
+	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
 // RunHost runs argv in dir with the extra environment, passing standard input, output and error
 // through, and returns the exit status the caller should exit with. Signals sent to aw (SIGINT,
 // SIGTERM, SIGHUP) are forwarded to the command; a command killed by a signal gives 128 plus the
 // signal's number, as a shell would.
-func RunHost(dir string, env, argv []string) (int, error) {
+func RunHost(dir string, env, argv []string, s Stdio) (int, error) {
 	if len(argv) == 0 {
 		return 2, errors.New("no command to run")
 	}
@@ -29,11 +28,11 @@ func RunHost(dir string, env, argv []string) (int, error) {
 	cmd := exec.Command(path, argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = append(gitenv.Without(os.Environ()), env...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.In, s.Out, s.Err
 	// Off a terminal the command gets its own process group, so that a signal reaches everything it
 	// started. On a terminal it stays in the foreground group, so that it can read the terminal;
 	// the terminal's own signals reach it anyway.
-	ownGroup := !term.IsTerminal(int(os.Stdin.Fd()))
+	ownGroup := !ui.Terminal(s.In)
 	if ownGroup {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}

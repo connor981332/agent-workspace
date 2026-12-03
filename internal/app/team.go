@@ -53,7 +53,7 @@ func (w *App) RunTeamCommand(ctx context.Context, h broker.Holder, name string, 
 	if err != nil {
 		return 0, err
 	}
-	code, err := r.Run(ctx, where.Dir, env, argv)
+	code, err := r.Run(ctx, where.Dir, env, argv, Terminal())
 	if err != nil {
 		return 0, err
 	}
