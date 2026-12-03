@@ -15,7 +15,7 @@ This is a refactor. Behaviour does not change, and nothing is rewritten in anoth
 **Updated:** 2026-12-03
 
 **Branches / MRs:** #158 (this plan, the review and the owner's direction). Phase 1: #159.
-Phase 2: #160.
+Phase 2: #160. Phase 3: #161.
 
 **Done:** Phase 1, every done-criterion met. Differences from the plan as written:
 - Each phase is one branch and one PR, with one commit per planned PR step (1.1 to 1.4), so that
@@ -75,9 +75,41 @@ Phase 2, every done-criterion met. Differences from the plan as written:
 - Bench (relative to master 16ac762): every operation passes; hook p50 13.6 ms against 14.5 ms,
   `new-until-harness` 80.8 ms against 82.0 ms.
 
+Phase 3, every done-criterion met. Five commits: the descriptor table, the runner, the subprocess
+helper, the ref token in the context, and `procs` tests. Differences from the plan as written:
+- The table is `internal/harness/descriptor`, a leaf that imports only the standard library, so
+  that `ui`, `sandbox` and the hook path can read it. It has no hook events: every harness gets
+  the same events from `harness`, and only Claude Code's need `MatchAll`. Launch, resume, prompt
+  and sandbox arguments stay in `harness/launch`, keyed by name.
+- Adding a harness touches the table, `harness/launch`, and the hook adapter in `harness` that
+  parses its payloads. The adapter is code, not data, and `TestEveryHarnessHasAnAdapter` fails
+  when it is missing.
+- The source check refuses a slice or array literal naming two or more harnesses or their
+  directories outside the table. It found two lists the review had missed: lanes' isolation
+  exceptions and `sandbox.Remove`'s directories.
+- `runners.Runner` has two methods, `Run` (an interactive command, exit status passed on) and
+  `Supervise` (rewrite a server's `procs.Spec` to run where the project lives). `Host` supervises
+  by doing nothing. A check made from configuration alone, such as validation, audit or the
+  broker's container keys, uses `config.Project.InContainer` rather than a runner.
+- `internal/subprocess` returns its own `*subprocess.Error` (missing, exited, exit code, standard
+  error), and callers build the `Problem` with their own fix, so every message reads as before.
+  It is a leaf. The allowlist for `os/exec` is per file, with a reason for each, in archtest's
+  `execAllowed`: the terminal-attached host runner, `procs`' servers and keeper, lifecycle steps
+  and prerequisite checks (process groups), and the detached background setup.
+- `run.ExtraEnv` became `run.WithEnv(ctx, …)`. A `lanes.Manager` keeps the token it issued, so a
+  command still issues at most one per Manager, and only that Manager's flows carry it.
+- Scenario: `harness/parity` already runs each call through every harness, and the attach,
+  sandbox and plugin scenarios cover each harness's files, so none was added.
+- Arrow ratchet after phase 3: `runners` 35, `providers` 19, `mux` 7.
+- Bench (relative to master 16ac762): every operation passes; hook p50 13.4 ms against 14.4 ms.
+- Acceptance: `onboarding/rehearse-passes` failed once in the full suite on two of the five
+  commits and passed alone six times out of six on each, so it is a flake under parallel load:
+  its servers bind fixed ports inside Linux's ephemeral range. It is unrelated to this phase and
+  left alone, as the rules for scenarios require.
+
 **In progress:** Nothing.
 
-**Next step:** Phase 3's design pass: the harness descriptor table and the `Runner` interface ([Phase 3](#phase-3-one-descriptor-per-harness-and-a-runner-interface-f2-f3-f7s-rest)).
+**Next step:** Phase 4's design pass: the `sessions` package ([Phase 4](#phase-4-sessions-get-a-home-f5)).
 
 ## Rules for every phase
 
