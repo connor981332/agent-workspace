@@ -28,7 +28,7 @@ with aw new "<purpose>" --branch <branch>. Restoring is the human's.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			out := cmd.OutOrStdout()
 			if restore != "" {
 				a, err := m.RestoreArchive(cmd.Context(), restore, branch)

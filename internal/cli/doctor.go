@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/doctor"
 	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -31,7 +32,7 @@ It only reads, so it is safe before setup and from any lane. It exits 1 if any c
 			if projects {
 				return doctorProjects(cmd, asJSON)
 			}
-			r := doctor.RunWith(cwd, frameworkVersion(), doctor.Options{Timings: timings, Prerequisites: prerequisites})
+			r := doctor.RunWith(cwd, frameworkVersion(), doctor.Options{Lanes: app.LaneChecks, Timings: timings, Prerequisites: prerequisites})
 			out := cmd.OutOrStdout()
 			if asJSON {
 				if err := writeJSON(out, r); err != nil {

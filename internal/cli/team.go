@@ -44,7 +44,7 @@ func runTeamCommand(name string, c *config.Command, args []string, stdout, stder
 		return ExitError, err
 	}
 	defer w.Close()
-	m, b := manager(w), w.Broker()
+	m, b := w.Lanes(), w.Broker()
 	h, err := holder(w, m)
 	if err != nil {
 		return ExitError, err

@@ -27,7 +27,7 @@ still holds an earlier purpose's commits.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			l, err := laneArg(m, nil)
 			if err != nil {
 				return err

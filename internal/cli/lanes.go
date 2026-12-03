@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -17,18 +16,6 @@ import (
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
-
-func manager(w *app.App) *lanes.Manager {
-	m := &lanes.Manager{WS: w.WS, Cfg: w.Cfg, Store: w.Store}
-	m.Seats = func(ctx context.Context, l state.Lane, needs []string) (func(), error) {
-		h, err := app.OwnHolder(l)
-		if err != nil {
-			return nil, err
-		}
-		return w.HoldSeats(ctx, m, w.Broker(), h, needs, os.Stderr)
-	}
-	return m
-}
 
 // laneArg resolves the lane a command names, or the lane it runs in.
 func laneArg(m *lanes.Manager, args []string) (state.Lane, error) {
@@ -73,7 +60,7 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			if retry > 0 {
 				apply = true
 			}
@@ -228,7 +215,7 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			if orphans {
 				return discardOrphans(cmd, m, yes, asJSON)
 			}
@@ -366,7 +353,7 @@ func newParkCmd(unpark bool) *cobra.Command {
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			l, err := laneArg(m, args)
 			if err != nil {
 				return err
@@ -428,7 +415,7 @@ work, is not on the lane's branch, or changes while it runs.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			l, err := laneArg(m, args)
 			if err != nil {
 				return err
@@ -499,7 +486,7 @@ leaving without one. Attaching again for the same work takes the lane back.`,
 				return err
 			}
 			defer w.Close()
-			d, err := manager(w).Detach(cmd.Context(), who)
+			d, err := w.Lanes().Detach(cmd.Context(), who)
 			if err != nil {
 				return err
 			}

@@ -29,7 +29,7 @@ func openForRead() (*lanes.Manager, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return &lanes.Manager{WS: a.WS, Cfg: a.Cfg, Store: a.Store}, a.Close, nil
+	return a.Lanes(), a.Close, nil
 }
 
 func statuses(cmd *cobra.Command, m *lanes.Manager, o lanes.StatusOptions) ([]*lanes.LaneStatus, error) {

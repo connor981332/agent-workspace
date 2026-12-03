@@ -77,7 +77,7 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 				return err
 			}
 			defer w.Close()
-			m, b := manager(w), w.Broker()
+			m, b := w.Lanes(), w.Broker()
 			r, err := b.Lookup(args[0])
 			if err != nil {
 				return err
@@ -181,7 +181,7 @@ func newStopCmd() *cobra.Command {
 			}
 			defer w.Close()
 			t.Mark("open")
-			m, b := manager(w), w.Broker()
+			m, b := w.Lanes(), w.Broker()
 			r, err := b.Lookup(args[0])
 			if err != nil {
 				return err
@@ -236,7 +236,7 @@ func newQueueCmd() *cobra.Command {
 				Waiting  []state.QueueEntry `json:"waiting"`
 			}
 			var rows []row
-			b := &broker.Broker{Cfg: cfg}
+			b := broker.ForConfig(cfg)
 			var leases []state.Lease
 			var queue []state.QueueEntry
 			store, err := state.Open(dir, state.ReadOnly)

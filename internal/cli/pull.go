@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/connor981332/agent-workspace/internal/lanes"
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
@@ -28,7 +28,7 @@ run this to start new lanes from the newest work. Existing lanes are not changed
 			if err != nil {
 				return err
 			}
-			m := &lanes.Manager{WS: ws, Cfg: cfg}
+			m := app.For(ws, cfg).Lanes()
 			if !asJSON {
 				m.Progress = func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) }
 			}

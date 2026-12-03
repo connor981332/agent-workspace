@@ -118,7 +118,7 @@ func seatsOf(stateDir string, c *config.Config, lane int) ([]served, []string) {
 	if err != nil {
 		return out, warnings
 	}
-	b := &broker.Broker{Cfg: c}
+	b := broker.ForConfig(c)
 	for _, l := range leases {
 		if l.Lane != lane {
 			continue

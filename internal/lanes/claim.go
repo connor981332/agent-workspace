@@ -34,14 +34,28 @@ type Manager struct {
 	Seats func(ctx context.Context, l state.Lane, needs []string) (func(), error)
 	// Progress is told what a claim is doing, for a person waiting at a terminal. It may be nil.
 	Progress func(string)
-	// AWHooksOnly leaves other systems' hooks out of a new lane's harness files.
-	AWHooksOnly bool
-	// Onboarding lets the new lane's agent run aw rehearse without a permission prompt.
-	Onboarding bool
 
 	forges        map[string]*forge.Client // by host, for one sweep
 	forgeDeadline time.Time
 	unrecognized  []string // hosts forge = "auto" did not recognize, in one sweep
+}
+
+// Deps are what a Manager works with. Store may be nil, for the methods that only read the
+// workspace and its repositories.
+type Deps struct {
+	WS    *workspace.Workspace
+	Cfg   *config.Config
+	Store *state.Store
+	// Seats takes resources for a lane's teardown, and returns how to give them back.
+	Seats func(ctx context.Context, l state.Lane, needs []string) (func(), error)
+	// Progress is told what a long operation is doing, for a person waiting. It may be nil.
+	Progress func(string)
+}
+
+// New is a Manager. internal/app is its one caller (plans/architecture.md, phase 2), so that every
+// Manager is wired the same way.
+func New(d Deps) *Manager {
+	return &Manager{WS: d.WS, Cfg: d.Cfg, Store: d.Store, Seats: d.Seats, Progress: d.Progress}
 }
 
 // Identity is the session asking, when it is known.
@@ -64,6 +78,10 @@ type ClaimRequest struct {
 	// Projects are checked out besides the eager ones (aw new --projects); the rest wait for first
 	// use (docs/spec/sessions.md, "Lazy worktrees").
 	Projects []string
+	// AWHooksOnly leaves other systems' hooks out of a new lane's harness files.
+	AWHooksOnly bool
+	// Onboarding lets the new lane's agent run aw rehearse without a permission prompt.
+	Onboarding bool
 }
 
 // Claimed is the result of a claim.
@@ -235,7 +253,7 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 		}
 	}
 	if buildErr == nil {
-		repos, buildErr = m.build(ctx, lane, plans, fromPool)
+		repos, buildErr = m.build(ctx, lane, plans, fromPool, req)
 	}
 	hooks := <-found
 	t.Mark("build")
@@ -588,7 +606,7 @@ func checkGuards(ctx context.Context, project string, p repoPlan, guards map[str
 
 // build creates the lane's worktrees, links, owner pointer and secret links. It returns what it
 // created, so that a failure can be undone.
-func (m *Manager) build(ctx context.Context, lane state.Lane, plans []repoPlan, fromPool bool) ([]state.LaneRepo, error) {
+func (m *Manager) build(ctx context.Context, lane state.Lane, plans []repoPlan, fromPool bool, req ClaimRequest) ([]state.LaneRepo, error) {
 	root := m.Root(lane.Number)
 	made, err := m.buildRepos(ctx, lane, plans, fromPool)
 	if err != nil {
@@ -606,7 +624,7 @@ func (m *Manager) build(ctx context.Context, lane state.Lane, plans []repoPlan, 
 	if err := os.WriteFile(filepath.Join(root, workspace.OwnerPointer), []byte(m.WS.Owner+"\n"), 0o644); err != nil {
 		return made, err
 	}
-	if err := m.materialize(ctx, root, plans); err != nil {
+	if err := m.materialize(ctx, root, plans, req.AWHooksOnly); err != nil {
 		return made, err
 	}
 	if err := sandbox.Exclude(m.WS.Owner); err != nil {
@@ -623,7 +641,7 @@ func (m *Manager) build(ctx context.Context, lane state.Lane, plans []repoPlan, 
 		return made, err
 	}
 	// Set or cleared every time: a warm lane may have been an onboarding lane before.
-	return made, sandbox.AllowRehearse(root, m.Onboarding)
+	return made, sandbox.AllowRehearse(root, req.Onboarding)
 }
 
 // buildRepos creates or reuses each planned repository's worktree in the lane, on the lane's branch,

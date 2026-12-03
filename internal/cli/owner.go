@@ -211,7 +211,7 @@ session there.`,
 			if len(moved) == 0 {
 				return fmt.Errorf("the owner checkout has no uncommitted work to move → aw new starts a lane for new work")
 			}
-			m := manager(w)
+			m := w.Lanes()
 			c, err := m.Claim(ctx, lanes.ClaimRequest{Purpose: args[0], Branch: branch})
 			if err != nil {
 				return fmt.Errorf("the work is committed on %s, but the lane could not be claimed: %w → run aw new with --branch %s", branch, err, branch)
@@ -523,7 +523,7 @@ workspace.toml. This is outward-facing, so the publication policy applies.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			n := m.CallerLane()
 			if n == 0 {
 				return fmt.Errorf("aw changeset opens a lane's merge requests → run it in a lane")

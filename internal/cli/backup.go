@@ -38,7 +38,7 @@ is archived, so aw archives lists it.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			var named []string
 			if laneName != "" {
 				named = []string{laneName}

@@ -20,7 +20,6 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
-	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -117,7 +116,7 @@ func setupSandboxes(ws *workspace.Workspace, c *config.Config) ([]sandbox.Result
 	if err := sandbox.Exclude(ws.Owner); err != nil {
 		return nil, err
 	}
-	m := &lanes.Manager{WS: ws, Cfg: c}
+	m := app.For(ws, c).Lanes()
 	return m.InstallOwnerSandbox()
 }
 
@@ -138,7 +137,7 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 	defer steps.Close()
 	// The run's own log holds every step and detail; the newest 50 runs, a week at most, are kept.
 	runLog := steps.LogTo(filepath.Join(filepath.Dir(w.Store.Path()), "logs", "runs"), "setup", 50, 7*24*time.Hour)
-	m := manager(w)
+	m := w.Lanes()
 	var containers []string
 	names := make([]string, 0, len(c.Projects))
 	for name, p := range c.Projects {

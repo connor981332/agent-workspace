@@ -100,6 +100,24 @@ type ratchet struct {
 
 var hardRules = []hardRule{
 	{
+		name:    "a lanes.Manager built by hand",
+		why:     "app.Lanes wires every Manager the same way; one built field by field works only for the methods its builder thought of (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/lanes"},
+		find:    compositeLiterals("lanes", "Manager", false),
+	},
+	{
+		name:    "a broker.Broker built by hand",
+		why:     "app.Broker wires the broker to the containers and extensions it needs; broker.ForConfig reads resources only (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/app", "internal/broker"},
+		find:    compositeLiterals("broker", "Broker", false),
+	},
+	{
+		name:    "lanes.New",
+		why:     "internal/app is where a Manager is wired (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/app"},
+		find:    calls(func(c *ast.CallExpr) bool { return isCall(c, "lanes", "New") }),
+	},
+	{
 		name:    "text cut at the arrow",
 		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
 		allowed: []string{"internal/problem"},

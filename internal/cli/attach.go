@@ -132,7 +132,7 @@ end of the step's log and the command that retries it.`,
 			}
 			defer w.Close()
 			t.Mark("open")
-			m := manager(w)
+			m := w.Lanes()
 			if err := checkRole(w.Cfg, role, who != lanes.Identity{}); err != nil {
 				return err
 			}

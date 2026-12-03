@@ -211,7 +211,7 @@ to register receives them: registering stops the forwarder of the lane before, w
 			if !ok {
 				return fmt.Errorf("there is no [webhooks.%s] in workspace.toml", args[0])
 			}
-			m := manager(w)
+			m := w.Lanes()
 			n := m.CallerLane()
 			name := "the owner"
 			if n > 0 {

@@ -35,7 +35,7 @@ where it must be instead. With the git-safety safeguard on, the human approves i
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			var named []string
 			if laneName != "" {
 				named = []string{laneName}

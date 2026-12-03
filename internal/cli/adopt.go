@@ -29,7 +29,7 @@ that the branch does not hold.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			var named []string
 			if laneName != "" {
 				named = []string{laneName}

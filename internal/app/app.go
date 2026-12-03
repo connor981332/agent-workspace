@@ -107,6 +107,26 @@ func Open(ctx context.Context, o Options) (*App, error) {
 	return a, nil
 }
 
+// For is an App for a workspace and configuration already read, with no state open: for commands
+// that read the configuration their own way.
+func For(ws *workspace.Workspace, c *config.Config) *App { return &App{WS: ws, Cfg: c} }
+
+// Lanes is a Manager wired to this App: its state, and seat holding for teardowns when the state is
+// open for writing. Each call returns a new one, as each caller sets its own progress.
+func (a *App) Lanes() *lanes.Manager {
+	m := lanes.New(lanes.Deps{WS: a.WS, Cfg: a.Cfg, Store: a.Store})
+	if a.Store != nil && a.Store.ReadOnly() == nil {
+		m.Seats = func(ctx context.Context, l state.Lane, needs []string) (func(), error) {
+			h, err := OwnHolder(l)
+			if err != nil {
+				return nil, err
+			}
+			return a.HoldSeats(ctx, m, a.Broker(), h, needs, os.Stderr)
+		}
+	}
+	return m
+}
+
 // Close closes the state, when it is open.
 func (a *App) Close() {
 	if a.Store != nil {
@@ -144,7 +164,7 @@ func (a *App) openForWrite(ctx context.Context) error {
 	}
 	a.Store = store
 	// Every state-changing command first recovers sessions whose process has gone (R80).
-	if err := (&lanes.Manager{WS: a.WS, Cfg: a.Cfg, Store: a.Store}).Recover(ctx); err != nil {
+	if err := a.Lanes().Recover(ctx); err != nil {
 		store.Close()
 		return err
 	}

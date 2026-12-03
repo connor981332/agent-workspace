@@ -83,8 +83,20 @@ func Run(dir, version string, withTimings bool) *Report {
 	return RunWith(dir, version, Options{Timings: withTimings})
 }
 
+// LaneChecks are what doctor asks of lanes: whether the owner checkout would configure new lanes
+// from its default branch, whether a lane can be created in each repository, and what failed lanes
+// left.
+type LaneChecks interface {
+	OwnerConfigDrift(ctx context.Context) []string
+	CheckReadiness(ctx context.Context) []lanes.Readiness
+	FindOrphans(ctx context.Context, recorded []state.LaneRepo) []lanes.Orphan
+}
+
 // Options are what aw doctor does beyond its usual checks.
 type Options struct {
+	// Lanes gives the lane checks for a workspace and its configuration. Without it, doctor skips
+	// them.
+	Lanes   func(*workspace.Workspace, *config.Config) LaneChecks
 	Timings bool
 	// Prerequisites checks the workspace's prerequisites again, instead of reporting the last results.
 	Prerequisites bool
@@ -200,9 +212,9 @@ func RunWith(dir, version string, o Options) *Report {
 	}
 	checkSandboxes(ws.Owner, c, add)
 	checkForge(ws.Owner, c, add)
-	checkOwnerCheckout(ws, c, add)
+	checkOwnerCheckout(ws, c, o.Lanes, add)
 	checkPrerequisites(ws, c, stateDir, o.Prerequisites, add)
-	checkLanes(ws, c, stateDir, add)
+	checkLanes(ws, c, o.Lanes, stateDir, add)
 	addMachine(add)
 	if withTimings {
 		r.Timings = t.Phases()
@@ -212,13 +224,13 @@ func RunWith(dir, version string, o Options) *Report {
 
 // checkOwnerCheckout warns when the owner checkout would configure new lanes from something other
 // than origin's default branch.
-func checkOwnerCheckout(ws *workspace.Workspace, c *config.Config, add func(Check)) {
-	if c == nil {
+func checkOwnerCheckout(ws *workspace.Workspace, c *config.Config, lanesFor func(*workspace.Workspace, *config.Config) LaneChecks, add func(Check)) {
+	if c == nil || lanesFor == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	m := &lanes.Manager{WS: ws, Cfg: c}
+	m := lanesFor(ws, c)
 	drift := m.OwnerConfigDrift(ctx)
 	for _, d := range drift {
 		p := problem.Parse(d, nil)
@@ -232,13 +244,13 @@ func checkOwnerCheckout(ws *workspace.Workspace, c *config.Config, add func(Chec
 
 // checkLanes dry-runs lane creation in each repository, and finds what failed lanes left. A workspace
 // whose own configuration is fine can still be one where no lane can be created.
-func checkLanes(ws *workspace.Workspace, c *config.Config, stateDir string, add func(Check)) {
-	if c == nil {
+func checkLanes(ws *workspace.Workspace, c *config.Config, lanesFor func(*workspace.Workspace, *config.Config) LaneChecks, stateDir string, add func(Check)) {
+	if c == nil || lanesFor == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	m := &lanes.Manager{WS: ws, Cfg: c}
+	m := lanesFor(ws, c)
 	for _, r := range m.CheckReadiness(ctx) {
 		name := "lane creation: " + r.Project
 		if r.Project == "" {

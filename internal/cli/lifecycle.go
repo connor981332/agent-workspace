@@ -173,7 +173,7 @@ func retrySetup(cmd *cobra.Command, ref string, projects []string) error {
 		return err
 	}
 	defer w.Close()
-	m := manager(w)
+	m := w.Lanes()
 	l, err := m.Resolve(ref)
 	if err != nil {
 		return err
@@ -239,7 +239,7 @@ func newBackgroundSetupCmd() *cobra.Command {
 			if lifecycle.Lazy(w.Cfg) {
 				projects = []string{} // the steps at claim time; each project's wait for its first use
 			}
-			return w.RunSetup(ctx, manager(w), l, nil, projects)
+			return w.RunSetup(ctx, w.Lanes(), l, nil, projects)
 		}),
 	}
 }

@@ -277,7 +277,7 @@ func startConfigAgent(cmd *cobra.Command, a configAgent) error {
 			laneNote = "\n\nThese hooks are not aw's, and they run in this lane too:\n" + list
 		}
 	}
-	m := &lanes.Manager{WS: ws, Cfg: c}
+	m := app.For(ws, c).Lanes()
 	var failed error
 	steps.Heading("Starting the agent")
 	canReview := m.CanReview(cmd.Context())
@@ -874,7 +874,7 @@ func (r *rehearsal) exercise(ctx context.Context, ws *workspace.Workspace, c *co
 	if c.Lanes.ServerCapacity > 0 && implicitServers(c) {
 		rs["servers"] = c.Lanes.ServerCapacity
 	}
-	b := &broker.Broker{Cfg: c}
+	b := broker.ForConfig(c)
 	for _, name := range slices.Sorted(mapsKeys(rs)) {
 		free := rs[name]
 		if res, err := b.Lookup(name); err == nil {

@@ -35,7 +35,7 @@ names another, which only the human does.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			n := m.CallerLane()
 			if lane != "" {
 				l, err := m.Resolve(lane)

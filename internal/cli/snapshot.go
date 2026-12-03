@@ -140,7 +140,7 @@ the copy is made, and start again afterwards.`,
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			l, err := inLane(w, m, "snapshot")
 			if err != nil {
 				return err
@@ -178,7 +178,7 @@ migrate data behind the code. The lane's servers stop first and start again afte
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			l, err := inLane(w, m, "restore")
 			if err != nil {
 				return err

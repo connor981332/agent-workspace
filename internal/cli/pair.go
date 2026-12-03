@@ -187,7 +187,7 @@ func startPairSession(cmd *cobra.Command, w *app.App, harnessName string, useMux
 	if err := savePair(cmd.Context(), w.Store, state.Session{Harness: harnessName, HarnessSession: id, PID: pid, PIDStart: start}); err != nil {
 		return err
 	}
-	args = append(launch.SandboxArgs(harnessName, manager(w).SandboxRoots("")), args...)
+	args = append(launch.SandboxArgs(harnessName, w.Lanes().SandboxRoots("")), args...)
 	owner, mx := w.WS.Owner, w.Cfg.User.Multiplexer
 	w.Close()
 	if useMux {
@@ -249,7 +249,7 @@ func grantPair(ctx context.Context, w *app.App, session string, cmd *cobra.Comma
 		fmt.Fprintf(cmd.OutOrStdout(), "It no longer holds lane %s.\n", ui.Clean(left.Name))
 		if dirty := uncommitted(ctx, store, left.Number); len(dirty) > 0 {
 			fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: lane %s has uncommitted work in %s, which stays in the lane → the pair session can still commit it there (cd %s)\n",
-				ui.Clean(left.Name), strings.Join(dirty, ", "), shell.Quote(manager(w).Root(left.Number)))
+				ui.Clean(left.Name), strings.Join(dirty, ", "), shell.Quote(w.Lanes().Root(left.Number)))
 		}
 	}
 	return nil

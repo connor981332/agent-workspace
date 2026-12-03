@@ -113,7 +113,7 @@ func find(w *app.App, all []candidate, name string) (candidate, error) {
 		}
 		return candidate{}, errors.New("there is no pair session to resume → aw pair starts one")
 	}
-	l, err := manager(w).Resolve(name)
+	l, err := w.Lanes().Resolve(name)
 	if err != nil {
 		return candidate{}, err
 	}
@@ -142,7 +142,7 @@ With --shell, it starts your own shell in the lane instead, with the lane's envi
 				return err
 			}
 			defer w.Close()
-			if err := manager(w).Recover(cmd.Context()); err != nil {
+			if err := w.Lanes().Recover(cmd.Context()); err != nil {
 				return err
 			}
 			allOf, err := candidates(w)
@@ -216,7 +216,7 @@ func resumeInMux(cmd *cobra.Command, w *app.App, c candidate, args []string, bac
 	s := c.session
 	dir := w.WS.Owner
 	if c.lane != nil {
-		dir = manager(w).Root(c.lane.Number)
+		dir = w.Lanes().Root(c.lane.Number)
 	}
 	where, err := mux.Open(cmd.Context(), w.Cfg.User.Multiplexer, mux.Launch{Name: c.label, Dir: dir,
 		Env: []string{"AW_SESSION=" + s.Harness + ":" + s.HarnessSession}, Argv: append([]string{s.Harness}, args...)}, background)
@@ -266,7 +266,7 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 	}
 	dir := w.WS.Owner
 	if c.lane != nil {
-		dir = manager(w).Root(c.lane.Number)
+		dir = w.Lanes().Root(c.lane.Number)
 	}
 	// This process waits for the harness, and holds the session until it exits.
 	start, err := platform.ProcessIdentity(os.Getpid())
@@ -311,7 +311,7 @@ it picks up from the written record. The lane goes back to work, and the handoff
 				return err
 			}
 			defer w.Close()
-			m := manager(w)
+			m := w.Lanes()
 			if err := m.Recover(cmd.Context()); err != nil {
 				return err
 			}
@@ -378,9 +378,9 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) erro
 	if err := claimForOpen(cmd.Context(), w, l, handoff, harnessName, id); err != nil {
 		return err
 	}
-	root := manager(w).Root(l.Number)
+	root := w.Lanes().Root(l.Number)
 	fmt.Fprintf(cmd.ErrOrStderr(), "aw: opening lane %s with %s\n", ui.Clean(l.Name), harnessLabel(harnessName))
-	m := manager(w)
+	m := w.Lanes()
 	env := append(os.Environ(), "AW_SESSION="+harnessName+":"+id, fmt.Sprintf("AW_SESSION_PID=%d", os.Getpid()), "PWD="+root)
 	argv := append([]string{harnessName}, launch.PromptArgs(harnessName, openPrompt(l, handoff))...)
 	if harnessName == shellHarness {

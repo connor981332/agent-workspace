@@ -49,7 +49,7 @@ runs the project's [projects.<p>] run.`,
 			if err != nil {
 				return err
 			}
-			m := manager(w)
+			m := w.Lanes()
 			// Before Locate: the env file it reads is what prepare writes.
 			if err := awaitSetup(cmd.Context(), w, m, args[0], nil, cmd.ErrOrStderr()); err != nil {
 				w.Close()
@@ -135,11 +135,10 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 		fmt.Fprintln(cmd.ErrOrStderr(), line)
 	}
 	id := "new-" + randomHex(8)
-	m := manager(w)
+	m := w.Lanes()
 	errOut := cmd.ErrOrStderr()
 	fmt.Fprintf(errOut, "aw: creating a lane for %q\n", ui.Clean(purpose))
 	m.Progress = func(line string) { fmt.Fprintln(errOut, "aw: "+line) }
-	m.AWHooksOnly, m.Onboarding = awHooksOnly, onboarding
 	if err := checkRole(w.Cfg, role, false); err != nil {
 		return err
 	}
@@ -148,6 +147,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 		pid = 0 // the harness's own process is recorded by its first hook call
 	}
 	c, err := m.Claim(cmd.Context(), lanes.ClaimRequest{Purpose: purpose, Branch: branch, Projects: projects,
+		AWHooksOnly: awHooksOnly, Onboarding: onboarding,
 		Who: lanes.Identity{Harness: harness, Session: id, PID: pid}, StartsInLane: true})
 	if err != nil {
 		return err

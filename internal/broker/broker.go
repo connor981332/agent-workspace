@@ -44,6 +44,10 @@ type Broker struct {
 	ListeningIn func(project string, port int) bool
 }
 
+// ForConfig is a Broker that only reads the configuration's resources (Lookup and Resources),
+// with no state to grant from.
+func ForConfig(c *config.Config) *Broker { return &Broker{Cfg: c} }
+
 // Resource is a resource as the queue sees it, including the implicit "servers".
 type Resource struct {
 	Name          string

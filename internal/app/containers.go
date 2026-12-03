@@ -200,7 +200,7 @@ func (w *App) IntoContainer(ctx context.Context, project string, s *procs.Spec) 
 // setup of lane self (0 for none) is the caller, and does not count.
 func InUse(ctx context.Context, cfg *config.Config, q state.Querier, d *runners.Devcontainer, id, stateDir string, self int) ([]string, error) {
 	var out []string
-	b := &broker.Broker{Cfg: cfg}
+	b := broker.ForConfig(cfg)
 	leases, err := state.Leases(q)
 	if err != nil {
 		return nil, err
