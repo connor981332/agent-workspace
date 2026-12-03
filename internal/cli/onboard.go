@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
@@ -136,7 +137,7 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 	steps := ui.NewOut(out)
 	defer steps.Close()
 	// The run's own log holds every step and detail; the newest 50 runs, a week at most, are kept.
-	runLog := steps.LogTo(filepath.Join(filepath.Dir(w.store.Path()), "logs", "runs"), "setup", 50, 7*24*time.Hour)
+	runLog := steps.LogTo(filepath.Join(filepath.Dir(w.Store.Path()), "logs", "runs"), "setup", 50, 7*24*time.Hour)
 	m := manager(w)
 	var containers []string
 	names := make([]string, 0, len(c.Projects))
@@ -151,8 +152,8 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 	if len(containers) > 0 && !startContainers {
 		startContainers = confirm(cmd.InOrStdin(), out, fmt.Sprintf("Start the containers for %s now?", strings.Join(containers, ", ")))
 	}
-	stateDir := filepath.Dir(w.store.Path())
-	infra := infraOf(ws, c)
+	stateDir := filepath.Dir(w.Store.Path())
+	infra := app.InfraOf(ws, c)
 	if infra.Configured() && len(containers) == 0 && !startContainers {
 		startContainers = confirm(cmd.InOrStdin(), out, "Start the shared infrastructure now?")
 	}
@@ -172,7 +173,7 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 		p := c.Projects[name]
 		inContainer := p.Runner == "devcontainer"
 		if inContainer && startContainers {
-			d, err := devcontainerOf(w, name)
+			d, err := w.Devcontainer(name)
 			if err == nil {
 				_, err = d.Up(ctx, errOut)
 			}
@@ -200,7 +201,7 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 		}
 		log := filepath.Join(stateDir, "owner", "logs", "setup", name+".install.log")
 		env := append(append([]string{}, where.Env...), lifecycle.HookEnv(lifecycle.PhaseInstall, false)...)
-		argv, err := hookInContainer(ctx, w, setupLane{}, name, where.Dir, env, p.Install, log)
+		argv, err := w.HookInContainer(ctx, app.SetupLane{}, name, where.Dir, env, p.Install, log)
 		if err != nil {
 			fail(name, err)
 			continue

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,8 +14,8 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
-	gitrun "github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -23,22 +24,11 @@ import (
 // uses the compiled cache when it is fresh and otherwise reads the layers, but never writes: the
 // commands that use it are read-only.
 func loadConfig() (*workspace.Workspace, *config.Config, error) {
-	cwd, err := os.Getwd()
+	a, err := app.Open(context.Background(), app.Options{Mode: app.ConfigOnly, Version: frameworkVersion(), Lenient: true})
 	if err != nil {
 		return nil, nil, err
 	}
-	ws, err := workspace.Find(cwd)
-	if err != nil {
-		return nil, nil, err
-	}
-	if dir, err := ws.StateDir(); err == nil {
-		gitrun.LogDir = filepath.Join(dir, "logs", "git")
-		if c, err := config.ReadCache(filepath.Join(dir, "config.cache"), frameworkVersion()); err == nil {
-			return ws, c, nil
-		}
-	}
-	c, err := config.Load(ws.Owner)
-	return ws, c, err
+	return a.WS, a.Cfg, a.Broken
 }
 
 // loadProposedConfig is loadConfig for the commands that show the configuration. In a lane whose

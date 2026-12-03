@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/harness/launch"
 	"github.com/connor981332/agent-workspace/internal/lanes"
@@ -59,30 +60,30 @@ runs the project's [projects.<p>] run.`,
 				w.Close()
 				return err
 			}
-			if p := w.cfg.Projects[args[0]]; p != nil && where.Lane != nil {
-				warnBorrowedDeps(cmd.ErrOrStderr(), filepath.Join(w.ws.Owner, p.Directory), where.Dir)
+			if p := w.Cfg.Projects[args[0]]; p != nil && where.Lane != nil {
+				warnBorrowedDeps(cmd.ErrOrStderr(), filepath.Join(w.WS.Owner, p.Directory), where.Dir)
 			}
 			argv := args[1:]
 			if len(argv) == 0 {
-				p := w.cfg.Projects[args[0]]
+				p := w.Cfg.Projects[args[0]]
 				if p.Run == "" {
 					w.Close()
 					return fmt.Errorf("give a command to run, or set [projects.%s] run", args[0])
 				}
 				argv = []string{"sh", "-c", p.Run}
 			}
-			if leases, err := state.Leases(w.store.DB()); err == nil {
-				where.Env = append(where.Env, seatEnv(w.cfg, newBroker(w).Resources(), leases, m.CallerLane())...)
+			if leases, err := state.Leases(w.Store.DB()); err == nil {
+				where.Env = append(where.Env, app.SeatEnv(w.Cfg, w.Broker().Resources(), leases, m.CallerLane())...)
 			}
 			var d *runners.Devcontainer
-			if w.cfg.Projects[args[0]].Runner == "devcontainer" {
-				if d, err = devcontainerOf(w, args[0]); err != nil {
+			if w.Cfg.Projects[args[0]].Runner == "devcontainer" {
+				if d, err = w.Devcontainer(args[0]); err != nil {
 					w.Close()
 					return err
 				}
 			}
 			w.Close() // the command may run for hours; hold nothing open
-			code, err := runProject(cmd.Context(), d, where.Dir, where.Env, argv)
+			code, err := app.RunProject(cmd.Context(), d, where.Dir, where.Env, argv)
 			if err != nil {
 				return err
 			}
@@ -116,7 +117,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	defer w.Close()
 	t.Mark("open")
 	if harness == "" {
-		harness = w.cfg.User.Harness
+		harness = w.Cfg.User.Harness
 	}
 	if err := lanes.CheckName(harness); err != nil {
 		return fmt.Errorf("%q is not a harness name", harness)
@@ -125,9 +126,9 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	if err != nil {
 		return err
 	}
-	useMux := where.resolve(cmd.ErrOrStderr(), w.cfg.User.Multiplexer, w.cfg.Workspace.Namespace)
+	useMux := where.resolve(cmd.ErrOrStderr(), w.Cfg.User.Multiplexer, w.Cfg.Workspace.Namespace)
 	if useMux {
-		if err := mux.Check(w.cfg.User.Multiplexer); err != nil {
+		if err := mux.Check(w.Cfg.User.Multiplexer); err != nil {
 			return err
 		}
 	} else if line := enclosingSessionWarning(w); line != "" {
@@ -139,7 +140,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	fmt.Fprintf(errOut, "aw: creating a lane for %q\n", ui.Clean(purpose))
 	m.Progress = func(line string) { fmt.Fprintln(errOut, "aw: "+line) }
 	m.AWHooksOnly, m.Onboarding = awHooksOnly, onboarding
-	if err := checkRole(w.cfg, role, false); err != nil {
+	if err := checkRole(w.Cfg, role, false); err != nil {
 		return err
 	}
 	pid := os.Getpid()
@@ -156,10 +157,10 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "aw: lane %s %s, starting %s\n", c.Dir, c.Lane.Name, harnessLabel(harness))
 	printNotes(cmd.ErrOrStderr(), c.Notes)
-	if harness != shellHarness && !slices.Contains(knownHarnesses, harness) && w.cfg.Harnesses[harness] == nil {
+	if harness != shellHarness && !slices.Contains(knownHarnesses, harness) && w.Cfg.Harnesses[harness] == nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: %s has no hooks here, so nothing confines it to the lane. It gets the instructions in AGENTS.md, and bin/aw is its way in (docs/harnesses.md)\n", harness)
 	}
-	mx := w.cfg.User.Multiplexer
+	mx := w.Cfg.User.Multiplexer
 	var shellEnv []string
 	if harness == shellHarness {
 		shellEnv = laneShellEnv(m, c.Lane.Number) // before the state closes
@@ -197,7 +198,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 // ancestor of this one. Exiting a harness leaves the person in that session's shell, and a cd does
 // not leave the lane, so without a word each aw new nests one session deeper and every enclosing
 // one keeps holding its lane (#123). It returns "" when there is nothing to say.
-func enclosingSessionWarning(w *writeContext) string {
+func enclosingSessionWarning(w *app.App) string {
 	if os.Getenv("AW_SESSION") == "" {
 		return ""
 	}
@@ -205,13 +206,13 @@ func enclosingSessionWarning(w *writeContext) string {
 	if err != nil || len(ids) == 0 {
 		return ""
 	}
-	rec, err := state.SessionByHarnessID(w.store.DB(), ids[0].harness, ids[0].id)
+	rec, err := state.SessionByHarnessID(w.Store.DB(), ids[0].harness, ids[0].id)
 	if err != nil || rec.Pair || rec.Lane == 0 || rec.State != state.SessionActive || !rec.Alive() || !encloses(rec) {
 		return ""
 	}
 	lane := fmt.Sprintf("lane %02d", rec.Lane)
 	held := false
-	if l, err := state.LaneByNumber(w.store.DB(), rec.Lane); err == nil {
+	if l, err := state.LaneByNumber(w.Store.DB(), rec.Lane); err == nil {
 		lane = fmt.Sprintf("lane %02d %s", l.Number, ui.Clean(l.Name))
 		held = rec.Holds(l)
 	}

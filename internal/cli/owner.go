@@ -89,7 +89,7 @@ grant lasts an hour unless --ttl says otherwise.`,
 			ctx, out := cmd.Context(), cmd.OutOrStdout()
 			switch {
 			case revoke:
-				if err := w.store.Write(ctx, state.Revoke); err != nil {
+				if err := w.Store.Write(ctx, state.Revoke); err != nil {
 					return err
 				}
 			case status:
@@ -101,11 +101,11 @@ grant lasts an hour unless --ttl says otherwise.`,
 				if err != nil {
 					return err
 				}
-				if err := w.store.Write(ctx, func(tx *sql.Tx) error { _, err := state.Grant(tx, d); return err }); err != nil {
+				if err := w.Store.Write(ctx, func(tx *sql.Tx) error { _, err := state.Grant(tx, d); return err }); err != nil {
 					return err
 				}
 			}
-			current, active := state.CurrentDelegation(w.store.DB())
+			current, active := state.CurrentDelegation(w.Store.DB())
 			if asJSON {
 				return writeJSON(out, map[string]any{"delegated": active, "delegation": current})
 			}
@@ -169,14 +169,14 @@ session there.`,
 				return err
 			}
 			defer w.Close()
-			if w.ws.LaneRoot != "" {
-				return fmt.Errorf("aw move-to-lane moves the owner checkout's work, and this is a lane → run it in %s", ui.Clean(w.ws.Owner))
+			if w.WS.LaneRoot != "" {
+				return fmt.Errorf("aw move-to-lane moves the owner checkout's work, and this is a lane → run it in %s", ui.Clean(w.WS.Owner))
 			}
 			ctx, out := cmd.Context(), cmd.OutOrStdout()
 			name := lanes.Name(args[0])
-			branch := w.cfg.Lanes.BranchPrefix + name
+			branch := w.Cfg.Lanes.BranchPrefix + name
 			var moved []string
-			for _, dir := range ownerRepos(w.ws, w.cfg) {
+			for _, dir := range ownerRepos(w.WS, w.Cfg) {
 				if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 					continue
 				}
@@ -217,7 +217,7 @@ session there.`,
 				return fmt.Errorf("the work is committed on %s, but the lane could not be claimed: %w → run aw new with --branch %s", branch, err, branch)
 			}
 			var sessions int64
-			if err := w.store.Write(ctx, func(tx *sql.Tx) error {
+			if err := w.Store.Write(ctx, func(tx *sql.Tx) error {
 				var err error
 				sessions, err = state.MovePairSession(tx, c.Lane.Number, c.Lane.Generation)
 				return err
@@ -345,11 +345,11 @@ it was on, and puts those files back.`,
 				return err
 			}
 			defer w.Close()
-			if w.ws.LaneRoot != "" {
-				return fmt.Errorf("aw try changes the owner checkout, and this is a lane → run it in %s", ui.Clean(w.ws.Owner))
+			if w.WS.LaneRoot != "" {
+				return fmt.Errorf("aw try changes the owner checkout, and this is a lane → run it in %s", ui.Clean(w.WS.Owner))
 			}
 			ctx, out := cmd.Context(), cmd.OutOrStdout()
-			saved, _ := w.store.Meta(tryKey)
+			saved, _ := w.Store.Meta(tryKey)
 			if back {
 				if saved == "" {
 					return fmt.Errorf("the owner checkout is not trying a lane")
@@ -363,14 +363,14 @@ it was on, and puts those files back.`,
 						return fmt.Errorf("returning %s to %s: %w → commit or stash what changed there, then run this again", ui.Clean(dir), branch, err)
 					}
 				}
-				asideSaved, _ := w.store.Meta(tryAsideKey)
-				if err := restoreAside(asideSaved, filepath.Dir(w.store.Path())); err != nil {
+				asideSaved, _ := w.Store.Meta(tryAsideKey)
+				if err := restoreAside(asideSaved, filepath.Dir(w.Store.Path())); err != nil {
 					return fmt.Errorf("putting aw's setup files back: %w → run aw try --back again", err)
 				}
-				if err := w.store.SetMeta(ctx, tryAsideKey, ""); err != nil {
+				if err := w.Store.SetMeta(ctx, tryAsideKey, ""); err != nil {
 					return err
 				}
-				if err := w.store.SetMeta(ctx, tryKey, ""); err != nil {
+				if err := w.Store.SetMeta(ctx, tryKey, ""); err != nil {
 					return err
 				}
 				fmt.Fprintln(out, "Back on your branches.")
@@ -385,30 +385,30 @@ it was on, and puts those files back.`,
 			if err := lanes.CheckName(args[0]); err != nil {
 				return err
 			}
-			l, err := state.LaneByName(w.store.DB(), args[0])
+			l, err := state.LaneByName(w.Store.DB(), args[0])
 			if err != nil {
 				return fmt.Errorf("there is no lane named %s → aw shows the lanes", args[0])
 			}
-			repos, err := state.LaneRepos(w.store.DB(), l.Number)
+			repos, err := state.LaneRepos(w.Store.DB(), l.Number)
 			if err != nil {
 				return err
 			}
 			heads, places := map[string]string{}, map[string]string{}
 			var aside []asideFile
 			for _, r := range repos {
-				dir := w.ws.Owner
+				dir := w.WS.Owner
 				if r.Project != "" {
-					p := w.cfg.Projects[r.Project]
+					p := w.Cfg.Projects[r.Project]
 					if p == nil || p.Lanes == "shared" {
 						continue
 					}
-					dir = filepath.Join(w.ws.Owner, p.Directory)
+					dir = filepath.Join(w.WS.Owner, p.Directory)
 				}
 				head, err := gitrun.In(r.Path).Run(ctx, "rev-parse", "HEAD")
 				if err != nil {
 					return err
 				}
-				mine, work, err := splitForTry(ctx, dir, strings.TrimSpace(head), dir == w.ws.Owner)
+				mine, work, err := splitForTry(ctx, dir, strings.TrimSpace(head), dir == w.WS.Owner)
 				if err != nil {
 					return err
 				}
@@ -432,14 +432,14 @@ it was on, and puts those files back.`,
 				return err
 			}
 			// Recorded first, so that aw try --back can undo a try that stops partway.
-			if err := w.store.SetMeta(ctx, tryAsideKey, string(asideData)); err != nil {
+			if err := w.Store.SetMeta(ctx, tryAsideKey, string(asideData)); err != nil {
 				return err
 			}
-			if err := w.store.SetMeta(ctx, tryKey, string(data)); err != nil {
+			if err := w.Store.SetMeta(ctx, tryKey, string(data)); err != nil {
 				return err
 			}
 			for _, a := range aside {
-				if err := setAside(ctx, a, filepath.Dir(w.store.Path())); err != nil {
+				if err := setAside(ctx, a, filepath.Dir(w.Store.Path())); err != nil {
 					return fmt.Errorf("keeping %s safe: %w → run aw try --back", ui.Clean(a.Path), err)
 				}
 			}
@@ -532,7 +532,7 @@ workspace.toml. This is outward-facing, so the publication policy applies.`,
 				return &usageError{fmt.Errorf("--title is required")}
 			}
 			ctx := cmd.Context()
-			repos, err := state.LaneRepos(w.store.DB(), n)
+			repos, err := state.LaneRepos(w.Store.DB(), n)
 			if err != nil {
 				return err
 			}
@@ -551,7 +551,7 @@ workspace.toml. This is outward-facing, so the publication policy applies.`,
 			if len(changed) == 0 {
 				return fmt.Errorf("this lane has no commits to open a merge request for → commit your work first")
 			}
-			order, err := changeOrder(w.cfg, changed)
+			order, err := changeOrder(w.Cfg, changed)
 			if err != nil {
 				return err
 			}
@@ -585,7 +585,7 @@ workspace.toml. This is outward-facing, so the publication policy applies.`,
 					return fmt.Errorf("%s has no origin remote: %w", label(p), err)
 				}
 				host, project, ok := forge.ParseRemote(raw)
-				client := forge.For(w.cfg.Workspace.Forge, host, time.Now().Add(time.Minute))
+				client := forge.For(w.Cfg.Workspace.Forge, host, time.Now().Add(time.Minute))
 				if !ok || client == nil {
 					return fmt.Errorf("%s's remote is not on a forge aw knows → set [workspace] forge, or open the merge request by hand", label(p))
 				}

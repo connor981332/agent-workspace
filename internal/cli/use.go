@@ -7,9 +7,10 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/ui"
-	"github.com/spf13/cobra"
 )
 
 func newUseCmd() *cobra.Command {
@@ -62,10 +63,10 @@ names another, which only the human does.`,
 			var note string
 			if len(u.Added) > 0 {
 				var projects []string
-				if lifecycle.Lazy(w.cfg) {
+				if lifecycle.Lazy(w.Cfg) {
 					projects = []string{}
 				}
-				switch err := runSetup(ctx, w, m, u.Lane, progress, projects); {
+				switch err := w.RunSetup(ctx, m, u.Lane, progress, projects); {
 				case errors.Is(err, lifecycle.ErrRunning):
 					note = "the lane's setup is still running, so their prepare runs on their first aw run or aw serve"
 				case err != nil:
@@ -81,7 +82,7 @@ names another, which only the human does.`,
 				fmt.Fprintf(out, "Lane %s already has %s.\n", ui.Clean(u.Lane.Name), strings.Join(args, ", "))
 			default:
 				then := "Their setup runs on their first aw run or aw serve."
-				if !lifecycle.Lazy(w.cfg) {
+				if !lifecycle.Lazy(w.Cfg) {
 					then = "They are set up."
 				}
 				fmt.Fprintf(out, "Checked out %s in lane %s, on its branch. %s\n", strings.Join(u.Added, ", "), ui.Clean(u.Lane.Name), then)

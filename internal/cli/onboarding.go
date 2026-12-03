@@ -326,7 +326,7 @@ func failureContext(err error, output string) string {
 // offerDelegation lets the agent run aw's maintenance commands while it works on a failure, if the
 // human says so. The question says what failed and what the hour is for: without it, it reads like
 // an offer to rerun the same failing setup.
-func offerDelegation(cmd *cobra.Command, w *writeContext, setupErr, laneErr error) {
+func offerDelegation(cmd *cobra.Command, w *app.App, setupErr, laneErr error) {
 	var why []string
 	if setupErr != nil {
 		why = append(why, "Setup did not finish: "+ui.FirstLine(setupErr.Error())+".")
@@ -341,7 +341,7 @@ func offerDelegation(cmd *cobra.Command, w *writeContext, setupErr, laneErr erro
 	if !confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), what) {
 		return
 	}
-	if err := w.store.Write(cmd.Context(), func(tx *sql.Tx) error { _, err := state.Grant(tx, time.Hour); return err }); err != nil {
+	if err := w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { _, err := state.Grant(tx, time.Hour); return err }); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: the delegation was not granted: %v\n", err)
 		return
 	}
@@ -749,7 +749,7 @@ func rehearseLane(cmd *cobra.Command, args []string) error {
 	realBefore := ownerStatus(ctx, realRepos)
 	copied.Started = true
 	env := rehearsalEnv(exe, copied.Owner)
-	infra := infraOf(&workspace.Workspace{Owner: copied.Owner}, copied.Cfg)
+	infra := app.InfraOf(&workspace.Workspace{Owner: copied.Owner}, copied.Cfg)
 	if infra.Configured() {
 		c := exec.CommandContext(ctx, exe, "infra", "up")
 		c.Dir, c.Env, c.Stdout, c.Stderr = copied.Owner, env, errOut, errOut
@@ -790,13 +790,13 @@ func destroyRehearsal(ctx context.Context, r *lanes.Rehearsal, out io.Writer) er
 			if r.Cfg.Projects[name].Runner != "devcontainer" {
 				continue
 			}
-			d, err := devcontainerIn(ws, r.Cfg, name)
+			d, err := app.DevcontainerIn(ws, r.Cfg, name)
 			if err == nil {
 				err = d.Destroy(ctx)
 			}
 			errs = append(errs, err)
 		}
-		if infra := infraOf(ws, r.Cfg); infra.Configured() {
+		if infra := app.InfraOf(ws, r.Cfg); infra.Configured() {
 			errs = append(errs, infra.Destroy(ctx, out))
 		}
 	}

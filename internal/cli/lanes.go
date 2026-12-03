@@ -12,19 +12,20 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
-func manager(w *writeContext) *lanes.Manager {
-	m := &lanes.Manager{WS: w.ws, Cfg: w.cfg, Store: w.store}
+func manager(w *app.App) *lanes.Manager {
+	m := &lanes.Manager{WS: w.WS, Cfg: w.Cfg, Store: w.Store}
 	m.Seats = func(ctx context.Context, l state.Lane, needs []string) (func(), error) {
-		h, err := ownHolder(l)
+		h, err := app.OwnHolder(l)
 		if err != nil {
 			return nil, err
 		}
-		return holdSeats(ctx, w, m, newBroker(w), h, needs, os.Stderr)
+		return w.HoldSeats(ctx, m, w.Broker(), h, needs, os.Stderr)
 	}
 	return m
 }
@@ -252,7 +253,7 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 					return errors.New("not discarded")
 				}
 			}
-			if err := newBroker(w).ReleaseLane(cmd.Context(), l.Number); err != nil {
+			if err := w.Broker().ReleaseLane(cmd.Context(), l.Number); err != nil {
 				return err
 			}
 			m.Progress = func(s string) { fmt.Fprintf(cmd.ErrOrStderr(), "aw: %s: %s\n", l.Name, s) }
@@ -373,7 +374,7 @@ func newParkCmd(unpark bool) *cobra.Command {
 			if unpark {
 				l, err = m.Unpark(cmd.Context(), l)
 			} else {
-				if err = newBroker(w).ReleaseLane(cmd.Context(), l.Number); err == nil {
+				if err = w.Broker().ReleaseLane(cmd.Context(), l.Number); err == nil {
 					l, err = m.Park(cmd.Context(), l)
 				}
 			}
@@ -396,8 +397,8 @@ func newParkCmd(unpark bool) *cobra.Command {
 }
 
 // warnOpenNotes says, at a handoff, what the lane's agent wrote down and has not done.
-func warnOpenNotes(cmd *cobra.Command, w *writeContext, l state.Lane) {
-	notes, err := state.OpenNotes(w.store.DB(), l.Number, l.Generation)
+func warnOpenNotes(cmd *cobra.Command, w *app.App, l state.Lane) {
+	notes, err := state.OpenNotes(w.Store.DB(), l.Number, l.Generation)
 	if err != nil || len(notes) == 0 {
 		return
 	}
@@ -441,7 +442,7 @@ work, is not on the lane's branch, or changes while it runs.`,
 			}
 			// After the handoff is on record: a failure here loses nothing, and running aw finish again
 			// retries it.
-			if err := newBroker(w).ReleaseLane(cmd.Context(), l.Number); err != nil {
+			if err := w.Broker().ReleaseLane(cmd.Context(), l.Number); err != nil {
 				return fmt.Errorf("the handoff is written, but this lane's seats could not be released (%v) → run aw finish again", err)
 			}
 			if asJSON {
@@ -469,12 +470,12 @@ work, is not on the lane's branch, or changes while it runs.`,
 }
 
 // releasedLine says where a session is after it released its lane.
-func releasedLine(w *writeContext, who lanes.Identity) string {
-	rec, err := state.SessionByHarnessID(w.store.DB(), who.Harness, who.Session)
+func releasedLine(w *app.App, who lanes.Identity) string {
+	rec, err := state.SessionByHarnessID(w.Store.DB(), who.Harness, who.Session)
 	if err == nil && rec.Home == state.HomeLane {
 		return "This session no longer holds the lane. It started there, so it may still edit it; the lane will show that it changed since its handoff."
 	}
-	return fmt.Sprintf("This session no longer holds the lane, and is back in the owner checkout (%s): read-only there until it attaches again.", ui.Clean(w.ws.Owner))
+	return fmt.Sprintf("This session no longer holds the lane, and is back in the owner checkout (%s): read-only there until it attaches again.", ui.Clean(w.WS.Owner))
 }
 
 func newDetachCmd() *cobra.Command {
@@ -503,7 +504,7 @@ leaving without one. Attaching again for the same work takes the lane back.`,
 				return err
 			}
 			if d.Released {
-				if err := newBroker(w).ReleaseLane(cmd.Context(), d.Lane.Number); err != nil {
+				if err := w.Broker().ReleaseLane(cmd.Context(), d.Lane.Number); err != nil {
 					return fmt.Errorf("the lane is released, but its seats could not be given back (%v) → run aw detach again", err)
 				}
 			}

@@ -52,7 +52,7 @@ func superviseOnce(ctx context.Context) error {
 		return err
 	}
 	defer w.Close()
-	return newBroker(w).Recover(ctx)
+	return w.Broker().Recover(ctx)
 }
 
 func newSuperviseCmd() *cobra.Command {

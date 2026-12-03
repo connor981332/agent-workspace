@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/harness/launch"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/mux"
@@ -38,8 +39,8 @@ type candidate struct {
 }
 
 // candidates are the sessions that are not running, newest first, one per lane.
-func candidates(w *writeContext) ([]candidate, error) {
-	sessions, err := state.Sessions(w.store.DB())
+func candidates(w *app.App) ([]candidate, error) {
+	sessions, err := state.Sessions(w.Store.DB())
 	if err != nil {
 		return nil, err
 	}
@@ -59,11 +60,11 @@ func candidates(w *writeContext) ([]candidate, error) {
 			continue
 		}
 		seen[s.Lane] = true
-		l, err := state.LaneByNumber(w.store.DB(), s.Lane)
+		l, err := state.LaneByNumber(w.Store.DB(), s.Lane)
 		if err != nil || l.Generation != s.LaneGeneration || running {
 			continue
 		}
-		out = append(out, candidate{session: s, lane: &l, label: l.Name, ready: state.HandedOff(w.store.DB(), l.Number, l.Generation)})
+		out = append(out, candidate{session: s, lane: &l, label: l.Name, ready: state.HandedOff(w.Store.DB(), l.Number, l.Generation)})
 	}
 	return out, nil
 }
@@ -103,7 +104,7 @@ func pick(cmd *cobra.Command, all []candidate) (candidate, error) {
 	return all[n-1], nil
 }
 
-func find(w *writeContext, all []candidate, name string) (candidate, error) {
+func find(w *app.App, all []candidate, name string) (candidate, error) {
 	if name == "pair" {
 		for _, c := range all {
 			if c.lane == nil {
@@ -149,7 +150,7 @@ With --shell, it starts your own shell in the lane instead, with the lane's envi
 				return err
 			}
 			if useMux {
-				if err := mux.Check(w.cfg.User.Multiplexer); err != nil {
+				if err := mux.Check(w.Cfg.User.Multiplexer); err != nil {
 					return err
 				}
 			}
@@ -187,7 +188,7 @@ With --shell, it starts your own shell in the lane instead, with the lane's envi
 }
 
 // resumeAll reopens every interrupted session in the background of the multiplexer.
-func resumeAll(cmd *cobra.Command, w *writeContext, all []candidate) error {
+func resumeAll(cmd *cobra.Command, w *app.App, all []candidate) error {
 	opened := 0
 	for _, c := range all {
 		if c.session.State != state.SessionInterrupted || (c.lane != nil && c.lane.State == state.LaneParked) {
@@ -211,19 +212,19 @@ func resumeAll(cmd *cobra.Command, w *writeContext, all []candidate) error {
 
 // resumeInMux reopens a session in the multiplexer. Whether the harness managed it cannot be seen
 // from here, so there is no fallback to aw open.
-func resumeInMux(cmd *cobra.Command, w *writeContext, c candidate, args []string, background bool) error {
+func resumeInMux(cmd *cobra.Command, w *app.App, c candidate, args []string, background bool) error {
 	s := c.session
-	dir := w.ws.Owner
+	dir := w.WS.Owner
 	if c.lane != nil {
 		dir = manager(w).Root(c.lane.Number)
 	}
-	where, err := mux.Open(cmd.Context(), w.cfg.User.Multiplexer, mux.Launch{Name: c.label, Dir: dir,
+	where, err := mux.Open(cmd.Context(), w.Cfg.User.Multiplexer, mux.Launch{Name: c.label, Dir: dir,
 		Env: []string{"AW_SESSION=" + s.Harness + ":" + s.HarnessSession}, Argv: append([]string{s.Harness}, args...)}, background)
 	if err != nil {
 		return err
 	}
 	// Its earlier processes are gone; its next hook call records the new one.
-	if err := w.store.Write(cmd.Context(), func(tx *sql.Tx) error {
+	if err := w.Store.Write(cmd.Context(), func(tx *sql.Tx) error {
 		if err := state.ForgetSessionProcesses(tx, s.Harness, s.HarnessSession); err != nil {
 			return err
 		}
@@ -246,7 +247,7 @@ func neverIdentified(s state.Session) bool {
 	return false
 }
 
-func resume(cmd *cobra.Command, w *writeContext, c candidate, useMux bool) error {
+func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 	errOut := cmd.ErrOrStderr()
 	s := c.session
 	args, known := launch.ResumeArgs(s.Harness, s.HarnessSession)
@@ -263,7 +264,7 @@ func resume(cmd *cobra.Command, w *writeContext, c candidate, useMux bool) error
 	if _, err := exec.LookPath(s.Harness); err != nil {
 		return fmt.Errorf("the harness %s is not installed (not on PATH) → install it, or aw open starts a session with the default harness", ui.Clean(s.Harness))
 	}
-	dir := w.ws.Owner
+	dir := w.WS.Owner
 	if c.lane != nil {
 		dir = manager(w).Root(c.lane.Number)
 	}
@@ -272,7 +273,7 @@ func resume(cmd *cobra.Command, w *writeContext, c candidate, useMux bool) error
 	if err != nil {
 		return err
 	}
-	if err := w.store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.JoinSession(tx, s.ID, os.Getpid(), start) }); err != nil {
+	if err := w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.JoinSession(tx, s.ID, os.Getpid(), start) }); err != nil {
 		return err
 	}
 	fmt.Fprintf(errOut, "aw: resuming %s in %s\n", ui.Clean(s.Harness), ui.Clean(dir))
@@ -285,7 +286,7 @@ func resume(cmd *cobra.Command, w *writeContext, c candidate, useMux bool) error
 	if code != 0 && time.Since(began) < resumeGrace && c.lane != nil {
 		fmt.Fprintf(errOut, "aw: %s could not resume the session, so this opens a new one on lane %s\n", ui.Clean(s.Harness), ui.Clean(c.lane.Name))
 		// This process joined the session above; the session it was resuming did not come back.
-		if err := w.store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.InterruptSession(tx, s.ID) }); err != nil {
+		if err := w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.InterruptSession(tx, s.ID) }); err != nil {
 			return err
 		}
 		return open(cmd, w, *c.lane, s.Harness)
@@ -319,7 +320,7 @@ it picks up from the written record. The lane goes back to work, and the handoff
 				return err
 			}
 			if harnessName == "" {
-				harnessName = w.cfg.User.Harness
+				harnessName = w.Cfg.User.Harness
 			}
 			return open(cmd, w, l, harnessName)
 		}),
@@ -344,7 +345,7 @@ func openPrompt(l state.Lane, h *state.Handoff) string {
 	return b.String()
 }
 
-func open(cmd *cobra.Command, w *writeContext, l state.Lane, harnessName string) error {
+func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) error {
 	if l.State == state.LaneParked {
 		return fmt.Errorf("lane %s is parked → aw unpark %s first", l.Name, l.Name)
 	}
@@ -358,7 +359,7 @@ func open(cmd *cobra.Command, w *writeContext, l state.Lane, harnessName string)
 	if err != nil {
 		return err
 	}
-	sessions, err := state.Sessions(w.store.DB())
+	sessions, err := state.Sessions(w.Store.DB())
 	if err != nil {
 		return err
 	}
@@ -368,7 +369,7 @@ func open(cmd *cobra.Command, w *writeContext, l state.Lane, harnessName string)
 		}
 	}
 	var handoff *state.Handoff
-	if h, err := state.LatestHandoff(w.store.DB(), l.Number, l.Generation); err == nil {
+	if h, err := state.LatestHandoff(w.Store.DB(), l.Number, l.Generation); err == nil {
 		handoff = &h
 	} else if !errors.Is(err, state.ErrNotFound) {
 		return err
@@ -393,14 +394,14 @@ func open(cmd *cobra.Command, w *writeContext, l state.Lane, harnessName string)
 	return syscall.Exec(path, argv, env)
 }
 
-func claimForOpen(ctx context.Context, w *writeContext, l state.Lane, h *state.Handoff, harnessName, id string) error {
+func claimForOpen(ctx context.Context, w *app.App, l state.Lane, h *state.Handoff, harnessName, id string) error {
 	pid := os.Getpid()
 	start, err := platform.ProcessIdentity(pid)
 	if err != nil {
 		return err
 	}
 	now := state.Now()
-	return w.store.Write(ctx, func(tx *sql.Tx) error {
+	return w.Store.Write(ctx, func(tx *sql.Tx) error {
 		if _, err := state.SaveSession(tx, state.Session{Harness: harnessName, HarnessSession: id, Lane: l.Number, LaneGeneration: l.Generation, Home: state.HomeLane,
 			Purpose: l.Purpose, State: state.SessionActive, Started: now, LastActivity: now, PID: pid, PIDStart: start}); err != nil {
 			return err

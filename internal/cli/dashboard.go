@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/plans"
@@ -23,22 +25,11 @@ import (
 // openForRead opens the workspace for a read-only view: the configuration from the cache or the
 // files, and the state read-only. It writes nothing, and works before any state exists.
 func openForRead() (*lanes.Manager, func(), error) {
-	ws, cfg, err := loadConfig()
+	a, err := app.Open(context.Background(), app.Options{Mode: app.Read, Version: frameworkVersion()})
 	if err != nil {
 		return nil, nil, err
 	}
-	dir, err := ws.StateDir()
-	if err != nil {
-		return nil, nil, err
-	}
-	store, err := state.Open(dir, state.ReadOnly)
-	if errors.Is(err, state.ErrNoState) {
-		return &lanes.Manager{WS: ws, Cfg: cfg}, func() {}, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return &lanes.Manager{WS: ws, Cfg: cfg, Store: store}, func() { store.Close() }, nil
+	return &lanes.Manager{WS: a.WS, Cfg: a.Cfg, Store: a.Store}, a.Close, nil
 }
 
 func statuses(cmd *cobra.Command, m *lanes.Manager, o lanes.StatusOptions) ([]*lanes.LaneStatus, error) {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
@@ -132,7 +133,7 @@ end of the step's log and the command that retries it.`,
 			defer w.Close()
 			t.Mark("open")
 			m := manager(w)
-			if err := checkRole(w.cfg, role, who != lanes.Identity{}); err != nil {
+			if err := checkRole(w.Cfg, role, who != lanes.Identity{}); err != nil {
 				return err
 			}
 			c, err := m.Claim(cmd.Context(), lanes.ClaimRequest{Purpose: args[0], Branch: branch, Who: who, Projects: projects})
@@ -215,11 +216,11 @@ func waitForSetup(cmd *cobra.Command, lane int, say io.Writer) error {
 	ctx := cmd.Context()
 	last := ""
 	for {
-		l, err := state.LaneByNumber(w.store.DB(), lane)
+		l, err := state.LaneByNumber(w.Store.DB(), lane)
 		if err != nil {
 			return err
 		}
-		steps, err := state.Steps(w.store.DB(), l.Number, l.Generation)
+		steps, err := state.Steps(w.Store.DB(), l.Number, l.Generation)
 		if err != nil {
 			return err
 		}
@@ -255,7 +256,7 @@ func waitForSetup(cmd *cobra.Command, lane int, say io.Writer) error {
 				break
 			}
 		}
-		if err := lifecycle.Recover(ctx, w.store); err != nil {
+		if err := lifecycle.Recover(ctx, w.Store); err != nil {
 			return err
 		}
 		select {
@@ -285,11 +286,11 @@ func checkRole(c *config.Config, role string, byAgent bool) error {
 }
 
 // applyRole records the lane's role, unless the session is simply returning to its lane.
-func applyRole(ctx context.Context, w *writeContext, c *lanes.Claimed, role string) error {
+func applyRole(ctx context.Context, w *app.App, c *lanes.Claimed, role string) error {
 	if c.Reused && role == "" {
 		return nil
 	}
-	return w.store.Write(ctx, func(tx *sql.Tx) error { return state.SetLaneRole(tx, c.Lane.Number, role) })
+	return w.Store.Write(ctx, func(tx *sql.Tx) error { return state.SetLaneRole(tx, c.Lane.Number, role) })
 }
 
 // printNotes shows how a new lane's start differs from the owner checkout.
