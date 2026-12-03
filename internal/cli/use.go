@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
@@ -52,8 +53,7 @@ names another, which only the human does.`,
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 			defer stop()
-			progress := cmd.ErrOrStderr()
-			m.Progress = func(line string) { fmt.Fprintln(progress, "aw: "+line) }
+			app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: ")
 			u, err := m.Use(ctx, n, args)
 			if err != nil {
 				return err
@@ -66,7 +66,7 @@ names another, which only the human does.`,
 				if lifecycle.Lazy(w.Cfg) {
 					projects = []string{}
 				}
-				switch err := w.RunSetup(ctx, m, u.Lane, progress, projects); {
+				switch err := w.RunSetup(ctx, m, u.Lane, cmd.ErrOrStderr(), projects); {
 				case errors.Is(err, lifecycle.ErrRunning):
 					note = "the lane's setup is still running, so their prepare runs on their first aw run or aw serve"
 				case err != nil:

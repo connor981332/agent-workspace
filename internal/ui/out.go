@@ -167,6 +167,16 @@ func (o *Out) Line(format string, args ...any) {
 	o.emit(text)
 }
 
+// Progress prints a line about what a long operation is doing, cleaned of control characters, since
+// it often names what a repository or a lane holds.
+func (o *Out) Progress(line string) {
+	text := Clean(line)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.log("%s", text)
+	o.emit(text)
+}
+
 // Warn prints a warning: something reversible and worth knowing, which did not stop the command.
 func (o *Out) Warn(format string, args ...any) {
 	text := fmt.Sprintf(format, args...)

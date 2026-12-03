@@ -30,7 +30,7 @@ run this to start new lanes from the newest work. Existing lanes are not changed
 			}
 			m := app.For(ws, cfg).Lanes()
 			if !asJSON {
-				m.Progress = func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) }
+				app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "")
 			}
 			results := m.Pull(cmd.Context())
 			failed := 0

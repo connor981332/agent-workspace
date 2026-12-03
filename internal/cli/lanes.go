@@ -74,7 +74,7 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 			}
 			// What --apply does, lane by lane, and a check or step that is slow, go to stderr as
 			// they happen, as aw discard's do: a long sweep never looks like a hang (#125).
-			m.Progress = func(line string) { fmt.Fprintln(cmd.ErrOrStderr(), "aw: "+ui.Clean(line)) }
+			app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: ")
 			rep, err := m.Sweep(cmd.Context(), lanes.SweepOptions{Apply: apply, Caller: m.CallerLane(), Retry: retry, Only: only, Pushed: pushed})
 			if err != nil {
 				return err
@@ -243,7 +243,7 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 			if err := w.Broker().ReleaseLane(cmd.Context(), l.Number); err != nil {
 				return err
 			}
-			m.Progress = func(s string) { fmt.Fprintf(cmd.ErrOrStderr(), "aw: %s: %s\n", l.Name, s) }
+			app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: "+l.Name+": ")
 			archived, err := m.Discard(cmd.Context(), l, time.Now(), force)
 			if err != nil {
 				return err

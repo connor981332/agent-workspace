@@ -138,7 +138,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	m := w.Lanes()
 	errOut := cmd.ErrOrStderr()
 	fmt.Fprintf(errOut, "aw: creating a lane for %q\n", ui.Clean(purpose))
-	m.Progress = func(line string) { fmt.Fprintln(errOut, "aw: "+line) }
+	app.ReportProgress(m, ui.NewOut(errOut), "aw: ")
 	if err := checkRole(w.Cfg, role, false); err != nil {
 		return err
 	}

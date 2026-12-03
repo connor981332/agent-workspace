@@ -102,3 +102,12 @@ func stripEsc(s string) string {
 	}
 	return b.String()
 }
+
+func TestProgressIsOnePlainCleanedLine(t *testing.T) {
+	var b bytes.Buffer
+	o := Plain(&b)
+	o.Progress("aw: web: fetching\x1b[31m origin")
+	if got := b.String(); got != "aw: web: fetching[31m origin\n" { // the escape byte is gone, so nothing is coloured
+		t.Errorf("progress = %q", got)
+	}
+}

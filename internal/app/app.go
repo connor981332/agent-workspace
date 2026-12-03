@@ -13,6 +13,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/state"
+	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -125,6 +126,12 @@ func (a *App) Lanes() *lanes.Manager {
 		}
 	}
 	return m
+}
+
+// ReportProgress sends what m does to out, each line after prefix, for a person waiting on a long
+// operation. It is the one place a Manager's progress is wired (plans/architecture.md, phase 2).
+func ReportProgress(m *lanes.Manager, out *ui.Out, prefix string) {
+	m.Progress = func(line string) { out.Progress(prefix + line) }
 }
 
 // Close closes the state, when it is open.

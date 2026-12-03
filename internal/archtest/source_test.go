@@ -112,6 +112,12 @@ var hardRules = []hardRule{
 		find:    compositeLiterals("broker", "Broker", false),
 	},
 	{
+		name:    "a Manager's progress set by hand",
+		why:     "app.ReportProgress sends it to ui.Out (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/app", "internal/lanes"},
+		find:    assignments("", "Progress"),
+	},
+	{
 		name:    "lanes.New",
 		why:     "internal/app is where a Manager is wired (plans/architecture.md, phase 2)",
 		allowed: []string{"internal/app"},

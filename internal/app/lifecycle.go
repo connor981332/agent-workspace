@@ -33,7 +33,7 @@ func (w *App) CheckOut(ctx context.Context, m *lanes.Manager, l state.Lane, proj
 		return nil
 	}
 	fmt.Fprintf(stderr, "aw: checking out %s in lane %s, on its first use\n", strings.Join(lacking, ", "), ui.Clean(l.Name))
-	m.Progress = func(line string) { fmt.Fprintln(stderr, "aw: "+line) }
+	ReportProgress(m, ui.NewOut(stderr), "aw: ")
 	_, err = m.Use(ctx, l.Number, projects)
 	return err
 }
