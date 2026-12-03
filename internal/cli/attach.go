@@ -147,7 +147,7 @@ end of the step's log and the command that retries it.`,
 			if c.Reused && !c.Returned && !samePurpose(args[0], c.Lane.Purpose) {
 				leftoverNote(cmd, m, c.Lane)
 			}
-			startSetup(cmd.ErrOrStderr(), w, c)
+			w.StartSetup(cmd.ErrOrStderr(), c)
 			t.Mark("setup")
 			w.Close()
 			t.Mark("close")

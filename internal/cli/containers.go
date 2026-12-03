@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -11,7 +9,6 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
-	"github.com/connor981332/agent-workspace/internal/procs"
 )
 
 func newKeepCmd() *cobra.Command {
@@ -20,11 +17,7 @@ func newKeepCmd() *cobra.Command {
 		Hidden: true,
 		Args:   cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
-			var spec procs.KeepSpec
-			if err := json.Unmarshal([]byte(args[0]), &spec); err != nil {
-				return err
-			}
-			code, err := procs.Keep(spec, nil, os.Stdout, os.Stderr)
+			code, err := app.Keep(args[0])
 			if err != nil {
 				return err
 			}

@@ -1,28 +1,17 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
-	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/lanes"
-	"github.com/connor981332/agent-workspace/internal/lifecycle"
-	"github.com/connor981332/agent-workspace/internal/procs"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
-
-// quiesceGrace is how long a lane's server has to stop before a snapshot or restore.
-const quiesceGrace = 10 * time.Second
 
 // inLane is the lane this command runs in, for snapshots: a lane's data is what they copy.
 func inLane(w *app.App, m *lanes.Manager, verb string) (state.Lane, error) {
@@ -31,99 +20,6 @@ func inLane(w *app.App, m *lanes.Manager, verb string) (state.Lane, error) {
 		return state.Lane{}, fmt.Errorf("aw %s acts on a lane's data → run it in the lane's directory", verb)
 	}
 	return state.LaneByNumber(w.Store.DB(), n)
-}
-
-// quiesce stops the lane's servers (S19), because Postgres cannot copy a database in use, and returns
-// how to start them again.
-func quiesce(ctx context.Context, w *app.App, m *lanes.Manager, lane int) (func() error, error) {
-	b := w.Broker()
-	leases, err := state.Leases(w.Store.DB())
-	if err != nil {
-		return nil, err
-	}
-	var stopped []state.Lease
-	for _, l := range leases {
-		if l.Lane != lane || l.State != state.LeaseHeld {
-			continue
-		}
-		running, err := state.LeaseProcs(w.Store.DB(), l.ID)
-		if err != nil {
-			return nil, err
-		}
-		if len(running) == 0 {
-			continue
-		}
-		for _, p := range running {
-			procs.Stop(procs.Proc{PID: p.PID, Start: p.Start, Log: p.Log}, quiesceGrace)
-		}
-		if err := b.RecordProcs(ctx, l.ID, nil); err != nil {
-			return nil, err
-		}
-		stopped = append(stopped, l)
-	}
-	return func() error {
-		var failed []string
-		for i := range stopped {
-			l := &stopped[i]
-			r, err := b.Lookup(l.Resource)
-			if err == nil {
-				err = w.Provision(context.WithoutCancel(ctx), m, b, r, l, nil)
-			}
-			if err != nil {
-				failed = append(failed, fmt.Sprintf("%s (%v)", l.Resource, err))
-			}
-		}
-		if len(failed) > 0 {
-			return fmt.Errorf("the lane's servers on %s did not start again → run aw stop, then aw serve", strings.Join(failed, ", "))
-		}
-		return nil
-	}, nil
-}
-
-// runRestoreHooks runs each project's restore hook (S19), which can migrate data behind the code.
-func runRestoreHooks(ctx context.Context, w *app.App, m *lanes.Manager, b *broker.Broker, l state.Lane) error {
-	projects := make([]string, 0, len(w.Cfg.Projects))
-	for name := range w.Cfg.Projects {
-		projects = append(projects, name)
-	}
-	slices.Sort(projects)
-	dir, err := m.StateDir(l.Number)
-	if err != nil {
-		return err
-	}
-	h, err := app.OwnHolder(l)
-	if err != nil {
-		return err
-	}
-	for _, project := range projects {
-		hook := w.Cfg.Projects[project].Lifecycle.Restore
-		if hook == nil {
-			continue
-		}
-		release := func() {}
-		if len(hook.Needs) > 0 {
-			if release, err = w.HoldSeats(ctx, m, b, h, hook.Needs, os.Stderr); err != nil {
-				return err
-			}
-		}
-		where, err := m.LocateIn(l.Number, project)
-		if err != nil {
-			release()
-			return err
-		}
-		log := filepath.Join(dir, "logs", "setup", project+".restore.log")
-		argv, err := w.HookInContainer(ctx, app.SetupLane{Number: l.Number, Generation: l.Generation}, project, where.Dir, append(append([]string{}, where.Env...), lifecycle.HookEnv(lifecycle.PhaseRestore, true)...), hook.Run, log)
-		if err != nil {
-			release()
-			return err
-		}
-		_, err = lifecycle.Exec(ctx, lifecycle.Command{Dir: where.Dir, Env: where.Env, Run: hook.Run, Argv: argv, Timeout: time.Duration(hook.Timeout), Log: log, Phase: lifecycle.PhaseRestore, Fresh: true})
-		release()
-		if err != nil {
-			return fmt.Errorf("the data was restored, but %s's restore hook failed: %v (log %s) → fix it and run the restore again", project, err, log)
-		}
-	}
-	return nil
 }
 
 func newSnapshotCmd() *cobra.Command {
@@ -145,10 +41,10 @@ the copy is made, and start again afterwards.`,
 			if err != nil {
 				return err
 			}
-			if err := awaitSetup(cmd.Context(), w, m, "", nil, cmd.ErrOrStderr()); err != nil {
+			if err := w.AwaitSetup(cmd.Context(), m, "", nil, cmd.ErrOrStderr()); err != nil {
 				return err
 			}
-			resume, err := quiesce(cmd.Context(), w, m, l.Number)
+			resume, err := w.Quiesce(cmd.Context(), m, l.Number)
 			if err != nil {
 				return err
 			}
@@ -183,16 +79,16 @@ migrate data behind the code. The lane's servers stop first and start again afte
 			if err != nil {
 				return err
 			}
-			if err := awaitSetup(cmd.Context(), w, m, "", nil, cmd.ErrOrStderr()); err != nil {
+			if err := w.AwaitSetup(cmd.Context(), m, "", nil, cmd.ErrOrStderr()); err != nil {
 				return err
 			}
-			resume, err := quiesce(cmd.Context(), w, m, l.Number)
+			resume, err := w.Quiesce(cmd.Context(), m, l.Number)
 			if err != nil {
 				return err
 			}
 			restored, err := m.Data().Restore(cmd.Context(), m.ProviderLane(l), args[0])
 			if err == nil {
-				err = runRestoreHooks(cmd.Context(), w, m, w.Broker(), l)
+				err = w.RunRestoreHooks(cmd.Context(), m, w.Broker(), l)
 			}
 			if rerr := resume(); rerr != nil && err == nil {
 				err = rerr

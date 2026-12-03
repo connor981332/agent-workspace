@@ -89,7 +89,7 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 			// A server needs what its project's setup makes, and a held seat should not wait for it.
 			for _, full := range r.Servers {
 				project, _, _ := strings.Cut(full, ".")
-				if err := awaitSetup(cmd.Context(), w, m, project, nil, cmd.ErrOrStderr()); err != nil {
+				if err := w.AwaitSetup(cmd.Context(), m, project, nil, cmd.ErrOrStderr()); err != nil {
 					return err
 				}
 			}

@@ -2,20 +2,14 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"io"
-	"os"
 	"os/signal"
 	"slices"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
-	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
-	"github.com/connor981332/agent-workspace/internal/platform"
-	"github.com/connor981332/agent-workspace/internal/runners"
-	"github.com/connor981332/agent-workspace/internal/state"
 )
 
 // teamCommandNamed finds a team command, for a first argument aw itself does not know. A workspace
@@ -44,49 +38,11 @@ func runTeamCommand(name string, c *config.Command, args []string, stdout, stder
 		return ExitError, err
 	}
 	defer w.Close()
-	m, b := w.Lanes(), w.Broker()
-	h, err := holder(w, m)
+	h, err := holder(w, w.Lanes())
 	if err != nil {
 		return ExitError, err
 	}
-	if h.PID = os.Getpid(); h.PID > 0 {
-		if h.Start, err = platform.ProcessIdentity(h.PID); err != nil {
-			return ExitError, err
-		}
-	}
-	if err := awaitSetup(ctx, w, m, c.Project, c.After, stderr); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return 130, nil
-		}
-		return ExitError, err
-	}
-	if len(c.Needs) > 0 {
-		release, err := w.HoldSeats(ctx, m, b, h, c.Needs, stderr)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return 130, nil
-			}
-			return ExitError, err
-		}
-		defer release()
-	}
-	where, err := m.Locate(c.Project)
-	if err != nil {
-		return ExitError, err
-	}
-	leases, err := state.Leases(w.Store.DB())
-	if err != nil {
-		return ExitError, err
-	}
-	env := append(where.Env, app.SeatEnv(w.Cfg, b.Resources(), leases, h.Lane)...)
-	argv := append([]string{"sh", "-c", c.Run + ` "$@"`, name}, args...)
-	var d *runners.Devcontainer
-	if w.Cfg.Projects[c.Project] != nil && w.Cfg.Projects[c.Project].Runner == "devcontainer" {
-		if d, err = w.Devcontainer(c.Project); err != nil {
-			return ExitError, err
-		}
-	}
-	code, err := app.RunProject(ctx, d, where.Dir, env, argv)
+	code, err := w.RunTeamCommand(ctx, h, name, c, args, stderr)
 	if err != nil {
 		return ExitError, err
 	}

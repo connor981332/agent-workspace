@@ -139,7 +139,7 @@ var ratchets = []ratchet{
 		why:  "a message and its fix are a problem.Problem, not text joined by an arrow (plans/architecture.md, phase 1)",
 		find: stringLiterals(func(s string) bool { return strings.Contains(s, " → ") }),
 		table: map[string]int{
-			"internal/cli": 126, "internal/lanes": 91, "internal/runners": 39,
+			"internal/cli": 120, "internal/lanes": 91, "internal/runners": 39,
 			"internal/providers": 24, "internal/harness": 15, "internal/app": 9,
 			"internal/mux": 8, "internal/launcher": 6, "internal/broker": 5,
 			"internal/workspace": 4, "internal/modules": 3, "internal/config": 2,

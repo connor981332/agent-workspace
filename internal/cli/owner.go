@@ -224,7 +224,7 @@ session there.`,
 			}); err != nil {
 				return err
 			}
-			startSetup(cmd.ErrOrStderr(), w, c)
+			w.StartSetup(cmd.ErrOrStderr(), c)
 			fmt.Fprintf(out, "Moved the work to lane %s %s, on %s.\n", c.Dir, ui.Clean(c.Lane.Name), branch)
 			printNotes(cmd.ErrOrStderr(), c.Notes)
 			if sessions > 0 {

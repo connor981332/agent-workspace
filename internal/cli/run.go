@@ -51,7 +51,7 @@ runs the project's [projects.<p>] run.`,
 			}
 			m := w.Lanes()
 			// Before Locate: the env file it reads is what prepare writes.
-			if err := awaitSetup(cmd.Context(), w, m, args[0], nil, cmd.ErrOrStderr()); err != nil {
+			if err := w.AwaitSetup(cmd.Context(), m, args[0], nil, cmd.ErrOrStderr()); err != nil {
 				w.Close()
 				return err
 			}
@@ -166,7 +166,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 		shellEnv = laneShellEnv(m, c.Lane.Number) // before the state closes
 	}
 	t.Mark("claim")
-	startSetup(cmd.ErrOrStderr(), w, c)
+	w.StartSetup(cmd.ErrOrStderr(), c)
 	t.Mark("setup")
 	w.Close()
 	t.Mark("close")
