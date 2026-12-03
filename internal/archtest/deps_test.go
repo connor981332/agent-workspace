@@ -18,7 +18,7 @@ const module = "github.com/connor981332/agent-workspace"
 var leaves = []string{
 	"internal/config", "internal/state", "internal/workspace", "internal/gitx", "internal/gitx/run",
 	"internal/extproto", "internal/platform", "internal/ui", "internal/timing", "internal/problem",
-	"internal/harness/descriptor", "internal/subprocess",
+	"internal/harness/descriptor", "internal/subprocess", "internal/sessions",
 }
 
 // The hot path (rule 3). Subpackages are included, except the ones in hotPathExcluded, which exist

@@ -176,6 +176,27 @@ var hardRules = []hardRule{
 		find:    runnerComparisons,
 	},
 	{
+		name:    "a session's liveness decided by hand",
+		why:     "sessions.Running, Gone and LivePair are the one rule for whether a session is running (plans/architecture.md, phase 4)",
+		allowed: []string{"internal/sessions", "internal/state"},
+		find:    livenessChecks,
+	},
+	{
+		name:    "SQL written by hand",
+		why:     "state owns the schema: every query and write goes through a typed function there (plans/architecture.md, phase 4)",
+		allowed: []string{"internal/state"},
+		find:    sqlCalls,
+	},
+	{
+		name:    "a session's identity read or written by hand",
+		why:     "sessions reads and writes AW_SESSION and AW_SESSION_PID, so that identity is worked out once; ui reads AW_SESSION only to tell an agent from a person, and may not depend on state (plans/architecture.md, phase 4)",
+		allowed: []string{"internal/sessions", "internal/ui"},
+		find: stringLiterals(func(v string) bool {
+			v = strings.TrimSuffix(v, "=")
+			return v == "AW_SESSION" || v == "AW_SESSION_PID"
+		}),
+	},
+	{
 		name:    "text cut at the arrow",
 		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
 		allowed: []string{"internal/problem"},
@@ -191,7 +212,7 @@ var ratchets = []ratchet{
 		why:  "a message and its fix are a problem.Problem, not text joined by an arrow (plans/architecture.md, phase 1)",
 		find: stringLiterals(func(s string) bool { return strings.Contains(s, " → ") }),
 		table: map[string]int{
-			"internal/cli": 100, "internal/lanes": 91, "internal/runners": 35,
+			"internal/cli": 94, "internal/lanes": 91, "internal/runners": 35,
 			"internal/providers": 19, "internal/harness": 15, "internal/app": 9,
 			"internal/mux": 7, "internal/launcher": 6, "internal/broker": 5,
 			"internal/workspace": 4, "internal/modules": 3, "internal/config": 2,
@@ -466,4 +487,48 @@ func TestExecAllowedExists(t *testing.T) {
 			t.Errorf("%s no longer starts a process with os/exec: remove it from execAllowed", path)
 		}
 	}
+}
+
+// livenessChecks finds comparisons with state.SessionActive, and x.Alive() with no arguments, the
+// method of a state.Session.
+func livenessChecks(s sourceFile) []token.Pos {
+	var out []token.Pos
+	ast.Inspect(s.file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.BinaryExpr:
+			if n.Op == token.EQL || n.Op == token.NEQ {
+				for _, e := range []ast.Expr{n.X, n.Y} {
+					if se, ok := e.(*ast.SelectorExpr); ok && se.Sel.Name == "SessionActive" {
+						if id, ok := se.X.(*ast.Ident); ok && id.Name == "state" {
+							out = append(out, n.Pos())
+						}
+					}
+				}
+			}
+		case *ast.CallExpr:
+			if se, ok := n.Fun.(*ast.SelectorExpr); ok && se.Sel.Name == "Alive" && len(n.Args) == 0 {
+				out = append(out, n.Pos())
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// sqlCalls finds Exec, Query and QueryRow calls, and their Context forms, whose first argument
+// after any context is a string literal.
+func sqlCalls(s sourceFile) []token.Pos {
+	methods := map[string]int{"Exec": 0, "Query": 0, "QueryRow": 0, "ExecContext": 1, "QueryContext": 1, "QueryRowContext": 1}
+	return calls(func(c *ast.CallExpr) bool {
+		se, ok := c.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		i, ok := methods[se.Sel.Name]
+		if !ok || len(c.Args) <= i {
+			return false
+		}
+		lit, ok := c.Args[i].(*ast.BasicLit)
+		return ok && lit.Kind == token.STRING
+	})(s)
 }

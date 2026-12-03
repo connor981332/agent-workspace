@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -119,8 +120,8 @@ func (m *Manager) Discard(ctx context.Context, l state.Lane, now time.Time, forc
 // FinishOptions are aw finish's arguments.
 type FinishOptions struct {
 	Summary string
-	Plan    string   // a file inside the lane
-	Who     Identity // the session finishing, which then releases the lane
+	Plan    string            // a file inside the lane
+	Who     sessions.Identity // the session finishing, which then releases the lane
 }
 
 // Finished is what aw finish recorded.
@@ -243,8 +244,8 @@ func (m *Manager) Finish(ctx context.Context, l state.Lane, o FinishOptions) (*F
 }
 
 // release ends who's hold on lane l, if it has one, and says whether it did.
-func (m *Manager) release(ctx context.Context, who Identity, l state.Lane) (bool, error) {
-	if !who.known() {
+func (m *Manager) release(ctx context.Context, who sessions.Identity, l state.Lane) (bool, error) {
+	if !who.Known() {
 		return false, nil
 	}
 	done := false

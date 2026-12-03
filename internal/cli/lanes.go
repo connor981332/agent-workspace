@@ -13,6 +13,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/lanes"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
@@ -420,7 +421,7 @@ work, is not on the lane's branch, or changes while it runs.`,
 			if err != nil {
 				return err
 			}
-			if o.Who, err = sessionIdentity("", ""); err != nil {
+			if o.Who, err = sessions.Identify(os.Getenv, "", ""); err != nil {
 				return err
 			}
 			f, err := m.Finish(cmd.Context(), l, o)
@@ -457,7 +458,7 @@ work, is not on the lane's branch, or changes while it runs.`,
 }
 
 // releasedLine says where a session is after it released its lane.
-func releasedLine(w *app.App, who lanes.Identity) string {
+func releasedLine(w *app.App, who sessions.Identity) string {
 	rec, err := state.SessionByHarnessID(w.Store.DB(), who.Harness, who.Session)
 	if err == nil && rec.Home == state.HomeLane {
 		return "This session no longer holds the lane. It started there, so it may still edit it; the lane will show that it changed since its handoff."
@@ -477,7 +478,7 @@ aw finish does the same after writing a handoff, which is what a reviewer needs;
 leaving without one. Attaching again for the same work takes the lane back.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, args []string) error {
-			who, err := sessionIdentity("", "")
+			who, err := sessions.Identify(os.Getenv, "", "")
 			if err != nil {
 				return err
 			}

@@ -20,6 +20,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/platform"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -62,20 +63,11 @@ func New(d Deps) *Manager {
 	return &Manager{WS: d.WS, Cfg: d.Cfg, Store: d.Store, Seats: d.Seats, Progress: d.Progress}
 }
 
-// Identity is the session asking, when it is known.
-type Identity struct {
-	Harness string
-	Session string
-	PID     int
-}
-
-func (id Identity) known() bool { return id.Harness != "" && id.Session != "" }
-
 // ClaimRequest is aw attach or aw new.
 type ClaimRequest struct {
 	Purpose string
 	Branch  string // an existing branch to start on (--branch), instead of a new one
-	Who     Identity
+	Who     sessions.Identity
 	// StartsInLane says the session is launched in the lane (aw new), which is then its home: it
 	// keeps the lane's scope after releasing it (docs/spec/sessions.md).
 	StartsInLane bool
@@ -154,7 +146,7 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 	if err := m.checkProjects(req.Projects); err != nil {
 		return nil, fmt.Errorf("no lane was created: %w", err)
 	}
-	if req.Who.known() {
+	if req.Who.Known() {
 		c, err := m.existing(ctx, req.Who, purpose)
 		if err == nil && c != nil && len(req.Projects) > 0 {
 			// Attaching again with --projects checks them out in the lane it already has.
@@ -192,7 +184,7 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 	var lane state.Lane
 	var fromPool, reused bool
 	err = m.Store.Write(ctx, func(tx *sql.Tx) error {
-		if req.Who.known() {
+		if req.Who.Known() {
 			s, err := state.SessionByHarnessID(tx, req.Who.Harness, req.Who.Session)
 			if err == nil && s.Lane > 0 && s.State != state.SessionEnded {
 				if l, err := state.LaneByNumber(tx, s.Lane); err == nil && keepsLane(s, l, purpose) {
@@ -328,7 +320,7 @@ func (e ErrPairAttach) Error() string {
 
 // existing returns the lane the session already has, waiting while another call builds it, and
 // makes the session hold it again.
-func (m *Manager) existing(ctx context.Context, who Identity, purpose string) (*Claimed, error) {
+func (m *Manager) existing(ctx context.Context, who sessions.Identity, purpose string) (*Claimed, error) {
 	s, err := state.SessionByHarnessID(m.Store.DB(), who.Harness, who.Session)
 	if errors.Is(err, state.ErrNotFound) {
 		return nil, nil
@@ -336,7 +328,7 @@ func (m *Manager) existing(ctx context.Context, who Identity, purpose string) (*
 	if err != nil {
 		return nil, err
 	}
-	if s.Pair && s.State == state.SessionActive && s.Alive() {
+	if sessions.LivePair(s) {
 		return nil, ErrPairAttach{purpose}
 	}
 	if s.Lane == 0 || s.State == state.SessionEnded {
@@ -398,8 +390,8 @@ func (m *Manager) waitBuilt(ctx context.Context, n int, reused bool) (*Claimed, 
 }
 
 // attach records the session as attached to the lane.
-func (m *Manager) attach(tx *sql.Tx, who Identity, lane state.Lane, purpose string, home bool) error {
-	if !who.known() {
+func (m *Manager) attach(tx *sql.Tx, who sessions.Identity, lane state.Lane, purpose string, home bool) error {
+	if !who.Known() {
 		return nil
 	}
 	now := state.Now()
@@ -832,7 +824,7 @@ func linkSecrets(ctx context.Context, p repoPlan) error {
 // rollback undoes a failed build. Everything it removes was made moments ago by this claim, so a new
 // worktree is forced out whatever a failed step left in it, and a new branch still points at its
 // start. What never got as far as existing is skipped.
-func (m *Manager) rollback(ctx context.Context, lane state.Lane, made []state.LaneRepo, fromPool bool, who Identity) error {
+func (m *Manager) rollback(ctx context.Context, lane state.Lane, made []state.LaneRepo, fromPool bool, who sessions.Identity) error {
 	var errs []string
 	if !fromPool {
 		for i := len(made) - 1; i >= 0; i-- {
@@ -883,8 +875,8 @@ func (m *Manager) rollback(ctx context.Context, lane state.Lane, made []state.La
 		return errors.New(strings.Join(errs, "; "))
 	}
 	return m.Store.Write(ctx, func(tx *sql.Tx) error {
-		if who.known() {
-			if _, err := tx.Exec(`UPDATE sessions SET lane = NULL, lane_generation = NULL WHERE harness = ? AND harness_session = ?`, who.Harness, who.Session); err != nil {
+		if who.Known() {
+			if err := state.DetachSession(tx, who.Harness, who.Session); err != nil {
 				return err
 			}
 		}

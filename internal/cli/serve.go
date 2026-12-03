@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -14,6 +15,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/lanes"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -26,9 +28,9 @@ func (e *queuedError) Error() string { return e.message }
 
 // pairSession reports whether this process belongs to a live pair session.
 func pairSession(w *app.App) bool {
-	ids, _ := issuedIdentities()
+	ids, _ := sessions.IssuedBy(os.Getenv)
 	for _, id := range ids {
-		if rec, err := state.SessionByHarnessID(w.Store.DB(), id.harness, id.id); err == nil && rec.Pair && rec.State == state.SessionActive && rec.Alive() {
+		if rec, err := state.SessionByHarnessID(w.Store.DB(), id.Harness, id.ID); err == nil && sessions.LivePair(rec) {
 			return true
 		}
 	}
@@ -93,8 +95,8 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 				}
 			}
 			if r.Kind == "token" && h.Lane > 0 {
-				if ids, _ := issuedIdentities(); len(ids) == 1 {
-					if rec, err := state.SessionByHarnessID(w.Store.DB(), ids[0].harness, ids[0].id); err == nil {
+				if ids, _ := sessions.IssuedBy(os.Getenv); len(ids) == 1 {
+					if rec, err := state.SessionByHarnessID(w.Store.DB(), ids[0].Harness, ids[0].ID); err == nil {
 						h.PID, h.Start = rec.PID, rec.PIDStart
 					}
 				}

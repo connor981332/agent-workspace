@@ -6,93 +6,20 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
-	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
-
-type issued struct{ harness, id, source string }
-
-// issuedIdentities are the sessions the environment says this is: AW_SESSION if aw new set it, else
-// whichever harnesses have set their variable.
-func issuedIdentities() ([]issued, error) {
-	if env := os.Getenv("AW_SESSION"); env != "" {
-		h, id, ok := strings.Cut(env, ":")
-		if !ok || h == "" || id == "" {
-			return nil, fmt.Errorf("AW_SESSION is %q, not <harness>:<session id> → unset it, or start the session with aw new", env)
-		}
-		// AW_SESSION holds the name aw new made up, until the harness says its own. A hook has replaced
-		// that name in the record by now, and /clear gives a new ID, so the harness's is the true one.
-		if neverIdentified(state.Session{HarnessSession: id}) {
-			for _, e := range descriptor.All() {
-				if real := os.Getenv(e.SessionEnv); e.Name == h && real != "" {
-					return []issued{{h, real, e.SessionEnv}}, nil
-				}
-			}
-		}
-		return []issued{{h, id, "AW_SESSION"}}, nil
-	}
-	var found []issued
-	for _, e := range descriptor.All() {
-		if id := os.Getenv(e.SessionEnv); id != "" {
-			found = append(found, issued{e.Name, id, e.SessionEnv})
-		}
-	}
-	return found, nil
-}
-
-// sessionIdentity reads who is asking, from what the harness (or aw new, through AW_SESSION) put in
-// the environment. --harness chooses among several; --harness and --session are checked against
-// the environment, because an identity the harness did not issue could claim another session's lane.
-func sessionIdentity(harness, session string) (lanes.Identity, error) {
-	if session != "" && harness == "" {
-		return lanes.Identity{}, fmt.Errorf("--harness and --session go together → pass both, or neither")
-	}
-	found, err := issuedIdentities()
-	if err != nil {
-		return lanes.Identity{}, err
-	}
-	if harness != "" {
-		found = slices.DeleteFunc(found, func(i issued) bool { return i.harness != harness })
-		if len(found) == 0 {
-			return lanes.Identity{}, fmt.Errorf("this is not running inside a %s session that aw can verify, so it is refused → run aw attach from the harness, without --harness or --session", harness)
-		}
-	}
-	switch len(found) {
-	case 0:
-		return lanes.Identity{}, nil // a person at a terminal: no session to record
-	case 1:
-	default:
-		return lanes.Identity{}, fmt.Errorf("several harnesses' session IDs are set (%s, %s) → choose with --harness", found[0].harness, found[1].harness)
-	}
-	if session != "" && session != found[0].id {
-		return lanes.Identity{}, fmt.Errorf("--session %q is not the session %s says this is, so it is refused → run aw attach without --session", session, found[0].source)
-	}
-	who := lanes.Identity{Harness: found[0].harness, Session: found[0].id}
-	if pid, err := strconv.Atoi(os.Getenv("AW_SESSION_PID")); err == nil && pid > 0 {
-		if !app.Running(pid) {
-			return lanes.Identity{}, fmt.Errorf("AW_SESSION_PID is %d, which is not a running process, so this session cannot be verified → start the session again", pid)
-		}
-		who.PID = pid
-	} else {
-		// A harness's sandbox may hide it; then the session's first hook records it.
-		who.PID = app.HarnessAncestor(os.Getpid(), who.Harness)
-	}
-	return who, nil
-}
 
 func newAttachCmd() *cobra.Command {
 	var asJSON, wait bool
@@ -115,7 +42,7 @@ attach waits too, printing each step as it starts, and ends with the result: on 
 end of the step's log and the command that retries it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
-			who, err := sessionIdentity(harness, session)
+			who, err := sessions.Identify(os.Getenv, harness, session)
 			if err != nil {
 				return err
 			}
@@ -127,7 +54,7 @@ end of the step's log and the command that retries it.`,
 			defer w.Close()
 			t.Mark("open")
 			m := w.Lanes()
-			if err := checkRole(w.Cfg, role, who != lanes.Identity{}); err != nil {
+			if err := checkRole(w.Cfg, role, who != sessions.Identity{}); err != nil {
 				return err
 			}
 			c, err := m.Claim(cmd.Context(), lanes.ClaimRequest{Purpose: args[0], Branch: branch, Who: who, Projects: projects})
@@ -157,7 +84,7 @@ end of the step's log and the command that retries it.`,
 				st := c.Lane.State
 				if st == state.LaneClaimed {
 					st = lanes.Idle // a person's claim: no session holds it
-					if who != (lanes.Identity{}) {
+					if who != (sessions.Identity{}) {
 						st = lanes.Working
 					}
 				}

@@ -888,7 +888,7 @@ func (m *Manager) recycle(ctx context.Context, d *Decision) error {
 		if err := state.UpdateLane(tx, l); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE sessions SET lane = NULL WHERE lane = ?`, l.Number); err != nil {
+		if err := state.DetachLaneSessions(tx, l.Number); err != nil {
 			return err
 		}
 		return state.SetLaneRepos(tx, l.Number, repos)
@@ -1001,10 +1001,10 @@ func (m *Manager) destroy(ctx context.Context, l state.Lane, stored []state.Lane
 		os.RemoveAll(root) // a lane root that is not a worktree: links and copies
 	}
 	if err := m.Store.Write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE sessions SET lane = NULL WHERE lane = ?`, l.Number); err != nil {
+		if err := state.DetachLaneSessions(tx, l.Number); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM lane_data WHERE lane = ?`, l.Number); err != nil {
+		if err := state.ForgetAllLaneData(tx, l.Number); err != nil {
 			return err
 		}
 		if err := state.ForgetSetup(tx, l.Number); err != nil {
