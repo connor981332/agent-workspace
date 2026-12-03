@@ -1,29 +1,17 @@
 package cli
 
 import (
-	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
-	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/connor981332/agent-workspace/internal/config"
-	"github.com/connor981332/agent-workspace/internal/forge"
-	gitrun "github.com/connor981332/agent-workspace/internal/gitx/run"
-	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/policy"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
-	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
 // delegatedHere reports whether a maintenance delegation covers this owner-only command, for a
@@ -130,31 +118,6 @@ func run2(f func(cmd *cobra.Command) error) func(*cobra.Command, []string) error
 	return run(func(cmd *cobra.Command, _ []string) error { return f(cmd) })
 }
 
-// ownerRepos are the owner checkout's repositories: the workspace, then the projects it has.
-func ownerRepos(ws *workspace.Workspace, c *config.Config) []string {
-	out := []string{ws.Owner}
-	names := make([]string, 0, len(c.Projects))
-	for name := range c.Projects {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		if d := c.Projects[name].Directory; d != "." {
-			out = append(out, filepath.Join(ws.Owner, d))
-		}
-	}
-	return out
-}
-
-// notLanes is a pathspec for a repository's own files: the lanes aw keeps in it are not its work,
-// and a project need not ignore them.
-var notLanes = []string{".", ":(exclude).worktrees"}
-
-func gitDirty(ctx context.Context, dir string) (bool, error) {
-	out, err := gitrun.In(dir).Run(ctx, append([]string{"status", "--porcelain", "--"}, notLanes...)...)
-	return strings.TrimSpace(out) != "", err
-}
-
 func newMoveToLaneCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   `move-to-lane "<purpose>"`,
@@ -173,55 +136,8 @@ session there.`,
 				return fmt.Errorf("aw move-to-lane moves the owner checkout's work, and this is a lane → run it in %s", ui.Clean(w.WS.Owner))
 			}
 			ctx, out := cmd.Context(), cmd.OutOrStdout()
-			name := lanes.Name(args[0])
-			branch := w.Cfg.Lanes.BranchPrefix + name
-			var moved []string
-			for _, dir := range ownerRepos(w.WS, w.Cfg) {
-				if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-					continue
-				}
-				dirty, err := gitDirty(ctx, dir)
-				if err != nil {
-					return err
-				}
-				if !dirty {
-					continue
-				}
-				g := gitrun.In(dir)
-				original, err := g.Run(ctx, "rev-parse", "--abbrev-ref", "HEAD")
-				if err != nil {
-					return err
-				}
-				original = strings.TrimSpace(original)
-				if original == "HEAD" {
-					return fmt.Errorf("%s is on a detached HEAD → run aw try --back, or switch to a branch", ui.Clean(dir))
-				}
-				for _, step := range [][]string{
-					{"switch", "-c", branch},
-					append([]string{"add", "-A", "--"}, notLanes...),
-					{"commit", "-m", args[0]},
-					{"switch", original},
-				} {
-					if _, err := g.Run(ctx, step...); err != nil {
-						return fmt.Errorf("moving the work in %s: git %s: %w → nothing else was moved; look at the branch %s there", ui.Clean(dir), step[0], err, branch)
-					}
-				}
-				moved = append(moved, dir)
-			}
-			if len(moved) == 0 {
-				return fmt.Errorf("the owner checkout has no uncommitted work to move → aw new starts a lane for new work")
-			}
-			m := w.Lanes()
-			c, err := m.Claim(ctx, lanes.ClaimRequest{Purpose: args[0], Branch: branch})
+			c, branch, sessions, err := w.MoveToLane(ctx, args[0])
 			if err != nil {
-				return fmt.Errorf("the work is committed on %s, but the lane could not be claimed: %w → run aw new with --branch %s", branch, err, branch)
-			}
-			var sessions int64
-			if err := w.Store.Write(ctx, func(tx *sql.Tx) error {
-				var err error
-				sessions, err = state.MovePairSession(tx, c.Lane.Number, c.Lane.Generation)
-				return err
-			}); err != nil {
 				return err
 			}
 			w.StartSetup(cmd.ErrOrStderr(), c)
@@ -233,100 +149,6 @@ session there.`,
 			return nil
 		}),
 	}
-}
-
-const (
-	tryKey      = "try"
-	tryAsideKey = "try-aside"
-)
-
-// asideFile is one of aw's own uncommitted files, kept safe while the owner checkout tries a lane.
-type asideFile struct {
-	Dir     string `json:"dir"`
-	Path    string `json:"path"`
-	Tracked bool   `json:"tracked"`
-}
-
-// splitForTry sorts what is uncommitted in a repository into aw's own workspace files, which aw try
-// can keep safe, and everything else, which is someone's work. target is the commit being tried: an
-// untracked file it does not have stays where it is, so aw itself is still there to run --back.
-func splitForTry(ctx context.Context, dir, target string, isRoot bool) (aside []asideFile, work []string, err error) {
-	g := gitrun.In(dir)
-	out, err := g.Run(ctx, append([]string{"status", "--porcelain=v1", "-uall", "-z", "--"}, notLanes...)...)
-	if err != nil {
-		return nil, nil, err
-	}
-	tree, err := g.Run(ctx, "ls-tree", "-r", "-z", "--name-only", target)
-	if err != nil {
-		return nil, nil, err
-	}
-	inTarget := strings.Split(tree, "\x00")
-	entries := strings.Split(out, "\x00")
-	for i := 0; i < len(entries); i++ {
-		e := entries[i]
-		if len(e) < 4 {
-			continue
-		}
-		code, path := e[:2], e[3:]
-		if strings.ContainsAny(code, "RC") {
-			i++ // a rename has its old name in the next field
-		}
-		switch {
-		case isRoot && lanes.IsWorkspaceFile(path) && code == "??":
-			if slices.Contains(inTarget, path) {
-				aside = append(aside, asideFile{Dir: dir, Path: path})
-			}
-		case isRoot && lanes.IsWorkspaceFile(path) && (code == " M" || code == "M " || code == "MM"):
-			aside = append(aside, asideFile{Dir: dir, Path: path, Tracked: true})
-		default:
-			work = append(work, path)
-		}
-	}
-	return aside, work, nil
-}
-
-func (a asideFile) stored(store string) string {
-	return filepath.Join(store, "try-aside", url.PathEscape(a.Dir), filepath.FromSlash(a.Path))
-}
-
-// setAside moves a file to the state directory, and leaves a tracked one as its commit has it.
-func setAside(ctx context.Context, a asideFile, store string) error {
-	to := a.stored(store)
-	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-		return err
-	}
-	if err := os.Rename(filepath.Join(a.Dir, filepath.FromSlash(a.Path)), to); err != nil {
-		return err
-	}
-	if a.Tracked {
-		_, err := gitrun.In(a.Dir).Run(ctx, "restore", "--source=HEAD", "--staged", "--worktree", "--", a.Path)
-		return err
-	}
-	return nil
-}
-
-// restoreAside puts the files back. One already restored is skipped, so it can be run again.
-func restoreAside(saved, store string) error {
-	var files []asideFile
-	if saved == "" {
-		return nil
-	}
-	if err := json.Unmarshal([]byte(saved), &files); err != nil {
-		return err
-	}
-	for _, a := range files {
-		from, to := a.stored(store), filepath.Join(a.Dir, filepath.FromSlash(a.Path))
-		if _, err := os.Lstat(from); err != nil {
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-			return err
-		}
-		if err := os.Rename(from, to); err != nil {
-			return err
-		}
-	}
-	return os.RemoveAll(filepath.Join(store, "try-aside"))
 }
 
 func newTryCmd() *cobra.Command {
@@ -349,28 +171,12 @@ it was on, and puts those files back.`,
 				return fmt.Errorf("aw try changes the owner checkout, and this is a lane → run it in %s", ui.Clean(w.WS.Owner))
 			}
 			ctx, out := cmd.Context(), cmd.OutOrStdout()
-			saved, _ := w.Store.Meta(tryKey)
+			saved := w.Trying()
 			if back {
 				if saved == "" {
 					return fmt.Errorf("the owner checkout is not trying a lane")
 				}
-				places := map[string]string{}
-				if err := json.Unmarshal([]byte(saved), &places); err != nil {
-					return err
-				}
-				for dir, branch := range places {
-					if _, err := gitrun.In(dir).Run(ctx, "switch", branch); err != nil {
-						return fmt.Errorf("returning %s to %s: %w → commit or stash what changed there, then run this again", ui.Clean(dir), branch, err)
-					}
-				}
-				asideSaved, _ := w.Store.Meta(tryAsideKey)
-				if err := restoreAside(asideSaved, filepath.Dir(w.Store.Path())); err != nil {
-					return fmt.Errorf("putting aw's setup files back: %w → run aw try --back again", err)
-				}
-				if err := w.Store.SetMeta(ctx, tryAsideKey, ""); err != nil {
-					return err
-				}
-				if err := w.Store.SetMeta(ctx, tryKey, ""); err != nil {
+				if err := w.TryBack(ctx, saved); err != nil {
 					return err
 				}
 				fmt.Fprintln(out, "Back on your branches.")
@@ -382,74 +188,12 @@ it was on, and puts those files back.`,
 			if saved != "" {
 				return fmt.Errorf("the owner checkout is already trying a lane → run aw try --back first")
 			}
-			if err := lanes.CheckName(args[0]); err != nil {
-				return err
-			}
-			l, err := state.LaneByName(w.Store.DB(), args[0])
-			if err != nil {
-				return fmt.Errorf("there is no lane named %s → aw shows the lanes", args[0])
-			}
-			repos, err := state.LaneRepos(w.Store.DB(), l.Number)
+			l, aside, err := w.Try(ctx, args[0])
 			if err != nil {
 				return err
 			}
-			heads, places := map[string]string{}, map[string]string{}
-			var aside []asideFile
-			for _, r := range repos {
-				dir := w.WS.Owner
-				if r.Project != "" {
-					p := w.Cfg.Projects[r.Project]
-					if p == nil || p.Lanes == "shared" {
-						continue
-					}
-					dir = filepath.Join(w.WS.Owner, p.Directory)
-				}
-				head, err := gitrun.In(r.Path).Run(ctx, "rev-parse", "HEAD")
-				if err != nil {
-					return err
-				}
-				mine, work, err := splitForTry(ctx, dir, strings.TrimSpace(head), dir == w.WS.Owner)
-				if err != nil {
-					return err
-				}
-				if len(work) > 0 {
-					shown := work[:min(len(work), 5)]
-					return fmt.Errorf("%s has uncommitted work (%s), so aw try would disturb it; nothing was changed → commit it, or move it out of the way, then try again", ui.Clean(dir), ui.Clean(strings.Join(shown, ", ")))
-				}
-				aside = append(aside, mine...)
-				branch, err := gitrun.In(dir).Run(ctx, "rev-parse", "--abbrev-ref", "HEAD")
-				if err != nil {
-					return err
-				}
-				heads[dir], places[dir] = strings.TrimSpace(head), strings.TrimSpace(branch)
-			}
-			data, err := json.Marshal(places)
-			if err != nil {
-				return err
-			}
-			asideData, err := json.Marshal(aside)
-			if err != nil {
-				return err
-			}
-			// Recorded first, so that aw try --back can undo a try that stops partway.
-			if err := w.Store.SetMeta(ctx, tryAsideKey, string(asideData)); err != nil {
-				return err
-			}
-			if err := w.Store.SetMeta(ctx, tryKey, string(data)); err != nil {
-				return err
-			}
-			for _, a := range aside {
-				if err := setAside(ctx, a, filepath.Dir(w.Store.Path())); err != nil {
-					return fmt.Errorf("keeping %s safe: %w → run aw try --back", ui.Clean(a.Path), err)
-				}
-			}
-			for dir, head := range heads {
-				if _, err := gitrun.In(dir).Run(ctx, "switch", "--detach", head); err != nil {
-					return fmt.Errorf("checking out %s in %s: %w → run aw try --back", head, ui.Clean(dir), err)
-				}
-			}
-			if len(aside) > 0 {
-				fmt.Fprintf(out, "Kept %d of aw's uncommitted setup files safe. aw try --back puts them back.\n", len(aside))
+			if aside > 0 {
+				fmt.Fprintf(out, "Kept %d of aw's uncommitted setup files safe. aw try --back puts them back.\n", aside)
 			}
 			fmt.Fprintf(out, "The owner checkout is on lane %s's exact heads. aw try --back returns it.\n", ui.Clean(l.Name))
 			return nil
@@ -457,54 +201,6 @@ it was on, and puts those files back.`,
 	}
 	cmd.Flags().BoolVar(&back, "back", false, "return each repository to the branch it was on")
 	return cmd
-}
-
-// changeOrder puts a change set's projects producer before consumer (R69). "" is the workspace
-// repository, which goes last. A cycle is a configuration mistake.
-func changeOrder(c *config.Config, changed []string) ([]string, error) {
-	var out []string
-	state := map[string]int{}
-	var visit func(string) error
-	visit = func(name string) error {
-		switch state[name] {
-		case 1:
-			return fmt.Errorf("projects depend on each other through %s, so no merge order exists → fix depends_on in workspace.toml", name)
-		case 2:
-			return nil
-		}
-		state[name] = 1
-		if p := c.Projects[name]; p != nil {
-			deps := slices.Sorted(slices.Values(p.DependsOn))
-			for _, d := range deps {
-				if slices.Contains(changed, d) {
-					if err := visit(d); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		state[name] = 2
-		out = append(out, name)
-		return nil
-	}
-	sorted := slices.Sorted(slices.Values(changed))
-	for _, name := range sorted {
-		if name != "" {
-			if err := visit(name); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if slices.Contains(changed, "") {
-		out = append(out, "")
-	}
-	return out, nil
-}
-
-type openedChange struct {
-	Project string `json:"project"`
-	URL     string `json:"url"`
-	Order   int    `json:"order"`
 }
 
 func newChangesetCmd() *cobra.Command {
@@ -531,84 +227,9 @@ workspace.toml. This is outward-facing, so the publication policy applies.`,
 			if title == "" {
 				return &usageError{fmt.Errorf("--title is required")}
 			}
-			ctx := cmd.Context()
-			repos, err := state.LaneRepos(w.Store.DB(), n)
+			opened, err := w.Changeset(cmd.Context(), n, title)
 			if err != nil {
 				return err
-			}
-			byProject := map[string]state.LaneRepo{}
-			var changed []string
-			for _, r := range repos {
-				count, err := gitrun.In(r.Path).Run(ctx, "rev-list", "--count", r.BaseSHA+"..HEAD")
-				if err != nil {
-					return err
-				}
-				if strings.TrimSpace(count) != "0" {
-					changed = append(changed, r.Project)
-					byProject[r.Project] = r
-				}
-			}
-			if len(changed) == 0 {
-				return fmt.Errorf("this lane has no commits to open a merge request for → commit your work first")
-			}
-			order, err := changeOrder(w.Cfg, changed)
-			if err != nil {
-				return err
-			}
-			label := func(p string) string {
-				if p == "" {
-					return "workspace"
-				}
-				return p
-			}
-			plan := make([]string, len(order))
-			for i, p := range order {
-				plan[i] = fmt.Sprintf("%d. %s", i+1, label(p))
-			}
-			body := func(links []string) string {
-				text := "Part of a change set. Merge in this order:\n\n" + strings.Join(plan, "\n")
-				if len(links) > 0 {
-					text += "\n\nThe change set:\n\n- " + strings.Join(links, "\n- ")
-				}
-				return text
-			}
-			type target struct {
-				client *forge.Client
-				id     forge.Identity
-				repo   state.LaneRepo
-			}
-			targets := make([]target, len(order))
-			for i, p := range order {
-				r := byProject[p]
-				raw, err := gitrun.In(r.Path).Line(ctx, "config", "--get", "remote.origin.url")
-				if err != nil {
-					return fmt.Errorf("%s has no origin remote: %w", label(p), err)
-				}
-				host, project, ok := forge.ParseRemote(raw)
-				client := forge.For(w.Cfg.Workspace.Forge, host, time.Now().Add(time.Minute))
-				if !ok || client == nil {
-					return fmt.Errorf("%s's remote is not on a forge aw knows → set [workspace] forge, or open the merge request by hand", label(p))
-				}
-				targets[i] = target{client, forge.Identity{Host: host, Project: project, Target: strings.TrimPrefix(r.BaseRef, "origin/")}, r}
-			}
-			var opened []openedChange
-			var links []string
-			for i, t := range targets {
-				if _, err := gitrun.In(t.repo.Path).Run(ctx, "push", "-u", "origin", t.repo.Branch); err != nil {
-					return fmt.Errorf("pushing %s: %w → what is already open stays open; fix this and open the rest by hand", label(order[i]), err)
-				}
-				url, err := t.client.Open(ctx, t.id, t.repo.Branch, title, body(nil))
-				if err != nil {
-					return err
-				}
-				opened = append(opened, openedChange{Project: label(order[i]), URL: url, Order: i + 1})
-				links = append(links, fmt.Sprintf("%s: %s", label(order[i]), url))
-			}
-			// Linked once every URL is known.
-			for i, t := range targets {
-				if err := t.client.Describe(ctx, t.id, opened[i].URL, t.repo.Branch, body(links)); err != nil {
-					return err
-				}
 			}
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), map[string]any{"changes": opened})

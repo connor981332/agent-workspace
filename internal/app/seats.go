@@ -322,3 +322,14 @@ func (w *App) HoldSeats(ctx context.Context, m *lanes.Manager, b *broker.Broker,
 		}
 	}
 }
+
+// Release gives up lane's seat, or place in line, on resource. It returns what stops the lane's
+// servers on the seat, to call once the store is closed, so that a slow stop holds no lock.
+func (w *App) Release(ctx context.Context, b *broker.Broker, lane int, resource string) (stop func(), err error) {
+	running, grace, err := b.Release(ctx, lane, resource)
+	return func() {
+		for _, p := range running {
+			procs.Stop(p, grace)
+		}
+	}, err
+}

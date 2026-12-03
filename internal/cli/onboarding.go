@@ -608,7 +608,7 @@ a workspace may do this for its own lane.`,
 			if err != nil {
 				return err
 			}
-			r := &rehearsal{exe: exe, owner: ws.Owner, projects: c.Projects, repos: ownerRepos(ws, c), progress: cmd.ErrOrStderr(), lanes: map[string]string{}}
+			r := &rehearsal{exe: exe, owner: ws.Owner, projects: c.Projects, repos: app.OwnerRepos(ws, c), progress: cmd.ErrOrStderr(), lanes: map[string]string{}}
 			out := cmd.OutOrStdout()
 			repos := r.repos
 			snapshot := func() []string { return ownerStatus(ctx, repos) }
@@ -745,7 +745,7 @@ func rehearseLane(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	realRepos := ownerRepos(m.WS, m.Cfg)
+	realRepos := app.OwnerRepos(m.WS, m.Cfg)
 	realBefore := ownerStatus(ctx, realRepos)
 	copied.Started = true
 	env := rehearsalEnv(exe, copied.Owner)
@@ -808,7 +808,7 @@ func destroyRehearsal(ctx context.Context, r *lanes.Rehearsal, out io.Writer) er
 func ownerStatus(ctx context.Context, repos []string) []string {
 	var out []string
 	for _, dir := range repos {
-		text, _ := gitrun.In(dir).Run(ctx, append([]string{"status", "--porcelain", "-uall", "--"}, notLanes...)...)
+		text, _ := gitrun.In(dir).Run(ctx, append([]string{"status", "--porcelain", "-uall", "--"}, app.NotLanes...)...)
 		for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
 			if line != "" {
 				out = append(out, filepath.Base(dir)+": "+line)
@@ -969,7 +969,7 @@ func (r *rehearsal) teardown(ctx context.Context, ws *workspace.Workspace, c *co
 				left = append(left, w)
 			}
 		}
-		for _, repo := range ownerRepos(ws, c) {
+		for _, repo := range app.OwnerRepos(ws, c) {
 			g := gitrun.In(repo)
 			if ok, _ := g.OK(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); ok {
 				g.Run(ctx, "branch", "-D", branch)

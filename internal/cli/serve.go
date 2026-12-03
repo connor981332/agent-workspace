@@ -14,7 +14,6 @@ import (
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/lanes"
-	"github.com/connor981332/agent-workspace/internal/procs"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -190,7 +189,7 @@ func newStopCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			stop, grace, err := b.Release(cmd.Context(), h.Lane, r.Name)
+			stop, err := w.Release(cmd.Context(), b, h.Lane, r.Name)
 			t.Mark("release")
 			w.Close()
 			t.Mark("close")
@@ -204,9 +203,7 @@ func newStopCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, p := range stop {
-				procs.Stop(p, grace)
-			}
+			stop()
 			fmt.Fprintf(cmd.OutOrStdout(), "Released %s.\n", r.Name)
 			return nil
 		}),
