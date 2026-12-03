@@ -668,7 +668,7 @@ func (m *Manager) buildRepos(ctx context.Context, lane state.Lane, plans []repoP
 		stopBeat := Beat(m.Progress, label(*p)+": still creating its worktree")
 		if _, err := os.Stat(p.path); err == nil && fromPool {
 			if p.rel == "." {
-				removeMaterialized(p.path) // a commit since may have them, and Git must not trip over the copies
+				removeMaterialized(ctx, p.path) // a commit since may have them, and Git must not trip over the copies
 			}
 			// A warm lane: its worktree is clean at the base; start the new branch there.
 			args := []string{"switch", "--quiet", "--no-track", "-c", p.branch, p.baseSHA}

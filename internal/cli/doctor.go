@@ -32,7 +32,7 @@ It only reads, so it is safe before setup and from any lane. It exits 1 if any c
 			if projects {
 				return doctorProjects(cmd, asJSON)
 			}
-			r := doctor.RunWith(cwd, frameworkVersion(), doctor.Options{Lanes: app.LaneChecks, Timings: timings, Prerequisites: prerequisites})
+			r := app.Doctor(cmd.Context(), cwd, frameworkVersion(), doctor.Options{Timings: timings, Prerequisites: prerequisites})
 			out := cmd.OutOrStdout()
 			if asJSON {
 				if err := writeJSON(out, r); err != nil {

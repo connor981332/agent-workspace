@@ -233,3 +233,58 @@ func TestClassification(t *testing.T) {
 		}
 	}
 }
+
+// cliForbidden are the packages that do work cli leaves to internal/app: cli parses flags, calls a
+// flow and renders its result (plans/architecture.md, phase 2).
+var cliForbidden = []string{
+	"os/exec", "internal/gitx/run", "internal/procs", "internal/runners", "internal/providers",
+	"internal/extproto", "internal/sandbox", "internal/compose", "internal/platform", "internal/mux",
+	"internal/harness/launch",
+}
+
+// cliComponents are the components cli still imports besides app and the leaves, and why. A new
+// one needs a reason here; one cli no longer imports must go.
+var cliComponents = map[string]string{
+	"internal/lanes":     "the lane, status and claim types it renders, and the Manager's read-only queries",
+	"internal/lifecycle": "setup's step states and the lazy-setup switch it reports on",
+	"internal/launcher":  "the pin's paths and the release lookups aw upgrade reports",
+	"internal/audit":     "the suggestions and changelog aw audit walks through with the human",
+	"internal/doctor":    "the report type and statuses it renders; app.Doctor runs the checks",
+	"internal/shell":     "quoting a path in a command it prints",
+	"internal/policy":    "which commands are owner-only, for refusing them outside the hook",
+	"internal/plans":     "aw plan's files, which are the command's own subject",
+	"internal/broker":    "the holder type and the not-held error it maps to output",
+	"internal/upgrade":   "the changelog entries aw upgrade shows",
+	"internal/modules":   "the module catalogue aw modules lists",
+	"internal/inspect":   "the preflight findings aw inspect renders",
+	"internal/harness":   "the list of harnesses, to validate a --session flag",
+}
+
+func TestCLIGoesThroughApp(t *testing.T) {
+	imported := map[string]bool{}
+	for _, p := range modulePackages(listPackages(t)) {
+		if rel(p.ImportPath) != "internal/cli" {
+			continue
+		}
+		for _, imp := range p.Imports {
+			to := rel(imp)
+			if to == "" {
+				to = imp
+			}
+			switch {
+			case slices.Contains(cliForbidden, to):
+				t.Errorf("internal/cli imports %s; the work it does belongs in a flow in internal/app (plans/architecture.md, phase 2)", to)
+			case strings.HasPrefix(to, "internal/") && to != "internal/app" && !under(to, leaves):
+				imported[to] = true
+				if cliComponents[to] == "" {
+					t.Errorf("internal/cli imports %s: call it through internal/app, or add it to cliComponents with the reason", to)
+				}
+			}
+		}
+	}
+	for c := range cliComponents {
+		if !imported[c] {
+			t.Errorf("internal/cli no longer imports %s: remove it from cliComponents", c)
+		}
+	}
+}

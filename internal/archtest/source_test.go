@@ -61,7 +61,7 @@ func moduleSource(t *testing.T) []sourceFile {
 					return nil
 				}
 				fset := token.NewFileSet()
-				f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+				f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution|parser.ParseComments)
 				if err != nil {
 					return err
 				}
@@ -88,6 +88,7 @@ type hardRule struct {
 	name    string
 	why     string
 	allowed []string // packages, with their subpackages, where the pattern may occur
+	in      []string // when set, the only packages the rule covers
 	find    finder
 }
 
@@ -124,6 +125,40 @@ var hardRules = []hardRule{
 		find:    calls(func(c *ast.CallExpr) bool { return isCall(c, "lanes", "New") }),
 	},
 	{
+		name:    "run.LogDir set",
+		why:     "app.Open sets where Git's failure logs go, once (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/app"},
+		find:    assignments("", "LogDir"),
+	},
+	{
+		name:    "os.Setenv",
+		why:     "a subprocess gets its environment passed to it; only cli's proxy to the pinned version marks the process itself (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/cli"},
+		find:    calls(func(c *ast.CallExpr) bool { return isCall(c, "os", "Setenv") }),
+	},
+	{
+		name:    "doctor run directly",
+		why:     "app.Doctor gives doctor the lane checks of a Manager wired as every other is (plans/architecture.md, phase 2)",
+		allowed: []string{"internal/app", "internal/doctor"},
+		find: calls(func(c *ast.CallExpr) bool {
+			return isCall(c, "doctor", "Run") || isCall(c, "doctor", "RunWith")
+		}),
+	},
+	{
+		name: "a subprocess started with os/exec",
+		why:  "doctor runs Git through gitx/run, which never prompts, bounds the time and keeps the failure's output (plans/architecture.md, phase 2)",
+		in:   []string{"internal/doctor"},
+		find: calls(func(c *ast.CallExpr) bool {
+			return isCall(c, "exec", "Command") || isCall(c, "exec", "CommandContext")
+		}),
+	},
+	{
+		name: "context.Background() without a comment saying why",
+		why:  "work takes the caller's context, so that a stop reaches it; where it must outlive a stop, context.WithoutCancel(ctx) or a comment says so (plans/architecture.md, decision 7)",
+		in:   []string{"internal/doctor", "internal/lifecycle", "internal/lanes", "internal/procs"},
+		find: uncommentedCalls("context", "Background"),
+	},
+	{
 		name:    "text cut at the arrow",
 		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
 		allowed: []string{"internal/problem"},
@@ -152,11 +187,15 @@ func TestHardRules(t *testing.T) {
 	files := moduleSource(t)
 	for _, r := range hardRules {
 		for _, s := range files {
-			if under(s.dir, r.allowed) {
+			if under(s.dir, r.allowed) || (r.in != nil && !under(s.dir, r.in)) {
 				continue
 			}
 			for _, p := range r.find(s) {
-				t.Errorf("%s: %s outside %s: %s", s.pos(p), r.name, strings.Join(r.allowed, ", "), r.why)
+				if r.allowed == nil {
+					t.Errorf("%s: %s in %s: %s", s.pos(p), r.name, strings.Join(r.in, ", "), r.why)
+				} else {
+					t.Errorf("%s: %s outside %s: %s", s.pos(p), r.name, strings.Join(r.allowed, ", "), r.why)
+				}
 			}
 		}
 	}
@@ -295,4 +334,23 @@ func isTypeName(e ast.Expr, pkg, typ string, local bool) bool {
 		return local && x.Name == typ
 	}
 	return false
+}
+
+// uncommentedCalls finds calls to pkg.name with no comment on their line or the line above.
+func uncommentedCalls(pkg, name string) finder {
+	return func(s sourceFile) []token.Pos {
+		commented := map[int]bool{}
+		for _, g := range s.file.Comments {
+			for _, c := range g.List {
+				commented[s.fset.Position(c.Pos()).Line] = true
+			}
+		}
+		var out []token.Pos
+		for _, p := range calls(func(c *ast.CallExpr) bool { return isCall(c, pkg, name) })(s) {
+			if line := s.fset.Position(p).Line; !commented[line] && !commented[line-1] {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
 }

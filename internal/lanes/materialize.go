@@ -215,7 +215,7 @@ func copyOne(src, dst string) (bool, error) {
 }
 
 // removeMaterialized deletes the copies still as aw wrote them, and the list.
-func removeMaterialized(worktree string) {
+func removeMaterialized(ctx context.Context, worktree string) {
 	unchanged := workspace.UnchangedMaterialized(worktree)
 	for _, rel := range unchanged {
 		os.Remove(filepath.Join(worktree, filepath.FromSlash(rel)))
@@ -224,8 +224,9 @@ func removeMaterialized(worktree string) {
 	if len(unchanged) == 0 {
 		return
 	}
-	// A copy that replaced a tracked file goes back to the commit's version.
-	g, ctx := run.In(worktree, noHooks...), context.Background()
+	// A copy that replaced a tracked file goes back to the commit's version. That finishes even when
+	// the command is stopped, so that no worktree is left half restored.
+	g, ctx := run.In(worktree, noHooks...), context.WithoutCancel(ctx)
 	tracked, _ := g.Run(ctx, append([]string{"ls-files", "-z", "--"}, unchanged...)...)
 	if files := strings.FieldsFunc(tracked, func(r rune) bool { return r == 0 }); len(files) > 0 {
 		g.Run(ctx, append([]string{"checkout", "-q", "--"}, files...)...)

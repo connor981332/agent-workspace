@@ -171,7 +171,7 @@ func finishUpgrade(cmd *cobra.Command, from string, eject, take []string) error 
 	if err != nil {
 		return err
 	}
-	report := doctor.RunWith(ws.Owner, to, doctor.Options{Lanes: app.LaneChecks})
+	report := app.Doctor(cmd.Context(), ws.Owner, to, doctor.Options{})
 	for _, check := range report.Checks {
 		if check.Status == doctor.Warn || check.Status == doctor.Fail {
 			fmt.Fprintf(errOut, "doctor: %s: %s\n", check.Name, ui.Clean(check.Message))

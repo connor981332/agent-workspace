@@ -109,15 +109,6 @@ func (w *App) ContainerFor(project string) (*runners.Devcontainer, error) {
 	return w.Devcontainer(project)
 }
 
-// setEnv puts values in this process's environment, for the docker client to read by name.
-func setEnv(env []string) {
-	for _, e := range env {
-		if k, v, ok := strings.Cut(e, "="); ok {
-			os.Setenv(k, v)
-		}
-	}
-}
-
 // RunProject runs a command in a project: on the host when d is nil, otherwise in its container, on
 // a terminal when there is one (a terminal carries signals itself), else through a keeper.
 func RunProject(ctx context.Context, d *runners.Devcontainer, dir string, env, argv []string) (int, error) {
@@ -134,8 +125,7 @@ func RunProject(ctx context.Context, d *runners.Devcontainer, dir string, env, a
 	if runners.Interactive() {
 		return runners.RunHost(dir, env, append(append([]string{"docker"}, d.ExecArgs(id, dir, env, "-it")...), argv...))
 	}
-	setEnv(env)
-	return procs.Keep(procs.KeepSpec{Exec: d.ExecArgs(id, dir, env, "-i"), Container: id, User: d.User, Argv: argv}, os.Stdin, os.Stdout, os.Stderr)
+	return procs.Keep(procs.KeepSpec{Exec: d.ExecArgs(id, dir, env, "-i"), Container: id, User: d.User, Argv: argv, Env: env}, os.Stdin, os.Stdout, os.Stderr)
 }
 
 // keeperArgv is the host command that runs argv in a running container under a keeper.

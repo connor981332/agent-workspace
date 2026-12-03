@@ -858,7 +858,7 @@ func (m *Manager) recycle(ctx context.Context, d *Decision) error {
 		m.say("%s: resetting it to its base", repoLabel(r))
 		stop := Beat(m.Progress, repoLabel(r)+": still resetting it to its base")
 		err := func() error {
-			removeMaterialized(r.Path) // a copy that replaced a tracked file must not travel to the base
+			removeMaterialized(ctx, r.Path) // a copy that replaced a tracked file must not travel to the base
 			if _, err := g.Run(ctx, "switch", "--quiet", "--detach", ev.Base); err != nil {
 				return err
 			}
@@ -958,7 +958,7 @@ func (m *Manager) destroy(ctx context.Context, l state.Lane, stored []state.Lane
 			if r.Project == "" {
 				m.removeRootLinks(r.Path)
 			}
-			removeMaterialized(r.Path)
+			removeMaterialized(ctx, r.Path)
 			if err := step(repoLabel(r)+": removing its worktree", func() error {
 				args := []string{"worktree", "remove", r.Path}
 				if force {
