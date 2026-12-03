@@ -370,7 +370,7 @@ func changeCount(entries []upgrade.Entry) string {
 	case len(entries) == 0:
 		return "no listed changes"
 	case len(releases) == 1:
-		return fmt.Sprintf("%d change%s", len(entries), plural(len(entries)))
+		return fmt.Sprintf("%d change%s", len(entries), ui.Plural(len(entries)))
 	}
 	return fmt.Sprintf("%d changes in %d releases", len(entries), len(releases))
 }

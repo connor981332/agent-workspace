@@ -11,6 +11,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/harness"
+	"github.com/connor981332/agent-workspace/internal/shell"
 )
 
 // HooksResult says what aw setup did to one repository.
@@ -108,11 +109,7 @@ if [ -z "${GIT_DIR:-}" ] && [ -d .git ]; then
 	exit 0
 fi
 exec %s git-hook %s "$@"
-`, shQuote(team), name, name, shQuote(filepath.Join(owner, "bin", "aw")), name)
-}
-
-func shQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+`, shell.Quote(team), name, name, shell.Quote(filepath.Join(owner, "bin", "aw")), name)
 }
 
 // RegisterWorkspace records this workspace on the machine, so that aw doctor can compare it with the

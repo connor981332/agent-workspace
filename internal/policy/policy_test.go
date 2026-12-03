@@ -81,7 +81,7 @@ type tcase struct {
 func run(t *testing.T, s Scope, cwd string, cases []tcase) {
 	t.Helper()
 	for _, tc := range cases {
-		cmd := strings.NewReplacer("{owner}", quote(s.Owner), "{lane}", quote(s.LaneRoot)).Replace(tc.cmd)
+		cmd := strings.NewReplacer("{owner}", shell.Quote(s.Owner), "{lane}", shell.Quote(s.LaneRoot)).Replace(tc.cmd)
 		d := Decide(s, Call{Tool: Shell, Cwd: cwd, Command: cmd})
 		if d.Verdict != tc.want || (tc.rule != "" && d.Rule != tc.rule) {
 			t.Errorf("%s\n\tgot %s (%s: %s), want %s %s", cmd, d.Verdict, d.Rule, d.Message, tc.want, tc.rule)
@@ -94,8 +94,8 @@ func run(t *testing.T, s Scope, cwd string, cases []tcase) {
 func TestBoundary(t *testing.T) {
 	f := newFixture(t)
 	s := f.scope(Lane)
-	state := quote(f.state)
-	other := quote(filepath.Join(f.owner, ".git", "aw", "lanes", "02"))
+	state := shell.Quote(f.state)
+	other := shell.Quote(filepath.Join(f.owner, ".git", "aw", "lanes", "02"))
 	run(t, s, f.lane, []tcase{
 		{"cat {lane}/file", Allow, ""},
 		{"touch {lane}/file {owner}/file", Deny, "boundary"},
@@ -372,7 +372,7 @@ func TestPairBypassesAwsOwnRules(t *testing.T) {
 		{"echo x >> workspace.toml && bin/aw upgrade --to 0.2.0", Allow, ""},
 		{"bin/aw discard old-lane --yes && bin/aw sweep --apply", Allow, ""},
 		{"npm run dev -- --port 3000", Allow, ""},
-		{"cat " + quote(f.lane) + "/AGENTS.md && touch " + quote(f.lane) + "/x", Allow, ""},
+		{"cat " + shell.Quote(f.lane) + "/AGENTS.md && touch " + shell.Quote(f.lane) + "/x", Allow, ""},
 		{"touch \"$X\"", Allow, ""},
 	})
 	// What the team turned on still applies.
@@ -391,8 +391,8 @@ func TestPairBypassesAwsOwnRules(t *testing.T) {
 func TestDenyMessagesQuotePaths(t *testing.T) {
 	f := newFixture(t)
 	s := f.scope(Lane)
-	d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "touch " + quote(f.owner+"/AGENTS.md")})
-	if d.Verdict != Deny || !strings.Contains(d.Message, quote(f.owner+"/AGENTS.md")) {
+	d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "touch " + shell.Quote(f.owner+"/AGENTS.md")})
+	if d.Verdict != Deny || !strings.Contains(d.Message, shell.Quote(f.owner+"/AGENTS.md")) {
 		t.Errorf("the message does not quote the path: %s", d.Message)
 	}
 }
@@ -405,7 +405,7 @@ func TestErrorsDeny(t *testing.T) {
 	}
 	deep := "ls"
 	for range 6 {
-		deep = "bash -c " + quote(deep)
+		deep = "bash -c " + shell.Quote(deep)
 	}
 	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: deep}); d.Verdict != Deny {
 		t.Errorf("nesting beyond the limit: %v", d)
@@ -488,7 +488,7 @@ func TestUnattachedClassification(t *testing.T) {
 	f := newFixture(t)
 	s := f.scope(Unattached)
 	s.AskSupported = true
-	notes := quote(filepath.Join(f.home, "notes.md"))
+	notes := shell.Quote(filepath.Join(f.home, "notes.md"))
 	run(t, s, f.owner, []tcase{
 		{"git -C api worktree list", Allow, ""},
 		{"git -C api branch --list 'aw/*'", Allow, ""},
@@ -649,7 +649,7 @@ func TestFeedbackShapes(t *testing.T) {
 		{"grep -n X workspace.toml {owner}/workspace.toml", Allow, ""},
 		{"ls {owner}/new-clone", Allow, ""},
 		{"cat $UNKNOWN/x", Allow, ""}, // only reads
-		{"cd " + quote(notes) + " && f=\"Some Note.md\" && sed -i '' -e 's|a|b|' \"$f\"", Allow, ""},
+		{"cd " + shell.Quote(notes) + " && f=\"Some Note.md\" && sed -i '' -e 's|a|b|' \"$f\"", Allow, ""},
 		// Writes stay confined.
 		{"A={owner}; touch \"$A/x\"", Deny, "boundary"},
 		{"for d in {owner} {lane}; do touch \"$d/x\"; done", Deny, "boundary"},
@@ -669,7 +669,7 @@ func TestFeedbackShapes(t *testing.T) {
 	s.Safeguards = nil
 	p := f.scope(Pair)
 	p.Guards = s.Guards
-	d := Decide(p, Call{Tool: Shell, Cwd: f.owner, Command: "cd " + quote(notes) + " && sed -i -e s/a/b/ \"$f\""})
+	d := Decide(p, Call{Tool: Shell, Cwd: f.owner, Command: "cd " + shell.Quote(notes) + " && sed -i -e s/a/b/ \"$f\""})
 	if d.Verdict != Deny || strings.Contains(d.Message, "generated") {
 		t.Errorf("an unknown write target: %s (%s)", d.Verdict, d.Message)
 	}
@@ -681,18 +681,18 @@ func TestOwnerCopyNote(t *testing.T) {
 	s := f.scope(Lane)
 	owner, lane := filepath.Join(f.owner, "AGENTS.md"), filepath.Join(f.lane, "AGENTS.md")
 	for _, c := range []Call{
-		{Tool: Shell, Cwd: f.lane, Command: "cat " + quote(owner)},
+		{Tool: Shell, Cwd: f.lane, Command: "cat " + shell.Quote(owner)},
 		{Tool: Read, Cwd: f.lane, Paths: []string{owner}},
 	} {
 		d := Decide(s, c)
-		if d.Verdict != Allow || !strings.Contains(d.Note, quote(lane)) {
+		if d.Verdict != Allow || !strings.Contains(d.Note, shell.Quote(lane)) {
 			t.Errorf("%+v: %s, note %q", c, d.Verdict, d.Note)
 		}
 	}
-	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "cat " + quote(lane)}); d.Note != "" {
+	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "cat " + shell.Quote(lane)}); d.Note != "" {
 		t.Errorf("the lane's own copy: note %q", d.Note)
 	}
-	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "touch " + quote(owner)}); d.Verdict != Deny || !strings.Contains(d.Message, quote(lane)) {
+	if d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "touch " + shell.Quote(owner)}); d.Verdict != Deny || !strings.Contains(d.Message, shell.Quote(lane)) {
 		t.Errorf("writing the owner's copy: %s (%s)", d.Verdict, d.Message)
 	}
 }

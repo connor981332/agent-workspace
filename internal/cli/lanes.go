@@ -130,7 +130,7 @@ report, and --apply, to them.`,
 					}
 				}
 				if n := len(rep.PrunedArchives); n > 0 {
-					fmt.Fprintf(out, "Removed %d archived tip%s older than [lanes] archive_retention.\n", n, plural(n))
+					fmt.Fprintf(out, "Removed %d archived tip%s older than [lanes] archive_retention.\n", n, ui.Plural(n))
 				}
 				if len(rep.UnrecognizedForges) > 0 {
 					fmt.Fprintf(out, "\nforge = \"auto\" recognizes no forge at %s, so a squash-merged lane there cannot be proven merged → set [workspace] forge = \"gitlab\" or \"github\" in workspace.toml\n", ui.Clean(strings.Join(rep.UnrecognizedForges, ", ")))
@@ -255,7 +255,7 @@ func printDiscardPreview(cmd *cobra.Command, m *lanes.Manager, l state.Lane) {
 			fmt.Fprintf(errOut, "Lane %s has work of its own; its branches would be archived under refs/aw/archive/%s/<time>:\n", l.Name, l.Name)
 			any = true
 		}
-		line := fmt.Sprintf("  %s: %d commit%s, %s", ui.Clean(r.Project), r.Ahead, plural(r.Ahead), r.Push)
+		line := fmt.Sprintf("  %s: %d commit%s, %s", ui.Clean(r.Project), r.Ahead, ui.Plural(r.Ahead), r.Push)
 		if r.Dirty > 0 {
 			line += fmt.Sprintf(", %d uncommitted (discard refuses until they are committed or removed)", r.Dirty)
 		}
@@ -357,7 +357,7 @@ func warnOpenNotes(cmd *cobra.Command, w *writeContext, l state.Lane) {
 	if err != nil || len(notes) == 0 {
 		return
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: lane %s has %d open note%s → do them, or mark them done with aw note --done <n>:\n", l.Name, len(notes), plural(len(notes)))
+	fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: lane %s has %d open note%s → do them, or mark them done with aw note --done <n>:\n", l.Name, len(notes), ui.Plural(len(notes)))
 	for _, n := range notes {
 		fmt.Fprintf(cmd.ErrOrStderr(), "  %d. %s\n", n.ID, ui.Clean(n.Text))
 	}

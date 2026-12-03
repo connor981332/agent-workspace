@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -231,4 +232,30 @@ func LaneDir(n, max int) string {
 		return fmt.Sprintf("%03d", n)
 	}
 	return fmt.Sprintf("%02d", n)
+}
+
+// MatchPath matches a slash-separated path against a pattern of the same form, where each segment
+// is a path.Match pattern and ** spans any number of directories, none included.
+func MatchPath(pattern, p string) bool {
+	return MatchSegments(strings.Split(pattern, "/"), strings.Split(p, "/"))
+}
+
+// MatchSegments is MatchPath on paths already split into segments.
+func MatchSegments(pattern, p []string) bool {
+	if len(pattern) == 0 {
+		return len(p) == 0
+	}
+	if pattern[0] == "**" {
+		for i := 0; i <= len(p); i++ {
+			if MatchSegments(pattern[1:], p[i:]) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(p) == 0 {
+		return false
+	}
+	ok, err := path.Match(pattern[0], p[0])
+	return ok && err == nil && MatchSegments(pattern[1:], p[1:])
 }

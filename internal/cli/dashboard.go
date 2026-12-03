@@ -232,12 +232,12 @@ func printSections(out io.Writer, all []*lanes.LaneStatus, width int, detail boo
 	case n == 0:
 		line("  (none)")
 	case detail:
-		line(fmt.Sprintf("  %d lane%s proven merged → aw sweep: %s", n, plural(n), strings.Join(cleanable, ", ")))
+		line(fmt.Sprintf("  %d lane%s proven merged → aw sweep: %s", n, ui.Plural(n), strings.Join(cleanable, ", ")))
 	default:
-		line(fmt.Sprintf("  %d lane%s proven merged → aw sweep", n, plural(n)))
+		line(fmt.Sprintf("  %d lane%s proven merged → aw sweep", n, ui.Plural(n)))
 	}
 	if pool > 0 {
-		line(fmt.Sprintf("WARM POOL: %d lane%s ready to claim", pool, plural(pool)))
+		line(fmt.Sprintf("WARM POOL: %d lane%s ready to claim", pool, ui.Plural(pool)))
 	}
 }
 
@@ -291,13 +291,6 @@ func short(h string) string {
 		return h[:7]
 	}
 	return h
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
 }
 
 func ago(ts string) string {

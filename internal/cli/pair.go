@@ -21,25 +21,21 @@ import (
 	"github.com/connor981332/agent-workspace/internal/platform"
 	"github.com/connor981332/agent-workspace/internal/policy"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
+	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
-// agentContext says why this process is an agent's, or "" (S10): a harness's environment marker,
-// AW_SESSION, or a known harness among its ancestors. Reading the ancestry costs a few milliseconds,
-// so only owner-only commands do it.
+// agentContext says why this process is an agent's, or "" (S10): what ui.AgentEnv finds, the same
+// check that decides how aw talks to the process, or a known harness among its ancestors. Reading
+// the ancestry costs a few milliseconds, so only owner-only commands do it.
 func agentContext() string {
 	if inRehearsal() {
 		return "" // a throwaway copy, where aw rehearse runs the human's commands against nothing real
 	}
-	if s := os.Getenv("AW_SESSION"); s != "" && !strings.HasPrefix(s, shellHarness+":") {
-		return "AW_SESSION is set" // aw new --shell sets it for a person's shell, which is no agent
-	}
-	for _, e := range harnessEnv {
-		if os.Getenv(e.env) != "" {
-			return e.env + " is set"
-		}
+	if why := ui.AgentEnv(); why != "" {
+		return why
 	}
 	for _, h := range harness.Harnesses {
 		if platform.HarnessAncestor(os.Getpid(), h) > 0 {
@@ -144,7 +140,7 @@ session that is refused a write prints the exact command. Only you can grant pai
 				return err
 			}
 			if n := len(others); n > 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: %d other pair session%s running in the owner checkout; agents editing one tree can collide, which is what lanes prevent\n", n, plural(n))
+				fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: %d other pair session%s running in the owner checkout; agents editing one tree can collide, which is what lanes prevent\n", n, ui.Plural(n))
 			}
 			if session != "" {
 				if harnessName != "" || len(args) > 0 || useMux {
@@ -252,7 +248,7 @@ func grantPair(ctx context.Context, w *writeContext, session string, cmd *cobra.
 		fmt.Fprintf(cmd.OutOrStdout(), "It no longer holds lane %s.\n", ui.Clean(left.Name))
 		if dirty := uncommitted(ctx, store, left.Number); len(dirty) > 0 {
 			fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: lane %s has uncommitted work in %s, which stays in the lane → the pair session can still commit it there (cd %s)\n",
-				ui.Clean(left.Name), strings.Join(dirty, ", "), shellQuote(manager(w).Root(left.Number)))
+				ui.Clean(left.Name), strings.Join(dirty, ", "), shell.Quote(manager(w).Root(left.Number)))
 		}
 	}
 	return nil

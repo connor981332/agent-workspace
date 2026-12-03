@@ -18,6 +18,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/platform"
+	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -185,7 +186,7 @@ end of the step's log and the command that retries it.`,
 				fmt.Fprintln(out, "Registered this process with the session (a resumed harness).")
 			}
 			fmt.Fprintf(out, "%s lane %s %s for %q.\n", verb, c.Dir, ui.Clean(c.Lane.Name), ui.Clean(c.Lane.Purpose))
-			fmt.Fprintf(out, "Work in the lane root: cd %s\n", shellQuote(c.Root))
+			fmt.Fprintf(out, "Work in the lane root: cd %s\n", shell.Quote(c.Root))
 			printNotes(cmd.ErrOrStderr(), c.Notes)
 			if wait {
 				return waitForSetup(cmd, c.Lane.Number, cmd.ErrOrStderr())
@@ -266,13 +267,6 @@ func waitForSetup(cmd *cobra.Command, lane int, say io.Writer) error {
 }
 
 func samePurpose(a, b string) bool { return lanes.SamePurpose(a, b) }
-
-func shellQuote(s string) string {
-	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
 
 // checkRole refuses an unknown role, and a role that adds abilities when an agent asks for it: an
 // agent may take on less, never more.

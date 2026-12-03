@@ -17,6 +17,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/forge"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/state"
+	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -457,7 +458,7 @@ func (m *Manager) classify(ls *LaneStatus, l state.Lane) {
 	case ls.State == Working:
 		ls.Section, ls.Why = Running, "session running"
 	case proven && len(ls.Notes) > 0:
-		ls.Section, ls.Why = NeedsYou, fmt.Sprintf("merged, with %d open note%s", len(ls.Notes), plural(len(ls.Notes)))
+		ls.Section, ls.Why = NeedsYou, fmt.Sprintf("merged, with %d open note%s", len(ls.Notes), ui.Plural(len(ls.Notes)))
 	case ls.State == Recyclable:
 		ls.Section, ls.Why = Cleanable, "proven merged"
 	case ls.State == Changed:

@@ -1,0 +1,32 @@
+package ui
+
+import (
+	"os"
+	"strings"
+)
+
+// agentMarkers are the environment variables harnesses set in their tool calls.
+var agentMarkers = []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "GROK_SESSION_ID", "OPENCODE_SESSION_ID"}
+
+// ShellSession is the harness name aw new --shell puts in AW_SESSION, for a person's own shell.
+const ShellSession = "shell"
+
+// AgentEnv says why the environment marks this process as an agent's, or "": a harness's marker, or
+// AW_SESSION naming a harness other than a person's shell. It is the one environment check, so that
+// how aw talks to a process and what it lets that process do cannot disagree about whose it is.
+// It reads only the environment; callers that refuse also look at the process's ancestry.
+func AgentEnv() string {
+	if s := os.Getenv("AW_SESSION"); s != "" && !strings.HasPrefix(s, ShellSession+":") {
+		return "AW_SESSION is set"
+	}
+	for _, m := range agentMarkers {
+		if os.Getenv(m) != "" {
+			return m + " is set"
+		}
+	}
+	return ""
+}
+
+// Agent reports whether this process runs in an agent's tool call, as far as the environment says.
+// An agent reads what it is given: redrawn lines and colour codes only cost it, and can mislead it.
+func Agent() bool { return AgentEnv() != "" }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -68,7 +69,7 @@ func pullOne(ctx context.Context, name, dir string) PullResult {
 		return res
 	}
 	if _, err := g.Run(ctx, "fetch", "--quiet", "origin"); err != nil {
-		res.Outcome, res.Detail = "failed", "git fetch: "+firstLine(err.Error())
+		res.Outcome, res.Detail = "failed", "git fetch: "+ui.FirstLine(err.Error())
 		return res
 	}
 	if !ok(g.OK(ctx, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")) {
@@ -95,24 +96,16 @@ func pullOne(ctx context.Context, name, dir string) PullResult {
 	case behind == 0:
 		res.Outcome = "up to date"
 		if ahead > 0 {
-			res.Detail = fmt.Sprintf("%d local commit%s %s lacks → push %s", ahead, plural(ahead), res.Base, them(ahead))
+			res.Detail = fmt.Sprintf("%d local commit%s %s lacks → push %s", ahead, ui.Plural(ahead), res.Base, them(ahead))
 		}
 	case ahead > 0:
-		res.Outcome, res.Detail = "fetched only", fmt.Sprintf("%d local commit%s %s lacks, so it cannot fast-forward → rebase or merge, then push", ahead, plural(ahead), res.Base)
+		res.Outcome, res.Detail = "fetched only", fmt.Sprintf("%d local commit%s %s lacks, so it cannot fast-forward → rebase or merge, then push", ahead, ui.Plural(ahead), res.Base)
 	default:
 		if _, err := g.Run(ctx, "merge", "--ff-only", "--quiet", def); err != nil {
-			res.Outcome, res.Detail = "failed", "fast-forward: "+firstLine(err.Error())+" → commit or stash the changes in the way, then run aw pull again"
+			res.Outcome, res.Detail = "failed", "fast-forward: "+ui.FirstLine(err.Error())+" → commit or stash the changes in the way, then run aw pull again"
 			return res
 		}
-		res.Outcome, res.Detail = "fast-forwarded", fmt.Sprintf("%d commit%s", behind, plural(behind))
+		res.Outcome, res.Detail = "fast-forwarded", fmt.Sprintf("%d commit%s", behind, ui.Plural(behind))
 	}
 	return res
-}
-
-func firstLine(s string) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
 }

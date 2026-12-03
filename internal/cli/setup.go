@@ -187,7 +187,7 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 		summary = append(summary, fmt.Sprintf("aw doctor found %d problems, above.", problems))
 	}
 	if installFailed != nil {
-		summary = append(summary, "Not set up: "+ui.Clean(firstLine(installFailed.Error()))+" → fix it, then run aw setup again.")
+		summary = append(summary, "Not set up: "+ui.Clean(ui.FirstLine(installFailed.Error()))+" → fix it, then run aw setup again.")
 	}
 	if finish == nil {
 		summary = append(summary, "Set up. Next: aw new \"<purpose>\", or start a harness here.")

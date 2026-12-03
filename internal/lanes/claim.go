@@ -21,6 +21,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
+	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
@@ -454,7 +455,7 @@ func (m *Manager) plan(ctx context.Context, req ClaimRequest) ([]repoPlan, error
 			// The workspace repository holds the lane's hooks and configuration: a lane that quietly
 			// lacked the owner's newest would run old ones.
 			return nil, fmt.Errorf("no lane was created: the workspace repository has %d commit%s that no remote has, and a lane starts from %s, so it would run without %s → push %s (git push), or start the lane from your branch with --branch %s",
-				p.unpushed, plural(p.unpushed), shortRef(p.baseRef), them(p.unpushed), them(p.unpushed), p.current)
+				p.unpushed, ui.Plural(p.unpushed), shortRef(p.baseRef), them(p.unpushed), them(p.unpushed), p.current)
 		default:
 			plans = append(plans, p)
 		}
@@ -698,11 +699,7 @@ func (m *Manager) buildRepos(ctx context.Context, lane state.Lane, plans []repoP
 			return made, err
 		}
 		if p.rel != "." { // a project need not ignore the lanes aw keeps inside it
-			common, err := workspace.GitCommonDir(p.owner)
-			if err != nil {
-				return made, err
-			}
-			if err := addExcludes(filepath.Join(common, "info", "exclude"), []string{"/.worktrees/"}); err != nil {
+			if err := workspace.Exclude(p.owner, "/.worktrees/"); err != nil {
 				return made, err
 			}
 		}
@@ -784,10 +781,6 @@ func linkSecrets(ctx context.Context, p repoPlan) error {
 	if len(p.secrets) == 0 {
 		return nil
 	}
-	common, err := workspace.GitCommonDir(p.owner)
-	if err != nil {
-		return err
-	}
 	var excludes []string
 	for _, sec := range p.secrets {
 		src := filepath.Join(p.owner, sec)
@@ -810,43 +803,7 @@ func linkSecrets(ctx context.Context, p repoPlan) error {
 		}
 		excludes = append(excludes, "/"+filepath.ToSlash(sec))
 	}
-	return addExcludes(filepath.Join(common, "info", "exclude"), excludes)
-}
-
-func addExcludes(path string, entries []string) error {
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	have := map[string]bool{}
-	for _, l := range strings.Split(string(data), "\n") {
-		have[strings.TrimSpace(l)] = true
-	}
-	var add []string
-	for _, e := range entries {
-		if !have[e] {
-			add = append(add, e)
-		}
-	}
-	if len(add) == 0 {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
-		fmt.Fprintln(f)
-	}
-	fmt.Fprintln(f, "# Agent Workspace: secret links in lanes")
-	for _, e := range add {
-		fmt.Fprintln(f, e)
-	}
-	return nil
+	return workspace.Exclude(p.owner, excludes...)
 }
 
 // rollback undoes a failed build. Everything it removes was made moments ago by this claim, so a new

@@ -223,21 +223,21 @@ func decideFiles(s Scope, c Call, cwd shell.Dir) Decision {
 		// relative path means the owner's copy rather than the lane's (the warn tier).
 		for _, p := range c.Paths {
 			if p != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "~") {
-				return allowWith(fmt.Sprintf("aw: this session belongs to lane %s, but it runs from the owner checkout, so %s is the owner's copy → for the lane's, use an absolute path inside it, %s", s.LaneName, quote(p), quote(s.LaneRoot)))
+				return allowWith(fmt.Sprintf("aw: this session belongs to lane %s, but it runs from the owner checkout, so %s is the owner's copy → for the lane's, use an absolute path inside it, %s", s.LaneName, shell.Quote(p), shell.Quote(s.LaneRoot)))
 			}
 		}
 		if len(c.Paths) == 0 {
-			return allowWith(fmt.Sprintf("aw: this session belongs to lane %s, but it runs from the owner checkout, so a search without a path looks at the owner's files → pass a path inside the lane, %s", s.LaneName, quote(s.LaneRoot)))
+			return allowWith(fmt.Sprintf("aw: this session belongs to lane %s, but it runs from the owner checkout, so a search without a path looks at the owner's files → pass a path inside the lane, %s", s.LaneName, shell.Quote(s.LaneRoot)))
 		}
 	} else if s.fromOutsideLane(cwd.Physical) {
 		// A harness that keeps running from the owner checkout: a relative path would mean the
 		// owner's file, so paths must be absolute, and a search must say where.
 		if len(c.Paths) == 0 {
-			return deny("boundary", "this session belongs to lane %s, but it runs from the owner checkout → pass an explicit path inside the lane, %s", s.LaneName, quote(s.LaneRoot))
+			return deny("boundary", "this session belongs to lane %s, but it runs from the owner checkout → pass an explicit path inside the lane, %s", s.LaneName, shell.Quote(s.LaneRoot))
 		}
 		for _, p := range c.Paths {
 			if !filepath.IsAbs(p) && !strings.HasPrefix(p, "~") {
-				return deny("boundary", "this session belongs to lane %s, but it runs from the owner checkout, so %s would mean the owner's file → use an absolute path inside the lane, %s", s.LaneName, quote(p), quote(s.LaneRoot))
+				return deny("boundary", "this session belongs to lane %s, but it runs from the owner checkout, so %s would mean the owner's file → use an absolute path inside the lane, %s", s.LaneName, shell.Quote(p), shell.Quote(s.LaneRoot))
 			}
 		}
 	}
@@ -266,9 +266,9 @@ func decideFiles(s Scope, c Call, cwd shell.Dir) Decision {
 				continue
 			}
 			if c.Tool == Write {
-				return ask("secrets", "%s is a secret file, the owner's, linked read-only into the lane, so the human decides → approve it if you asked for this change", quote(p))
+				return ask("secrets", "%s is a secret file, the owner's, linked read-only into the lane, so the human decides → approve it if you asked for this change", shell.Quote(p))
 			}
-			return ask("secrets", "%s is a secret file, which agents do not read unless the human says so → approve it if you asked for this; otherwise tools that need it read it themselves (aw run sets up the environment)", quote(p))
+			return ask("secrets", "%s is a secret file, which agents do not read unless the human says so → approve it if you asked for this; otherwise tools that need it read it themselves (aw run sets up the environment)", shell.Quote(p))
 		}
 		if c.Tool == Write {
 			if d := s.unattachedWrite(abs); d.Verdict != Allow {
@@ -352,9 +352,9 @@ func (s Scope) boundary(abs, given string) Decision {
 	}
 	if within(abs, s.Owner) && !s.inLane(abs) {
 		if lane := s.laneCopy(abs); lane != "" {
-			return deny("boundary", "%s is outside lane %s: it is the owner checkout's copy, and a lane changes only its own → change this lane's copy, %s", quote(given), s.LaneName, quote(lane))
+			return deny("boundary", "%s is outside lane %s: it is the owner checkout's copy, and a lane changes only its own → change this lane's copy, %s", shell.Quote(given), s.LaneName, shell.Quote(lane))
 		}
-		return deny("boundary", "%s is outside lane %s (it resolves to %s): that is the owner's or another lane's work, which this lane does not change → work inside the lane, under %s", quote(given), s.LaneName, quote(abs), quote(s.LaneRoot))
+		return deny("boundary", "%s is outside lane %s (it resolves to %s): that is the owner's or another lane's work, which this lane does not change → work inside the lane, under %s", shell.Quote(given), s.LaneName, shell.Quote(abs), shell.Quote(s.LaneRoot))
 	}
 	return allow()
 }
@@ -387,7 +387,7 @@ func (s Scope) ownerCopyNote(abs, given string) string {
 	if lane == "" {
 		return ""
 	}
-	return fmt.Sprintf("aw: %s is the owner checkout's copy, which may differ from this lane's; this lane's is %s.", quote(given), quote(lane))
+	return fmt.Sprintf("aw: %s is the owner checkout's copy, which may differ from this lane's; this lane's is %s.", shell.Quote(given), shell.Quote(lane))
 }
 
 func (s Scope) isSecret(abs string) bool {
@@ -399,10 +399,10 @@ func (s Scope) isSecret(abs string) bool {
 func (s Scope) attachHint() string {
 	pair := "aw pair"
 	if s.Session != "" {
-		pair = "aw pair --session " + quote(s.Session)
+		pair = "aw pair --session " + shell.Quote(s.Session)
 	}
 	if s.PreviousLane != "" {
-		return `→ this session released its lane; run bin/aw attach ` + quote(s.PreviousLane) + ` to take it back, or bin/aw attach "<other work>" for a new one; or ask the human to make this a pair session by running ` + pair
+		return `→ this session released its lane; run bin/aw attach ` + shell.Quote(s.PreviousLane) + ` to take it back, or bin/aw attach "<other work>" for a new one; or ask the human to make this a pair session by running ` + pair
 	}
 	return `→ run bin/aw attach "<what you are working on>" to claim a lane, and work there; or ask the human to make this a pair session by running ` + pair
 }
@@ -413,16 +413,4 @@ func (s Scope) unattachedWrite(abs string) Decision {
 		return allow()
 	}
 	return deny("attach", "this session is not attached to a lane, and the owner checkout belongs to the human %s", s.attachHint())
-}
-
-// Quote shows a path the way a shell would need it.
-func Quote(s string) string { return quote(s) }
-
-// quote shows a path the way a shell would need it, so a message never suggests a command that
-// splits or expands it.
-func quote(s string) string {
-	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`*?[]{}()<>|&;#~!") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

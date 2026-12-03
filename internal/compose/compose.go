@@ -179,14 +179,7 @@ func record(owner, hash string) (bool, error) {
 	if next == string(data) {
 		return false, nil
 	}
-	return true, write(path, next)
-}
-
-func write(path, text string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(text), 0o644)
+	return true, workspace.WriteFile(path, []byte(next))
 }
 
 func read(path string) (string, error) {
@@ -246,7 +239,7 @@ func applyAgents(owner, name string) (Result, error) {
 	}
 	if next != text || !found {
 		res.Changed = true
-		if err := write(path, next); err != nil {
+		if err := workspace.WriteFile(path, []byte(next)); err != nil {
 			return res, err
 		}
 	}
@@ -274,7 +267,7 @@ func applyImport(owner string) (Result, error) {
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
-	return res, write(path, text+ClaudeImport+"\n")
+	return res, workspace.WriteFile(path, []byte(text+ClaudeImport+"\n"))
 }
 
 // applyPersonal keeps the personal layer in the file Claude Code reads for it, which Git is told to
@@ -302,7 +295,7 @@ func applyPersonal(ctx context.Context, owner, namespace string) (Result, error)
 	if _, err := run.In(owner).Run(ctx, "ls-files", "--error-unmatch", "--", PersonalPath); err == nil {
 		return res, fmt.Errorf("%s is committed in the workspace repository, so personal instructions cannot go there without changing the team's files → remove it from Git, or ask the team to", PersonalPath)
 	}
-	if err := exclude(owner, "/"+PersonalPath); err != nil {
+	if err := workspace.Exclude(owner, "/"+PersonalPath); err != nil {
 		return res, err
 	}
 	next := ""
@@ -323,31 +316,7 @@ func applyPersonal(ctx context.Context, owner, namespace string) (Result, error)
 		return res, nil
 	}
 	res.Changed = true
-	return res, write(path, next)
-}
-
-func exclude(owner, pattern string) error {
-	if !workspace.IsGitRepo(owner) {
-		return nil
-	}
-	common, err := workspace.GitCommonDir(owner)
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(common, "info", "exclude")
-	text, err := read(path)
-	if err != nil {
-		return err
-	}
-	for _, line := range strings.Split(text, "\n") {
-		if strings.TrimSpace(line) == pattern {
-			return nil
-		}
-	}
-	if text != "" && !strings.HasSuffix(text, "\n") {
-		text += "\n"
-	}
-	return write(path, text+pattern+"\n")
+	return res, workspace.WriteFile(path, []byte(next))
 }
 
 // Drift says how AGENTS.md's block differs from what aw would write: "" when it matches.
