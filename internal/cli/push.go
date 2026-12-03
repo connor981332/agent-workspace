@@ -59,7 +59,7 @@ where it must be instead. With the git-safety safeguard on, the human approves i
 			for _, r := range results {
 				failed = failed || r.Failed()
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				if err := writeJSON(out, map[string]any{"repos": results}); err != nil {
 					return err
@@ -76,10 +76,10 @@ where it must be instead. With the git-safety safeguard on, the human approves i
 					if r.Detail != "" {
 						line += " (" + ui.Clean(r.Detail) + ")"
 					}
-					fmt.Fprintln(out, line)
+					out.Println(line)
 				}
 				if as != "" && !failed {
-					fmt.Fprintln(out, "Push again with bin/aw push; plain git push refuses while the names differ.")
+					out.Println("Push again with bin/aw push; plain git push refuses while the names differ.")
 				}
 			}
 			if failed {

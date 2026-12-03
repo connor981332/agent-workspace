@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
@@ -27,7 +25,7 @@ var harnessWord = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 // ensureIndividual creates the individual layer, asking for the default harness. A file that exists
 // is the person's own, and is left alone.
-func ensureIndividual(c *config.Config, harness string, in io.Reader, out io.Writer) error {
+func ensureIndividual(c *config.Config, harness string, in io.Reader, out *ui.Out) error {
 	path := config.IndividualFile(c.Workspace.Namespace)
 	if _, err := os.Stat(path); err == nil {
 		return nil
@@ -39,10 +37,8 @@ func ensureIndividual(c *config.Config, harness string, in io.Reader, out io.Wri
 	}
 	if harness == "" {
 		harness = suggested
-		if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-			fmt.Fprintf(out, "Which harness should aw new start? Found: %s [%s] ", strings.Join(installed, ", "), suggested)
-			line, _ := bufio.NewReader(in).ReadString('\n')
-			if v := strings.TrimSpace(line); v != "" {
+		if ui.Interactive(in) {
+			if v := ui.Ask(in, out, fmt.Sprintf("Which harness should aw new start? Found: %s [%s]", strings.Join(installed, ", "), suggested)); v != "" {
 				harness = v
 			}
 		}
@@ -57,16 +53,16 @@ func ensureIndividual(c *config.Config, harness string, in io.Reader, out io.Wri
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Wrote %s\n", ui.Clean(path))
+	out.Printf("Wrote %s\n", ui.Clean(path))
 	return nil
 }
 
 // reportSecrets says which secret files are missing: they are not in Git, so nothing else can.
-func reportSecrets(owner string, c *config.Config, stderr io.Writer) {
+func reportSecrets(owner string, c *config.Config, stderr *ui.Out) {
 	for name, p := range c.Projects {
 		for _, s := range p.Secrets {
 			if _, err := os.Stat(filepath.Join(owner, p.Directory, s)); err != nil {
-				fmt.Fprintf(stderr, "warning: %s's secret file %s is missing, and lanes link it from the owner checkout → get it from your team, and put it at %s\n", name, ui.Clean(s), ui.Clean(filepath.Join(p.Directory, s)))
+				stderr.Printf("warning: %s's secret file %s is missing, and lanes link it from the owner checkout → get it from your team, and put it at %s\n", name, ui.Clean(s), ui.Clean(filepath.Join(p.Directory, s)))
 			}
 		}
 	}
@@ -76,7 +72,7 @@ func reportSecrets(owner string, c *config.Config, stderr io.Writer) {
 // changed. A project in a container needs its container, which starts only if the human says so
 // (R49). One failure does not stop the rest, and the first is returned.
 func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config, startContainers, quiet bool) error {
-	ctx, out, errOut := cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+	ctx, out, errOut := cmd.Context(), ui.NewOut(cmd.OutOrStdout()), ui.NewOut(cmd.ErrOrStderr())
 	if quiet {
 		out = errOut
 	}
@@ -101,21 +97,21 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 	slices.Sort(names)
 	slices.Sort(containers)
 	if len(containers) > 0 && !startContainers {
-		startContainers = confirm(cmd.InOrStdin(), out, fmt.Sprintf("Start the containers for %s now?", strings.Join(containers, ", ")))
+		startContainers = ui.Interactive(cmd.InOrStdin()) && ui.Confirm(cmd.InOrStdin(), out, fmt.Sprintf("Start the containers for %s now?", strings.Join(containers, ", ")))
 	}
 	stateDir := filepath.Dir(w.Store.Path())
 	infra := app.InfraOf(ws, c)
 	if infra.Configured() && len(containers) == 0 && !startContainers {
-		startContainers = confirm(cmd.InOrStdin(), out, "Start the shared infrastructure now?")
+		startContainers = ui.Interactive(cmd.InOrStdin()) && ui.Confirm(cmd.InOrStdin(), out, "Start the shared infrastructure now?")
 	}
 	if infra.Configured() && startContainers {
 		if err := infra.Up(ctx, errOut); err != nil {
-			fmt.Fprintf(errOut, "warning: the shared infrastructure did not start: %v\n", err)
+			errOut.Printf("warning: the shared infrastructure did not start: %v\n", err)
 		}
 	}
 	var first error
 	fail := func(project string, err error) {
-		fmt.Fprintf(errOut, "warning: %s did not install: %v\n", project, err)
+		errOut.Printf("warning: %s did not install: %v\n", project, err)
 		if first == nil {
 			first = fmt.Errorf("%s did not install: %w", project, err)
 		}
@@ -137,7 +133,7 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 			continue
 		}
 		if inContainer && !startContainers {
-			fmt.Fprintf(out, "%s installs in its container, which is not started → run aw setup --containers when you want it\n", name)
+			out.Printf("%s installs in its container, which is not started → run aw setup --containers when you want it\n", name)
 			continue
 		}
 		where, err := m.LocateIn(0, name)
@@ -220,14 +216,4 @@ func lastLine(path string) string {
 	n, _ := io.ReadFull(f, buf)
 	lines := strings.Split(strings.TrimRight(string(buf[:n]), "\n\r "), "\n")
 	return strings.TrimSpace(lines[len(lines)-1])
-}
-
-func confirm(in io.Reader, out io.Writer, question string) bool {
-	f, ok := in.(*os.File)
-	if !ok || !term.IsTerminal(int(f.Fd())) {
-		return false
-	}
-	fmt.Fprintf(out, "%s [y/N] ", question)
-	line, _ := bufio.NewReader(in).ReadString('\n')
-	return strings.EqualFold(strings.TrimSpace(line), "y") || strings.EqualFold(strings.TrimSpace(line), "yes")
 }

@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,7 +54,7 @@ runs the project's [projects.<p>] run.`,
 				return err
 			}
 			if p := w.Cfg.Projects[args[0]]; p != nil && where.Lane != nil {
-				warnBorrowedDeps(cmd.ErrOrStderr(), filepath.Join(w.WS.Owner, p.Directory), where.Dir)
+				warnBorrowedDeps(ui.NewOut(cmd.ErrOrStderr()), filepath.Join(w.WS.Owner, p.Directory), where.Dir)
 			}
 			argv := args[1:]
 			if len(argv) == 0 {
@@ -91,16 +90,17 @@ runs the project's [projects.<p>] run.`,
 
 // warnBorrowedDeps says when a lane has no node_modules of its own and the owner checkout does. Lane
 // worktrees sit inside the owner's project, so Node walks up and finds the owner's without a word.
-func warnBorrowedDeps(out io.Writer, ownerDir, laneDir string) {
+func warnBorrowedDeps(out *ui.Out, ownerDir, laneDir string) {
 	exists := func(parts ...string) bool { _, err := os.Stat(filepath.Join(parts...)); return err == nil }
 	if ownerDir != laneDir && exists(laneDir, "package.json") && !exists(laneDir, "node_modules") && exists(ownerDir, "node_modules") {
-		fmt.Fprintf(out, "aw: warning: this lane has no node_modules, so Node will use the owner checkout's, which may not match this branch → install here (aw setup <lane> runs the project's install)\n")
+		out.Printf("aw: warning: this lane has no node_modules, so Node will use the owner checkout's, which may not match this branch → install here (aw setup <lane> runs the project's install)\n")
 	}
 }
 
 // startLaneSession claims a lane and replaces this process with the harness in it. It returns only
 // when something stopped that.
 func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string, projects []string, where muxChoice, awHooksOnly, onboarding bool, extra []string) error {
+	stderr := ui.NewOut(cmd.ErrOrStderr())
 	t := timing.Start()
 	w, err := openForWrite()
 	if err != nil {
@@ -118,18 +118,18 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	if err != nil {
 		return err
 	}
-	useMux := where.resolve(cmd.ErrOrStderr(), w.Cfg.User.Multiplexer, w.Cfg.Workspace.Namespace)
+	useMux := where.resolve(ui.NewOut(cmd.ErrOrStderr()), w.Cfg.User.Multiplexer, w.Cfg.Workspace.Namespace)
 	if useMux {
 		if err := app.CheckMux(w.Cfg.User.Multiplexer); err != nil {
 			return err
 		}
 	} else if line := enclosingSessionWarning(w); line != "" {
-		fmt.Fprintln(cmd.ErrOrStderr(), line)
+		stderr.Println(line)
 	}
 	id := sessions.NewID(sessions.New)
 	m := w.Lanes()
-	errOut := cmd.ErrOrStderr()
-	fmt.Fprintf(errOut, "aw: creating a lane for %q\n", ui.Clean(purpose))
+	errOut := ui.NewOut(cmd.ErrOrStderr())
+	errOut.Printf("aw: creating a lane for %q\n", ui.Clean(purpose))
 	app.ReportProgress(m, ui.NewOut(errOut), "aw: ")
 	if err := checkRole(w.Cfg, role, false); err != nil {
 		return err
@@ -147,10 +147,10 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	if err := applyRole(cmd.Context(), w, c, role); err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "aw: lane %s %s, starting %s\n", c.Dir, c.Lane.Name, harnessLabel(harness))
-	printNotes(cmd.ErrOrStderr(), c.Notes)
+	stderr.Printf("aw: lane %s %s, starting %s\n", c.Dir, c.Lane.Name, harnessLabel(harness))
+	printNotes(ui.NewOut(cmd.ErrOrStderr()), c.Notes)
 	if harness != app.ShellHarness && !slices.Contains(descriptor.Names(), harness) && w.Cfg.Harnesses[harness] == nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: %s has no hooks here, so nothing confines it to the lane. It gets the instructions in AGENTS.md, and bin/aw is its way in (docs/harnesses.md)\n", harness)
+		stderr.Printf("aw: warning: %s has no hooks here, so nothing confines it to the lane. It gets the instructions in AGENTS.md, and bin/aw is its way in (docs/harnesses.md)\n", harness)
 	}
 	mx := w.Cfg.User.Multiplexer
 	var shellEnv []string
@@ -168,7 +168,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	argv0 := harness
 	if harness == app.ShellHarness {
 		argv0 = path
-		fmt.Fprintf(cmd.ErrOrStderr(), "aw: a shell in lane %s; exit it when you are done. The lane stays yours: bin/aw finish hands it off, and bin/aw resume %s --shell comes back.\n", c.Lane.Name, c.Lane.Name)
+		stderr.Printf("aw: a shell in lane %s; exit it when you are done. The lane stays yours: bin/aw finish hands it off, and bin/aw resume %s --shell comes back.\n", c.Lane.Name, c.Lane.Name)
 	} else {
 		extra = app.HarnessArgs(harness, m.SandboxRoots(c.Dir), extra)
 	}
@@ -318,7 +318,7 @@ const (
 
 // resolve reports whether to open the lane in the multiplexer m. For the default, when no
 // multiplexer is set but this terminal is inside tmux or herdr, it says how to make that the default.
-func (c muxChoice) resolve(out io.Writer, m config.Multiplexer, namespace string) bool {
+func (c muxChoice) resolve(out *ui.Out, m config.Multiplexer, namespace string) bool {
 	switch c {
 	case muxAlways:
 		return true
@@ -329,7 +329,7 @@ func (c muxChoice) resolve(out io.Writer, m config.Multiplexer, namespace string
 		return true
 	}
 	if in := app.InsideMux(); in != "" {
-		fmt.Fprintf(out, "aw: note: this terminal is inside %s, but no multiplexer is set, so the lane takes over this terminal → set multiplexer = %q under [user] in %s, and aw new opens each lane in its own tab (aw new --mux does it once)\n",
+		out.Printf("aw: note: this terminal is inside %s, but no multiplexer is set, so the lane takes over this terminal → set multiplexer = %q under [user] in %s, and aw new opens each lane in its own tab (aw new --mux does it once)\n",
 			in, in, config.IndividualFile(namespace))
 	}
 	return false
@@ -337,11 +337,12 @@ func (c muxChoice) resolve(out io.Writer, m config.Multiplexer, namespace string
 
 // openInMux starts a session in the multiplexer and says where it went.
 func openInMux(cmd *cobra.Command, m config.Multiplexer, name, dir, harness, id string, argv []string) error {
+	stderr := ui.NewOut(cmd.ErrOrStderr())
 	where, err := app.OpenInMux(cmd.Context(), m, name, dir, sessions.Env(harness, id, 0), argv, false)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "aw: opened %s in %s\n", harness, where)
+	stderr.Printf("aw: opened %s in %s\n", harness, where)
 	return nil
 }
 

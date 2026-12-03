@@ -74,7 +74,7 @@ grant lasts an hour unless --ttl says otherwise.`,
 				return err
 			}
 			defer w.Close()
-			ctx, out := cmd.Context(), cmd.OutOrStdout()
+			ctx, out := cmd.Context(), ui.NewOut(cmd.OutOrStdout())
 			switch {
 			case revoke:
 				if err := w.Store.Write(ctx, state.Revoke); err != nil {
@@ -98,9 +98,9 @@ grant lasts an hour unless --ttl says otherwise.`,
 				return writeJSON(out, map[string]any{"delegated": active, "delegation": current})
 			}
 			if active {
-				fmt.Fprintf(out, "Delegated %s to sessions in the owner checkout until %s.\n", current.Scope, current.Expires.Local().Format("15:04 Mon"))
+				out.Printf("Delegated %s to sessions in the owner checkout until %s.\n", current.Scope, current.Expires.Local().Format("15:04 Mon"))
 			} else {
-				fmt.Fprintln(out, "Nothing is delegated.")
+				out.Println("Nothing is delegated.")
 			}
 			return nil
 		}),
@@ -135,16 +135,16 @@ session there.`,
 			if w.WS.LaneRoot != "" {
 				return fmt.Errorf("aw move-to-lane moves the owner checkout's work, and this is a lane → run it in %s", ui.Clean(w.WS.Owner))
 			}
-			ctx, out := cmd.Context(), cmd.OutOrStdout()
+			ctx, out := cmd.Context(), ui.NewOut(cmd.OutOrStdout())
 			c, branch, sessions, err := w.MoveToLane(ctx, args[0])
 			if err != nil {
 				return err
 			}
 			w.StartSetup(cmd.ErrOrStderr(), c)
-			fmt.Fprintf(out, "Moved the work to lane %s %s, on %s.\n", c.Dir, ui.Clean(c.Lane.Name), branch)
-			printNotes(cmd.ErrOrStderr(), c.Notes)
+			out.Printf("Moved the work to lane %s %s, on %s.\n", c.Dir, ui.Clean(c.Lane.Name), branch)
+			printNotes(ui.NewOut(cmd.ErrOrStderr()), c.Notes)
 			if sessions > 0 {
-				fmt.Fprintln(out, "The pair session moved with it, and now works in the lane.")
+				out.Println("The pair session moved with it, and now works in the lane.")
 			}
 			return nil
 		}),
@@ -170,7 +170,7 @@ it was on, and puts those files back.`,
 			if w.WS.LaneRoot != "" {
 				return fmt.Errorf("aw try changes the owner checkout, and this is a lane → run it in %s", ui.Clean(w.WS.Owner))
 			}
-			ctx, out := cmd.Context(), cmd.OutOrStdout()
+			ctx, out := cmd.Context(), ui.NewOut(cmd.OutOrStdout())
 			saved := w.Trying()
 			if back {
 				if saved == "" {
@@ -179,7 +179,7 @@ it was on, and puts those files back.`,
 				if err := w.TryBack(ctx, saved); err != nil {
 					return err
 				}
-				fmt.Fprintln(out, "Back on your branches.")
+				out.Println("Back on your branches.")
 				return nil
 			}
 			if len(args) != 1 {
@@ -193,9 +193,9 @@ it was on, and puts those files back.`,
 				return err
 			}
 			if aside > 0 {
-				fmt.Fprintf(out, "Kept %d of aw's uncommitted setup files safe. aw try --back puts them back.\n", aside)
+				out.Printf("Kept %d of aw's uncommitted setup files safe. aw try --back puts them back.\n", aside)
 			}
-			fmt.Fprintf(out, "The owner checkout is on lane %s's exact heads. aw try --back returns it.\n", ui.Clean(l.Name))
+			out.Printf("The owner checkout is on lane %s's exact heads. aw try --back returns it.\n", ui.Clean(l.Name))
 			return nil
 		}),
 	}
@@ -214,6 +214,7 @@ linked to the others and stating the merge order: producers before consumers, fr
 workspace.toml. This is outward-facing, so the publication policy applies.`,
 		Args: cobra.NoArgs,
 		RunE: run2(func(cmd *cobra.Command) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			w, err := openForWrite()
 			if err != nil {
 				return err
@@ -235,7 +236,7 @@ workspace.toml. This is outward-facing, so the publication policy applies.`,
 				return writeJSON(cmd.OutOrStdout(), map[string]any{"changes": opened})
 			}
 			for _, o := range opened {
-				fmt.Fprintf(cmd.OutOrStdout(), "%d. %s %s\n", o.Order, ui.Clean(o.Project), ui.Clean(o.URL))
+				stdout.Printf("%d. %s %s\n", o.Order, ui.Clean(o.Project), ui.Clean(o.URL))
 			}
 			return nil
 		}),

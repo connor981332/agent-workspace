@@ -18,6 +18,8 @@ import (
 
 // retrySetup is aw setup <lane>: the lane's setup, in the foreground.
 func retrySetup(cmd *cobra.Command, ref string, projects []string) error {
+	stdout := ui.NewOut(cmd.OutOrStdout())
+	stderr := ui.NewOut(cmd.ErrOrStderr())
 	w, err := openForWrite()
 	if err != nil {
 		return err
@@ -40,10 +42,10 @@ func retrySetup(cmd *cobra.Command, ref string, projects []string) error {
 		return err
 	}
 	for _, a := range added {
-		fmt.Fprintf(cmd.ErrOrStderr(), "aw: %s, which the configuration added since the lane was made\n", ui.Clean(a))
+		stderr.Printf("aw: %s, which the configuration added since the lane was made\n", ui.Clean(a))
 	}
 	for _, n := range notes {
-		fmt.Fprintf(cmd.ErrOrStderr(), "aw: note: %s\n", ui.Clean(n))
+		stderr.Printf("aw: note: %s\n", ui.Clean(n))
 	}
 	for _, p := range projects {
 		if _, ok := w.Cfg.Projects[p]; !ok {
@@ -60,7 +62,7 @@ func retrySetup(cmd *cobra.Command, ref string, projects []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Lane %s is set up.\n", ui.Clean(l.Name))
+	stdout.Printf("Lane %s is set up.\n", ui.Clean(l.Name))
 	return nil
 }
 

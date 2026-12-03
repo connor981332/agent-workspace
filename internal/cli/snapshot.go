@@ -31,6 +31,7 @@ snapshot can seed other lanes, and a name in use is never overwritten. The lane'
 the copy is made, and start again afterwards.`,
 		Args: cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			w, err := openForWrite()
 			if err != nil {
 				return err
@@ -55,7 +56,7 @@ the copy is made, and start again afterwards.`,
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Took snapshot %s of %s.\n", ui.Clean(args[0]), strings.Join(taken, ", "))
+			stdout.Printf("Took snapshot %s of %s.\n", ui.Clean(args[0]), strings.Join(taken, ", "))
 			return nil
 		}),
 	}
@@ -69,6 +70,7 @@ func newRestoreCmd() *cobra.Command {
 migrate data behind the code. The lane's servers stop first and start again afterwards.`,
 		Args: cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			w, err := openForWrite()
 			if err != nil {
 				return err
@@ -96,7 +98,7 @@ migrate data behind the code. The lane's servers stop first and start again afte
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Restored %s from snapshot %s.\n", strings.Join(restored, ", "), ui.Clean(args[0]))
+			stdout.Printf("Restored %s from snapshot %s.\n", strings.Join(restored, ", "), ui.Clean(args[0]))
 			return nil
 		}),
 	}
@@ -109,6 +111,7 @@ func newSnapshotsCmd() *cobra.Command {
 		Short: "List the workspace's named snapshots",
 		Args:  cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			ws, _, err := loadConfig()
 			if err != nil {
 				return err
@@ -136,7 +139,7 @@ func newSnapshotsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), list)
 			}
 			for _, s := range list {
-				fmt.Fprintf(cmd.OutOrStdout(), "%-24s %-10s taken %s\n", ui.Clean(s.Name), ui.Clean(s.Data), s.Created)
+				stdout.Printf("%-24s %-10s taken %s\n", ui.Clean(s.Name), ui.Clean(s.Data), s.Created)
 			}
 			return nil
 		}),

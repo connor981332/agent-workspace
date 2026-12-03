@@ -47,6 +47,7 @@ edit and stops aw managing the file, --take replaces it with the new version. Ru
 the same version applies those choices.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
+			stderr := ui.NewOut(cmd.ErrOrStderr())
 			ws, _, err := loadConfig()
 			if err != nil {
 				return err
@@ -74,7 +75,7 @@ the same version applies those choices.`,
 			// fetching and verifying it, and regenerate the managed files with other code.
 			env := releaseEnv()
 			if len(env) < len(os.Environ()) {
-				fmt.Fprintf(cmd.ErrOrStderr(), "aw: AW_TOOL_PATH is set, and aw upgrade ignores it: aw %s itself finishes the upgrade\n", target)
+				stderr.Printf("aw: AW_TOOL_PATH is set, and aw upgrade ignores it: aw %s itself finishes the upgrade\n", target)
 			}
 			if target != from {
 				if err := app.MovePin(cmd.ErrOrStderr(), ws.Owner, from, target, env); err != nil {
@@ -124,7 +125,7 @@ func releaseEnv() []string {
 
 // finishUpgrade is run by the new version, once the pin names it.
 func finishUpgrade(cmd *cobra.Command, from string, eject, take []string) error {
-	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	out, errOut := ui.NewOut(cmd.OutOrStdout()), ui.NewOut(cmd.ErrOrStderr())
 	to := frameworkVersion()
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -145,8 +146,8 @@ func finishUpgrade(cmd *cobra.Command, from string, eject, take []string) error 
 		// The notes are a count and where to read them: printed in full, they buried what the
 		// upgrade itself had to say. Breaking changes are still printed, one each.
 		_, breaking := upgrade.Changes(from, to)
-		fmt.Fprintf(out, "aw %s → %s: %s\n", ui.Clean(from), to, changeCount(upgrade.Entries(from, to)))
-		fmt.Fprintf(out, "aw changelog --since %s lists them.\n", ui.Clean(from))
+		out.Printf("aw %s → %s: %s\n", ui.Clean(from), to, changeCount(upgrade.Entries(from, to)))
+		out.Printf("aw changelog --since %s lists them.\n", ui.Clean(from))
 		for _, b := range breaking {
 			ui.NewOut(errOut).Warn("breaking: %s", b)
 		}
@@ -174,25 +175,25 @@ func finishUpgrade(cmd *cobra.Command, from string, eject, take []string) error 
 	report := app.Doctor(cmd.Context(), ws.Owner, to, doctor.Options{})
 	for _, check := range report.Checks {
 		if check.Status == doctor.Warn || check.Status == doctor.Fail {
-			fmt.Fprintf(errOut, "doctor: %s: %s\n", check.Name, ui.Clean(check.Message))
+			errOut.Printf("doctor: %s: %s\n", check.Name, ui.Clean(check.Message))
 		}
 	}
 	if hint := auditHint(c, from, to, report.Suggestions); hint != "" {
-		fmt.Fprintln(out, hint)
+		out.Println(hint)
 	}
 	if len(edited) > 0 {
 		for _, f := range edited {
-			fmt.Fprintf(errOut, "%s was edited by hand, so aw left it alone → keep the edit with aw upgrade --to %s --eject %s, or take the new version with --take %s\n", f, to, f, f)
+			errOut.Printf("%s was edited by hand, so aw left it alone → keep the edit with aw upgrade --to %s --eject %s, or take the new version with --take %s\n", f, to, f, f)
 		}
 		return &silentError{errors.New("managed files need a decision")}
 	}
 	if !report.OK {
 		return &silentError{errors.New("aw doctor found problems")}
 	}
-	fmt.Fprintln(out, "Next: commit this, and open a merge request. Everyone else gets it with git pull.")
+	out.Println("Next: commit this, and open a merge request. Everyone else gets it with git pull.")
 	// A configuration change that uses what this version adds, merged before the new pin, leaves the
 	// default branch with a workspace.toml its own pinned aw cannot read.
-	fmt.Fprintln(out, "Put any workspace.toml change that needs this version in the same merge request: merged apart, the default branch is broken in between.")
+	out.Println("Put any workspace.toml change that needs this version in the same merge request: merged apart, the default branch is broken in between.")
 	return nil
 }
 

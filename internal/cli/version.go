@@ -2,8 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"fmt"
-	"io"
 	"runtime/debug"
 	"strings"
 
@@ -11,6 +9,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/state"
+	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
 // version is the framework version. Release builds set it with
@@ -50,7 +49,7 @@ func newVersionCmd() *cobra.Command {
 		Short: "Print the framework, configuration schema and state schema versions",
 		Args:  cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
-			return printVersion(cmd.OutOrStdout(), asJSON)
+			return printVersion(ui.NewOut(cmd.OutOrStdout()), asJSON)
 		}),
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the versions as JSON")
@@ -58,14 +57,14 @@ func newVersionCmd() *cobra.Command {
 }
 
 // printVersion is the output of aw version, and of aw --version.
-func printVersion(out io.Writer, asJSON bool) error {
+func printVersion(out *ui.Out, asJSON bool) error {
 	v := currentVersion()
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(v)
 	}
-	_, err := fmt.Fprintf(out, "aw %s (config schema %d, state schema %d)\n",
+	_, err := out.Printf("aw %s (config schema %d, state schema %d)\n",
 		v.Version, v.ConfigSchema, v.StateSchema)
 	return err
 }

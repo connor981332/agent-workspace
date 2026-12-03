@@ -197,6 +197,22 @@ var hardRules = []hardRule{
 		}),
 	},
 	{
+		name: "a command printing around ui.Out",
+		why:  "commands render through ui.Out, which knows the terminal, its live region and the log; fmt may still fill a buffer (plans/architecture.md, phase 5)",
+		in:   []string{"internal/cli"},
+		find: rawPrints,
+	},
+	{
+		name:    "a question asked by hand",
+		why:     "ui.Ask and ui.Confirm are the one way to read an answer from a person (plans/architecture.md, phase 5)",
+		allowed: []string{"internal/ui"},
+		in:      []string{"internal/cli", "internal/app"},
+		find: calls(func(c *ast.CallExpr) bool {
+			se, ok := c.Fun.(*ast.SelectorExpr)
+			return ok && se.Sel.Name == "ReadString"
+		}),
+	},
+	{
 		name:    "text cut at the arrow",
 		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
 		allowed: []string{"internal/problem"},
@@ -530,5 +546,24 @@ func sqlCalls(s sourceFile) []token.Pos {
 		}
 		lit, ok := c.Args[i].(*ast.BasicLit)
 		return ok && lit.Kind == token.STRING
+	})(s)
+}
+
+// rawPrints finds fmt.Print, Println and Printf, and fmt.Fprint, Fprintln and Fprintf to anything
+// but a buffer being filled (&b).
+func rawPrints(s sourceFile) []token.Pos {
+	return calls(func(c *ast.CallExpr) bool {
+		for _, name := range []string{"Print", "Println", "Printf"} {
+			if isCall(c, "fmt", name) {
+				return true
+			}
+		}
+		for _, name := range []string{"Fprint", "Fprintln", "Fprintf"} {
+			if isCall(c, "fmt", name) && len(c.Args) > 0 {
+				_, buffer := c.Args[0].(*ast.UnaryExpr)
+				return !buffer
+			}
+		}
+		return false
 	})(s)
 }

@@ -44,6 +44,7 @@ says its position and exits with status 3; you are told on a later tool call whe
 With --wait it waits in the foreground instead. The owner goes to the front of the queue.`,
 		Args: cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stderr := ui.NewOut(cmd.ErrOrStderr())
 			w, err := openForWrite()
 			if err != nil {
 				return err
@@ -82,7 +83,7 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 			for wait && !out.Granted {
 				if p := out.Positions[r.Name]; p != position {
 					position = p
-					fmt.Fprintf(cmd.ErrOrStderr(), "aw: waiting for a seat on %s: position %d in line\n", r.Name, p)
+					stderr.Printf("aw: waiting for a seat on %s: position %d in line\n", r.Name, p)
 				}
 				select {
 				case <-ctx.Done():
@@ -98,7 +99,7 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 				}
 			}
 			for _, e := range out.Evicted {
-				fmt.Fprintf(cmd.ErrOrStderr(), "aw: stopping %s, held by lane %s\n", e.Resource, ui.Clean(e.Lane))
+				stderr.Printf("aw: stopping %s, held by lane %s\n", e.Resource, ui.Clean(e.Lane))
 			}
 			broker.Stop(ctx, out.Evicted)
 			if !out.Granted {
@@ -116,20 +117,20 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 			if r.Kind == "process" {
 				res.URLs = app.URLsOf(w.Cfg, r, l)
 			}
-			stdout := cmd.OutOrStdout()
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				return writeJSON(stdout, res)
 			}
-			fmt.Fprintf(stdout, "Holding seat %d on %s.\n", l.Seat, r.Name)
+			stdout.Printf("Holding seat %d on %s.\n", l.Seat, r.Name)
 			if position > 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "aw: a seat on %s is yours, after waiting at position %d\n", r.Name, position)
+				stderr.Printf("aw: a seat on %s is yours, after waiting at position %d\n", r.Name, position)
 			}
 			if res.Token != "" {
-				fmt.Fprintf(stdout, "  token %s (AW_TOKEN_%s)\n", ui.Clean(res.Token), app.EnvName(r.Name))
+				stdout.Printf("  token %s (AW_TOKEN_%s)\n", ui.Clean(res.Token), app.EnvName(r.Name))
 			}
 			for _, full := range r.Servers {
 				if _, name, _ := app.ServerOf(w.Cfg, full); res.URLs[name] != "" {
-					fmt.Fprintf(stdout, "  %s %s\n", name, res.URLs[name])
+					stdout.Printf("  %s %s\n", name, res.URLs[name])
 				}
 			}
 			return nil
@@ -146,6 +147,7 @@ func newStopCmd() *cobra.Command {
 		Short: "Give up a seat, or a place in line, and stop this lane's servers on it",
 		Args:  cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			t := timing.Start()
 			w, err := openForWrite()
 			if err != nil {
@@ -170,14 +172,14 @@ func newStopCmd() *cobra.Command {
 				t.Report(cmd.ErrOrStderr(), "stop")
 			}
 			if errors.Is(err, broker.ErrNotHeld) {
-				fmt.Fprintf(cmd.OutOrStdout(), "This lane holds no seat on %s.\n", r.Name)
+				stdout.Printf("This lane holds no seat on %s.\n", r.Name)
 				return nil
 			}
 			if err != nil {
 				return err
 			}
 			stop()
-			fmt.Fprintf(cmd.OutOrStdout(), "Released %s.\n", r.Name)
+			stdout.Printf("Released %s.\n", r.Name)
 			return nil
 		}),
 	}
@@ -237,7 +239,7 @@ func newQueueCmd() *cobra.Command {
 				}
 				rows = append(rows, one)
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				if rows == nil {
 					rows = []row{}
@@ -251,12 +253,12 @@ func newQueueCmd() *cobra.Command {
 				return ui.Clean(name)
 			}
 			for _, r := range rows {
-				fmt.Fprintf(out, "%s (%d of %d)\n", r.Resource, len(r.Holders), r.Capacity)
+				out.Printf("%s (%d of %d)\n", r.Resource, len(r.Holders), r.Capacity)
 				for _, l := range r.Holders {
-					fmt.Fprintf(out, "  seat %d  %-20s %s\n", l.Seat, who(l.Lane, l.LaneName), l.State)
+					out.Printf("  seat %d  %-20s %s\n", l.Seat, who(l.Lane, l.LaneName), l.State)
 				}
 				for i, e := range r.Waiting {
-					fmt.Fprintf(out, "  %d. waiting  %s\n", i+1, who(e.Lane, e.LaneName))
+					out.Printf("  %d. waiting  %s\n", i+1, who(e.Lane, e.LaneName))
 				}
 			}
 			return nil

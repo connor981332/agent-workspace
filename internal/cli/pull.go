@@ -39,7 +39,7 @@ run this to start new lanes from the newest work. Existing lanes are not changed
 					failed++
 				}
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				if err := writeJSON(out, map[string]any{"repos": results}); err != nil {
 					return err
@@ -53,7 +53,7 @@ run this to start new lanes from the newest work. Existing lanes are not changed
 					if r.Detail != "" {
 						line += " (" + ui.Clean(r.Detail) + ")"
 					}
-					fmt.Fprintln(out, line)
+					out.Println(line)
 				}
 			}
 			if failed > 0 {

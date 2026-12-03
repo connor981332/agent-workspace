@@ -39,7 +39,7 @@ func newAddCmd() *cobra.Command {
 			if ws.LaneRoot != "" {
 				return fmt.Errorf("modules are installed in the owner checkout → run this in %s", ui.Clean(ws.Owner))
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			for _, name := range args {
 				res, err := modules.Install(ws.Owner, c.Workspace.Namespace, c.Workspace.Name, name)
 				if err != nil {
@@ -51,13 +51,13 @@ func newAddCmd() *cobra.Command {
 					}
 				}
 				for _, f := range res.Files {
-					fmt.Fprintf(out, "%s: wrote %s\n", name, f)
+					out.Printf("%s: wrote %s\n", name, f)
 				}
 			}
 			if err := app.AfterModules(cmd.Context(), ws, c); err != nil {
 				return err
 			}
-			fmt.Fprintln(out, "Next: review and commit these files.")
+			out.Println("Next: review and commit these files.")
 			return nil
 		}),
 	})
@@ -70,6 +70,7 @@ func newModulesCmd() *cobra.Command {
 		Short: "List the first-party modules, and which this workspace has",
 		Args:  cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			var installed []string
 			if ws, _, err := loadConfig(); err == nil {
 				installed = modules.Installed(ws.Owner)
@@ -83,7 +84,7 @@ func newModulesCmd() *cobra.Command {
 				if slices.Contains(installed, m.Name) {
 					mark = "*"
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s %-16s %s\n", mark, m.Name, m.Summary)
+				stdout.Printf("%s %-16s %s\n", mark, m.Name, m.Summary)
 			}
 			return nil
 		}),
@@ -96,6 +97,7 @@ func newEjectCmd() *cobra.Command {
 		Short: "Stop aw managing a module's files, or one file, so that the team owns them",
 		Args:  cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			ws, c, err := loadConfig()
 			if err != nil {
 				return err
@@ -105,7 +107,7 @@ func newEjectCmd() *cobra.Command {
 				return err
 			}
 			for _, f := range released {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s is yours now: aw will not manage it\n", f)
+				stdout.Printf("%s is yours now: aw will not manage it\n", f)
 			}
 			return nil
 		}),
@@ -168,14 +170,14 @@ to register receives them: registering stops the forwarder of the lane before, w
 				return err
 			}
 			defer w.Close()
-			ctx, out := cmd.Context(), cmd.OutOrStdout()
+			ctx, out := cmd.Context(), ui.NewOut(cmd.OutOrStdout())
 			if list {
 				for _, name := range slices.Sorted(mapsKeys(w.Cfg.Webhooks)) {
 					who := "nobody"
 					if rec := w.WebhookHolder(name); rec != "" {
 						who = ui.Clean(rec)
 					}
-					fmt.Fprintf(out, "%s → %s\n", name, who)
+					out.Printf("%s → %s\n", name, who)
 				}
 				return nil
 			}
@@ -191,10 +193,10 @@ to register receives them: registering stops the forwarder of the lane before, w
 				return err
 			}
 			if res.Stopped {
-				fmt.Fprintf(out, "Stopped the %s forwarder.\n", args[0])
+				out.Printf("Stopped the %s forwarder.\n", args[0])
 				return nil
 			}
-			fmt.Fprintf(out, "%s webhooks now come to %s, at %s.\n", args[0], ui.Clean(res.Lane), res.URL)
+			out.Printf("%s webhooks now come to %s, at %s.\n", args[0], ui.Clean(res.Lane), res.URL)
 			return nil
 		}),
 	}
@@ -241,6 +243,7 @@ func newPlanCmd() *cobra.Command {
 		Short: "Start a plan in your own area (--team for the team's plans/)",
 		Args:  cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			ws, c, err := enabled()
 			if err != nil {
 				return err
@@ -267,7 +270,7 @@ func newPlanCmd() *cobra.Command {
 			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), ui.Clean(path))
+			stdout.Println(ui.Clean(path))
 			return nil
 		}),
 	}
@@ -278,6 +281,7 @@ func newPlanCmd() *cobra.Command {
 		Short: "Show where the plans stand: the team's, and your own",
 		Args:  cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			ws, c, err := enabled()
 			if err != nil {
 				return err
@@ -294,7 +298,7 @@ func newPlanCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), map[string]any{"plans": all})
 			}
 			for _, p := range all {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s · next: %s\n", p.Slug, p.Fields["State"], ui.Clean(p.Fields["Next step"]))
+				stdout.Printf("%s  %s · next: %s\n", p.Slug, p.Fields["State"], ui.Clean(p.Fields["Next step"]))
 			}
 			return nil
 		}),
@@ -305,6 +309,7 @@ func newPlanCmd() *cobra.Command {
 		Short: "Move one of your plans to the team's plans/, and add it to the index",
 		Args:  cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			ws, c, err := enabled()
 			if err != nil {
 				return err
@@ -341,13 +346,14 @@ func newPlanCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(f, "| [%s.md](%s.md) | %s | %s | |\n", args[0], args[0], s.Fields["State"], s.Fields["Updated"])
+				row := fmt.Sprintf("| [%s.md](%s.md) | %s | %s | |\n", args[0], args[0], s.Fields["State"], s.Fields["Updated"])
+				_, _ = io.WriteString(f, row)
 				f.Close()
 			}
 			if err := os.Remove(from); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Moved it to plans/%s.md. Commit it, so the team has it.\n", args[0])
+			stdout.Printf("Moved it to plans/%s.md. Commit it, so the team has it.\n", args[0])
 			return nil
 		}),
 	}
@@ -360,6 +366,8 @@ func newCheckDocsCmd() *cobra.Command {
 		Use:   "check-docs [directory…]",
 		Short: "Check the plan convention and the relative Markdown links, everywhere or under the directories",
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stderr := ui.NewOut(cmd.ErrOrStderr())
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			root, err := os.Getwd()
 			if err != nil {
 				return err
@@ -375,11 +383,11 @@ func newCheckDocsCmd() *cobra.Command {
 				return err
 			}
 			if len(problems) == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "Docs check passed.")
+				stdout.Println("Docs check passed.")
 				return nil
 			}
 			for _, p := range problems {
-				fmt.Fprintln(cmd.ErrOrStderr(), p)
+				stderr.Println(p)
 			}
 			return &silentError{fmt.Errorf("%s problems", strconv.Itoa(len(problems)))}
 		}),

@@ -63,8 +63,9 @@ without it every project is set up.`,
 
 // setupWorkspace is aw setup for the workspace, which aw onboard runs first. It is safe to rerun.
 func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config, harnessName string, startContainers, asJSON bool) error {
-	errOut := cmd.ErrOrStderr()
-	progress := cmd.OutOrStdout()
+	stderr := ui.NewOut(cmd.ErrOrStderr())
+	errOut := ui.NewOut(cmd.ErrOrStderr())
+	progress := ui.NewOut(cmd.OutOrStdout())
 	if asJSON {
 		progress = errOut // standard output is the JSON
 	}
@@ -75,7 +76,7 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 		return err
 	}
 	reportSecrets(ws.Owner, c, errOut)
-	fmt.Fprintln(progress, "Installing aw's hooks and instructions")
+	progress.Println("Installing aw's hooks and instructions")
 	results, err := app.InstallGitHooks(context.Background(), ws.Owner, c)
 	if err != nil {
 		return err
@@ -96,7 +97,7 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 		return err
 	}
 	for _, f := range skillEdits {
-		fmt.Fprintf(errOut, "warning: %s was edited by hand, so aw left it alone\n", f)
+		errOut.Printf("warning: %s was edited by hand, so aw left it alone\n", f)
 	}
 	sandboxes, err := app.SetupSandboxes(ws, c)
 	if err != nil {
@@ -117,48 +118,48 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 		}
 		return finish
 	}
-	out := cmd.OutOrStdout()
+	out := ui.NewOut(cmd.OutOrStdout())
 	var already []string
 	for _, r := range results {
 		name := ui.Clean(repoName(c, r.Repo))
 		switch {
 		case r.Missing:
-			fmt.Fprintf(errOut, "%s is not cloned yet, so it has no hooks\n", name)
+			errOut.Printf("%s is not cloned yet, so it has no hooks\n", name)
 		case r.Installed:
-			fmt.Fprintf(out, "%s: installed the hooks dispatcher\n", name)
+			out.Printf("%s: installed the hooks dispatcher\n", name)
 		default:
 			already = append(already, name)
 		}
 	}
 	if len(already) > 0 {
-		fmt.Fprintf(out, "Hooks dispatcher already set up in %s\n", strings.Join(already, ", "))
+		out.Printf("Hooks dispatcher already set up in %s\n", strings.Join(already, ", "))
 	}
 	changed := false
 	for _, c := range configs {
 		if c.Changed {
 			changed = true
-			fmt.Fprintf(out, "%s: wrote aw's hooks\n", ui.Clean(c.Path))
+			out.Printf("%s: wrote aw's hooks\n", ui.Clean(c.Path))
 		}
 	}
 	for _, r := range instructions {
 		switch {
 		case r.Edited:
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", r.Note)
+			stderr.Printf("warning: %s\n", r.Note)
 		case r.Changed && r.Path != app.PersonalPath:
 			changed = true
-			fmt.Fprintf(out, "%s: wrote the instructions\n", r.Path)
+			out.Printf("%s: wrote the instructions\n", r.Path)
 		case r.Changed:
-			fmt.Fprintf(out, "%s: wrote your personal instructions (Git ignores this file)\n", r.Path)
+			out.Printf("%s: wrote your personal instructions (Git ignores this file)\n", r.Path)
 		}
 	}
 	for _, r := range sandboxes {
 		if r.Note != "" {
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: %s\n", r.Path, r.Note)
+			stderr.Printf("warning: %s: %s\n", r.Path, r.Note)
 		}
 	}
 	changed = changed || len(skills) > 0
 	if changed {
-		fmt.Fprintln(out, "Lanes work with these files as they are; commit them when you are ready. Codex asks once to trust project hooks, and Grok to trust the folder (/hooks-trust).")
+		out.Println("Lanes work with these files as they are; commit them when you are ready. Codex asks once to trust project hooks, and Grok to trust the folder (/hooks-trust).")
 	}
 	problems := 0
 	warn := ui.NewOut(cmd.ErrOrStderr())

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -66,18 +65,19 @@ time rather than at the next command. It is optional, and has no authority the c
 --install writes a systemd user unit, or a launchd agent on macOS, and prints how to start it.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
+			stderr := ui.NewOut(cmd.ErrOrStderr())
 			ws, c, err := loadConfig()
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if install || uninstall {
 				path, start, stop := servicePaths(c)
 				if uninstall {
 					if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 						return err
 					}
-					fmt.Fprintf(out, "Removed %s. To stop it now: %s\n", ui.Clean(path), stop)
+					out.Printf("Removed %s. To stop it now: %s\n", ui.Clean(path), stop)
 					return nil
 				}
 				exe := filepath.Join(ws.Owner, "bin", "aw")
@@ -96,7 +96,7 @@ time rather than at the next command. It is optional, and has no authority the c
 				if err := t.Execute(f, map[string]string{"Namespace": c.Workspace.Namespace, "Owner": ws.Owner, "Exe": exe, "Label": "com.agent-workspace." + c.Workspace.Namespace}); err != nil {
 					return err
 				}
-				fmt.Fprintf(out, "Wrote %s. To start it: %s\n", ui.Clean(path), start)
+				out.Printf("Wrote %s. To start it: %s\n", ui.Clean(path), start)
 				return nil
 			}
 			if once {
@@ -108,7 +108,7 @@ time rather than at the next command. It is optional, and has no authority the c
 			defer tick.Stop()
 			for {
 				if err := superviseOnce(ctx); err != nil && ctx.Err() == nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "aw supervise: %v\n", err)
+					stderr.Printf("aw supervise: %v\n", err)
 				}
 				select {
 				case <-ctx.Done():

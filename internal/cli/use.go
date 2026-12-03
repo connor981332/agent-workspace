@@ -76,19 +76,19 @@ names another, which only the human does.`,
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), u)
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			switch {
 			case len(u.Added) == 0:
-				fmt.Fprintf(out, "Lane %s already has %s.\n", ui.Clean(u.Lane.Name), strings.Join(args, ", "))
+				out.Printf("Lane %s already has %s.\n", ui.Clean(u.Lane.Name), strings.Join(args, ", "))
 			default:
 				then := "Their setup runs on their first aw run or aw serve."
 				if !lifecycle.Lazy(w.Cfg) {
 					then = "They are set up."
 				}
-				fmt.Fprintf(out, "Checked out %s in lane %s, on its branch. %s\n", strings.Join(u.Added, ", "), ui.Clean(u.Lane.Name), then)
+				out.Printf("Checked out %s in lane %s, on its branch. %s\n", strings.Join(u.Added, ", "), ui.Clean(u.Lane.Name), then)
 			}
 			if note != "" {
-				fmt.Fprintf(out, "Note: %s.\n", note)
+				out.Printf("Note: %s.\n", note)
 			}
 			return nil
 		}),

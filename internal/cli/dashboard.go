@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,12 +46,13 @@ func statuses(cmd *cobra.Command, m *lanes.Manager, o lanes.StatusOptions) ([]*l
 // dashboard is aw with no arguments: what needs you, what is running, what is parked, and what can
 // be cleaned up. It reads local state only (R81).
 func dashboard(cmd *cobra.Command, asJSON bool) error {
+	stdout := ui.NewOut(cmd.OutOrStdout())
 	cwd, _ := os.Getwd()
 	if _, err := workspace.Find(cwd); err != nil {
 		var nf *workspace.NotFoundError
 		if errors.As(err, &nf) && !asJSON {
-			fmt.Fprintln(cmd.OutOrStdout(), "Not inside an Agent Workspace. Create one with aw init, or cd into one.")
-			fmt.Fprintln(cmd.OutOrStdout())
+			stdout.Println("Not inside an Agent Workspace. Create one with aw init, or cd into one.")
+			stdout.Println()
 			return cmd.Help()
 		}
 		return err
@@ -75,8 +75,8 @@ func dashboard(cmd *cobra.Command, asJSON bool) error {
 		return writeJSON(out, map[string]any{"lanes": all, "pair_sessions": pairs})
 	}
 	width := ui.Width(os.Stdout)
-	printSections(out, all, width, false)
-	printPairs(out, m.WS.Owner, pairs, width)
+	printSections(ui.NewOut(out), all, width, false)
+	printPairs(ui.NewOut(out), m.WS.Owner, pairs, width)
 	return nil
 }
 
@@ -105,22 +105,22 @@ func ownerBranch(owner string) string {
 	return branch
 }
 
-func printPairs(out io.Writer, owner string, pairs []state.Session, width int) {
+func printPairs(out *ui.Out, owner string, pairs []state.Session, width int) {
 	if len(pairs) == 0 {
 		return
 	}
-	fmt.Fprintln(out, ui.Fit("PAIR SESSIONS (in the owner checkout)", width))
+	out.Println(ui.Fit("PAIR SESSIONS (in the owner checkout)", width))
 	for _, s := range pairs {
 		purpose := s.Purpose
 		if purpose == "" { // no prompt seen yet: the branch says what it is working on (ux.md)
 			purpose = ownerBranch(owner)
 		}
-		fmt.Fprintln(out, ui.Fit(fmt.Sprintf("  %-16s started %-10s %s", ui.Clean(s.Harness), ago(s.Started), quoted(purpose)), width))
+		out.Println(ui.Fit(fmt.Sprintf("  %-16s started %-10s %s", ui.Clean(s.Harness), ago(s.Started), quoted(purpose)), width))
 	}
 }
 
-func printSections(out io.Writer, all []*lanes.LaneStatus, width int, detail bool) {
-	line := func(s string) { fmt.Fprintln(out, ui.Fit(s, width)) }
+func printSections(out *ui.Out, all []*lanes.LaneStatus, width int, detail bool) {
+	line := func(s string) { out.Println(ui.Fit(s, width)) }
 	section := func(title, which string) {
 		var these []*lanes.LaneStatus
 		for _, ls := range all {
@@ -323,7 +323,7 @@ or its number. aw recap shows each lane in full. It writes nothing.`,
 					return err
 				}
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			type row struct {
 				Number  int    `json:"number"`
 				Dir     string `json:"dir"`
@@ -363,7 +363,7 @@ or its number. aw recap shows each lane in full. It writes nothing.`,
 				return writeJSON(out, map[string]any{"lanes": rows})
 			}
 			if len(rows) == 0 {
-				fmt.Fprintln(out, `No lanes. aw new "<purpose>" starts one with a harness, and aw attach "<purpose>" claims one for this session.`)
+				out.Println(`No lanes. aw new "<purpose>" starts one with a harness, and aw attach "<purpose>" claims one for this session.`)
 				return nil
 			}
 			// One row a lane, cut to the terminal's width: the purpose gives way, and the lane's
@@ -449,13 +449,13 @@ also asks the forge for each change's state, within a deadline. It writes nothin
 					return err
 				}
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				data, err := json.Marshal(map[string]any{"lanes": ss, "pair_sessions": pairs, "efforts": efforts(m.WS, ss)})
 				if err != nil {
 					return err
 				}
-				_, err = fmt.Fprintln(out, string(data))
+				_, err = out.Println(string(data))
 				return err
 			}
 			printSections(out, ss, ui.Width(os.Stdout), true)
@@ -519,7 +519,7 @@ func efforts(ws *workspace.Workspace, ss []*lanes.LaneStatus) []effort {
 
 // continueHint ends aw lanes with how to continue a lane that no session is running in: aw resume
 // for a lane whose last session can be reopened, and aw open for any of them.
-func continueHint(out io.Writer, m *lanes.Manager, all []state.Lane) error {
+func continueHint(out *ui.Out, m *lanes.Manager, all []state.Lane) error {
 	recs, err := state.Sessions(m.Store.DB())
 	if err != nil {
 		return err
@@ -552,11 +552,11 @@ func continueHint(out io.Writer, m *lanes.Manager, all []state.Lane) error {
 	if len(idle) == 0 {
 		return nil
 	}
-	fmt.Fprintln(out, "\nContinue a lane:")
+	out.Println("\nContinue a lane:")
 	if len(resumable) > 0 {
-		fmt.Fprintf(out, "   aw resume <lane>   reopen its last session where it stopped (%s)\n", strings.Join(resumable, ", "))
+		out.Printf("   aw resume <lane>   reopen its last session where it stopped (%s)\n", strings.Join(resumable, ", "))
 	}
-	fmt.Fprintln(out, "   aw open <lane>     start a fresh session that begins with the lane's latest handoff")
+	out.Println("   aw open <lane>     start a fresh session that begins with the lane's latest handoff")
 	// And how to clear lanes nobody works in, which is what frees room for new ones.
 	var parked, ready []string
 	for _, l := range all {
@@ -568,15 +568,15 @@ func continueHint(out io.Writer, m *lanes.Manager, all []state.Lane) error {
 			ready = append(ready, ui.Clean(l.Name))
 		}
 	}
-	fmt.Fprintln(out, "\nClear lanes:")
-	fmt.Fprintln(out, "   aw sweep           see which lanes are proven merged; aw sweep --apply recycles them")
+	out.Println("\nClear lanes:")
+	out.Println("   aw sweep           see which lanes are proven merged; aw sweep --apply recycles them")
 	if len(ready) > 0 {
-		fmt.Fprintf(out, "   review and merge   the lanes ready for review (%s), so that sweep can recycle them\n", strings.Join(ready, ", "))
+		out.Printf("   review and merge   the lanes ready for review (%s), so that sweep can recycle them\n", strings.Join(ready, ", "))
 	}
 	if len(parked) > 0 {
-		fmt.Fprintf(out, "   aw discard <lane>  abandon parked work you no longer need (%s); its branches are archived\n", strings.Join(parked, ", "))
+		out.Printf("   aw discard <lane>  abandon parked work you no longer need (%s); its branches are archived\n", strings.Join(parked, ", "))
 	} else {
-		fmt.Fprintln(out, "   aw discard <lane>  abandon a lane's work; its branches are archived first")
+		out.Println("   aw discard <lane>  abandon a lane's work; its branches are archived first")
 	}
 	return nil
 }

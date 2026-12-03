@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"database/sql"
 	"errors"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/lanes"
@@ -81,19 +79,17 @@ func describe(c candidate) string {
 }
 
 func pick(cmd *cobra.Command, all []candidate) (candidate, error) {
-	out := cmd.OutOrStdout()
+	out := ui.NewOut(cmd.OutOrStdout())
 	if len(all) == 0 {
 		return candidate{}, errors.New("there are no sessions to resume → aw new starts one")
 	}
 	for i, c := range all {
-		fmt.Fprintf(out, "%d. %s\n", i+1, describe(c))
+		out.Printf("%d. %s\n", i+1, describe(c))
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if !ui.Interactive(os.Stdin) {
 		return candidate{}, &silentError{errors.New("name the session to resume: aw resume <name>")}
 	}
-	fmt.Fprint(out, "Resume which? ")
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	n, err := strconv.Atoi(strings.TrimSpace(line))
+	n, err := strconv.Atoi(ui.Ask(os.Stdin, out, "Resume which?"))
 	if err != nil || n < 1 || n > len(all) {
 		return candidate{}, errors.New("no session was chosen")
 	}
@@ -185,6 +181,7 @@ With --shell, it starts your own shell in the lane instead, with the lane's envi
 
 // resumeAll reopens every interrupted session in the background of the multiplexer.
 func resumeAll(cmd *cobra.Command, w *app.App, all []candidate) error {
+	stderr := ui.NewOut(cmd.ErrOrStderr())
 	opened := 0
 	for _, c := range all {
 		if c.session.State != state.SessionInterrupted || (c.lane != nil && c.lane.State == state.LaneParked) {
@@ -192,7 +189,7 @@ func resumeAll(cmd *cobra.Command, w *app.App, all []candidate) error {
 		}
 		args, known := app.ResumeArgs(c.session.Harness, c.session.HarnessSession)
 		if !known || sessions.MadeUp(c.session.HarnessSession) {
-			fmt.Fprintf(cmd.ErrOrStderr(), "aw: %s cannot be resumed: %s never reported its session ID → aw open %s\n", ui.Clean(c.label), ui.Clean(c.session.Harness), ui.Clean(c.label))
+			stderr.Printf("aw: %s cannot be resumed: %s never reported its session ID → aw open %s\n", ui.Clean(c.label), ui.Clean(c.session.Harness), ui.Clean(c.label))
 			continue
 		}
 		if err := resumeInMux(cmd, w, c, args, true); err != nil {
@@ -209,6 +206,7 @@ func resumeAll(cmd *cobra.Command, w *app.App, all []candidate) error {
 // resumeInMux reopens a session in the multiplexer. Whether the harness managed it cannot be seen
 // from here, so there is no fallback to aw open.
 func resumeInMux(cmd *cobra.Command, w *app.App, c candidate, args []string, background bool) error {
+	stderr := ui.NewOut(cmd.ErrOrStderr())
 	s := c.session
 	dir := w.WS.Owner
 	if c.lane != nil {
@@ -228,19 +226,19 @@ func resumeInMux(cmd *cobra.Command, w *app.App, c candidate, args []string, bac
 	}); err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "aw: resumed %s in %s\n", ui.Clean(c.label), where)
+	stderr.Printf("aw: resumed %s in %s\n", ui.Clean(c.label), where)
 	return nil
 }
 
 func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
-	errOut := cmd.ErrOrStderr()
+	errOut := ui.NewOut(cmd.ErrOrStderr())
 	s := c.session
 	args, known := app.ResumeArgs(s.Harness, s.HarnessSession)
 	if !known || sessions.MadeUp(s.HarnessSession) {
 		if c.lane == nil {
 			return fmt.Errorf("this pair session cannot be resumed, because %s never reported its session ID → aw pair starts a new one", ui.Clean(s.Harness))
 		}
-		fmt.Fprintf(errOut, "aw: %s cannot resume this session, so this opens a new one on lane %s\n", ui.Clean(s.Harness), ui.Clean(c.lane.Name))
+		errOut.Printf("aw: %s cannot resume this session, so this opens a new one on lane %s\n", ui.Clean(s.Harness), ui.Clean(c.lane.Name))
 		return open(cmd, w, *c.lane, s.Harness)
 	}
 	if useMux {
@@ -261,7 +259,7 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 	if err := w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.JoinSession(tx, s.ID, os.Getpid(), start) }); err != nil {
 		return err
 	}
-	fmt.Fprintf(errOut, "aw: resuming %s in %s\n", ui.Clean(s.Harness), ui.Clean(dir))
+	errOut.Printf("aw: resuming %s in %s\n", ui.Clean(s.Harness), ui.Clean(dir))
 	env := append(append(os.Environ(), sessions.Env(s.Harness, s.HarnessSession, os.Getpid())...), "PWD="+dir)
 	began := time.Now()
 	code, err := app.RunHost(dir, env, append([]string{s.Harness}, args...))
@@ -269,7 +267,7 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 		return err
 	}
 	if code != 0 && time.Since(began) < resumeGrace && c.lane != nil {
-		fmt.Fprintf(errOut, "aw: %s could not resume the session, so this opens a new one on lane %s\n", ui.Clean(s.Harness), ui.Clean(c.lane.Name))
+		errOut.Printf("aw: %s could not resume the session, so this opens a new one on lane %s\n", ui.Clean(s.Harness), ui.Clean(c.lane.Name))
 		// This process joined the session above; the session it was resuming did not come back.
 		if err := w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.InterruptSession(tx, s.ID) }); err != nil {
 			return err
@@ -331,6 +329,7 @@ func openPrompt(l state.Lane, h *state.Handoff) string {
 }
 
 func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) error {
+	stderr := ui.NewOut(cmd.ErrOrStderr())
 	if l.State == state.LaneParked {
 		return fmt.Errorf("lane %s is parked → aw unpark %s first", l.Name, l.Name)
 	}
@@ -364,7 +363,7 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) erro
 		return err
 	}
 	root := w.Lanes().Root(l.Number)
-	fmt.Fprintf(cmd.ErrOrStderr(), "aw: opening lane %s with %s\n", ui.Clean(l.Name), harnessLabel(harnessName))
+	stderr.Printf("aw: opening lane %s with %s\n", ui.Clean(l.Name), harnessLabel(harnessName))
 	m := w.Lanes()
 	env := append(append(os.Environ(), sessions.Env(harnessName, id, os.Getpid())...), "PWD="+root)
 	argv := append([]string{harnessName}, app.PromptArgs(harnessName, openPrompt(l, handoff))...)

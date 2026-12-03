@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 
@@ -26,7 +25,7 @@ Hooks and commands see the choice as AW_OPTION_<NAME>. A lane created earlier ke
 up with; aw setup <lane> brings it up to date where it can.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
-			_, c, err := loadProposedConfig(cmd.ErrOrStderr())
+			_, c, err := loadProposedConfig(ui.NewOut(cmd.ErrOrStderr()))
 			if err != nil {
 				return err
 			}
@@ -50,20 +49,20 @@ up with; aw setup <lane> brings it up to date where it can.`,
 				}
 				list = append(list, opt)
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				return writeJSON(out, map[string]any{"options": list})
 			}
 			if len(list) == 0 {
-				fmt.Fprintln(out, "This workspace has no options.")
+				out.Println("This workspace has no options.")
 				return nil
 			}
 			for _, o := range list {
-				fmt.Fprintf(out, "%s: %s", o.Name, ui.Clean(o.Chosen))
+				out.Printf("%s: %s", o.Name, ui.Clean(o.Chosen))
 				if o.Description != "" {
-					fmt.Fprintf(out, "  (%s)", ui.Clean(o.Description))
+					out.Printf("  (%s)", ui.Clean(o.Description))
 				}
-				fmt.Fprintln(out)
+				out.Println()
 				for _, ch := range o.Choices {
 					mark := "  "
 					if ch.Chosen {
@@ -73,7 +72,7 @@ up with; aw setup <lane> brings it up to date where it can.`,
 					if ch.Default {
 						suffix = " (default)"
 					}
-					fmt.Fprintf(out, "  %s%s%s\n", mark, ui.Clean(ch.Name), suffix)
+					out.Printf("  %s%s%s\n", mark, ui.Clean(ch.Name), suffix)
 				}
 			}
 			return nil
