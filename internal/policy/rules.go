@@ -715,7 +715,7 @@ func (s Scope) laneBranchChange(args []shell.Word) Decision {
 	}
 	publish := fmt.Sprintf("to publish it under another name, run bin/aw push --as <name>, which pushes %s to that name", own)
 	if hasArg(args, "--move", "--copy") || hasShortFlag(args, 'm') || hasShortFlag(args, 'M') || hasShortFlag(args, 'c') || hasShortFlag(args, 'C') {
-		return deny("git", problem.Errorf("git branch would rename or copy a branch, and a lane keeps its branch, %s, which aw tracks its work by", own).WithFix(fmt.Sprintf("%s", publish)).Protecting("the lane's branch, which aw tracks its work by"))
+		return deny("git", problem.Errorf("git branch would rename or copy a branch, and a lane keeps its branch, %s, which aw tracks its work by", own).WithFix(publish).Protecting("the lane's branch, which aw tracks its work by"))
 	}
 	listing := hasArg(args, "--list", "--delete", "--set-upstream-to", "--unset-upstream", "--edit-description", "--contains", "--no-contains",
 		"--merged", "--no-merged", "--points-at", "--show-current", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose") ||
