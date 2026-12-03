@@ -369,7 +369,7 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) erro
 	} else if !errors.Is(err, state.ErrNotFound) {
 		return err
 	}
-	id := "open-" + randomHex(8)
+	id := "open-" + app.RandomHex(8)
 	if err := claimForOpen(cmd.Context(), w, l, handoff, harnessName, id); err != nil {
 		return err
 	}

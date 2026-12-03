@@ -1,17 +1,26 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/connor981332/agent-workspace/internal/compose"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/harness"
+	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/shell"
+	"github.com/connor981332/agent-workspace/internal/ui"
+	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
 // HooksResult says what aw setup did to one repository.
@@ -136,3 +145,55 @@ func RegisterWorkspace(owner string) error {
 	_, err = fmt.Fprintln(f, owner)
 	return err
 }
+
+// CloneProjects clones the project repositories that are not here yet. Git always runs on the host.
+func CloneProjects(ctx context.Context, owner string, c *config.Config, out, stderr io.Writer) error {
+	names := make([]string, 0, len(c.Projects))
+	for name := range c.Projects {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		p := c.Projects[name]
+		dir := filepath.Join(owner, p.Directory)
+		if p.Directory == "." {
+			continue
+		}
+		if _, err := os.Stat(dir); err == nil {
+			continue
+		}
+		if p.Repo == "" {
+			fmt.Fprintf(stderr, "warning: %s\n", problem.Errorf("project %s is not cloned, and has no repo in workspace.toml", name).WithFix(fmt.Sprintf("clone it to %s, or set [projects.%s] repo", ui.Clean(dir), name)))
+			continue
+		}
+		step := ui.NewOut(out).Step("Cloning " + p.Repo)
+		var said bytes.Buffer
+		clone := exec.CommandContext(ctx, "git", "clone", "--", p.Repo, dir)
+		clone.Stdout, clone.Stderr = &said, &said
+		if err := clone.Run(); err != nil {
+			step.Fail(err.Error())
+			fmt.Fprint(stderr, said.String())
+			return problem.Errorf("cloning %s failed: %w", name, err).WithFix("check that you have access to it, then run aw setup again")
+		}
+		step.Done("into " + p.Directory)
+	}
+	return nil
+}
+
+// SetupSandboxes keeps the sandbox files out of Git and writes the owner checkout's.
+func SetupSandboxes(ws *workspace.Workspace, c *config.Config) ([]sandbox.Result, error) {
+	if err := sandbox.Exclude(ws.Owner); err != nil {
+		return nil, err
+	}
+	m := For(ws, c).Lanes()
+	return m.InstallOwnerSandbox()
+}
+
+// ApplySkills writes the managed skills, taking the new version of those in take. It returns the
+// skills it changed and those left alone because of a hand edit.
+func ApplySkills(owner string, take ...string) ([]string, []string, error) {
+	return compose.ApplySkills(owner, take...)
+}
+
+// PersonalPath is the harness's personal instructions file, which Git does not see.
+const PersonalPath = compose.PersonalPath

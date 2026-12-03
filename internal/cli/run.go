@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -126,7 +124,7 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	} else if line := enclosingSessionWarning(w); line != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), line)
 	}
-	id := "new-" + randomHex(8)
+	id := "new-" + app.RandomHex(8)
 	m := w.Lanes()
 	errOut := cmd.ErrOrStderr()
 	fmt.Fprintf(errOut, "aw: creating a lane for %q\n", ui.Clean(purpose))
@@ -349,11 +347,3 @@ func openInMux(cmd *cobra.Command, m config.Multiplexer, name, dir, harness, id 
 type usageError struct{ err error }
 
 func (e *usageError) Error() string { return e.err.Error() }
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(b)
-}

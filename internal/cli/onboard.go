@@ -2,13 +2,10 @@ package cli
 
 import (
 	"bufio"
-	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -21,44 +18,9 @@ import (
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
-	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
-
-// cloneProjects clones the project repositories that are not here yet. Git always runs on the host.
-func cloneProjects(ctx context.Context, owner string, c *config.Config, out, stderr io.Writer) error {
-	names := make([]string, 0, len(c.Projects))
-	for name := range c.Projects {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		p := c.Projects[name]
-		dir := filepath.Join(owner, p.Directory)
-		if p.Directory == "." {
-			continue
-		}
-		if _, err := os.Stat(dir); err == nil {
-			continue
-		}
-		if p.Repo == "" {
-			fmt.Fprintf(stderr, "warning: project %s is not cloned, and has no repo in workspace.toml → clone it to %s, or set [projects.%s] repo\n", name, ui.Clean(dir), name)
-			continue
-		}
-		step := ui.NewOut(out).Step("Cloning " + p.Repo)
-		var said bytes.Buffer
-		clone := exec.CommandContext(ctx, "git", "clone", "--", p.Repo, dir)
-		clone.Stdout, clone.Stderr = &said, &said
-		if err := clone.Run(); err != nil {
-			step.Fail(err.Error())
-			fmt.Fprint(stderr, said.String())
-			return fmt.Errorf("cloning %s failed: %w → check that you have access to it, then run aw setup again", name, err)
-		}
-		step.Done("into " + p.Directory)
-	}
-	return nil
-}
 
 var knownHarnesses = []string{"claude", "codex", "grok", "opencode"}
 
@@ -71,7 +33,7 @@ func ensureIndividual(c *config.Config, harness string, in io.Reader, out io.Wri
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
-	installed := slices.DeleteFunc(slices.Clone(knownHarnesses), func(h string) bool { _, err := exec.LookPath(h); return err != nil })
+	installed := slices.DeleteFunc(slices.Clone(knownHarnesses), func(h string) bool { return !app.Installed(h) })
 	suggested := "claude"
 	if len(installed) > 0 {
 		suggested = installed[0]
@@ -109,15 +71,6 @@ func reportSecrets(owner string, c *config.Config, stderr io.Writer) {
 			}
 		}
 	}
-}
-
-// setupSandboxes keeps the sandbox files out of Git and writes the owner checkout's.
-func setupSandboxes(ws *workspace.Workspace, c *config.Config) ([]sandbox.Result, error) {
-	if err := sandbox.Exclude(ws.Owner); err != nil {
-		return nil, err
-	}
-	m := app.For(ws, c).Lanes()
-	return m.InstallOwnerSandbox()
 }
 
 // installOwner installs dependencies in the owner checkout, skipping those whose stamp has not

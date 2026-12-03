@@ -23,11 +23,6 @@ import (
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
-// harnessEnv names the variable through which each harness tells its tool commands their session.
-var harnessEnv = []struct{ harness, env string }{
-	{"claude", "CLAUDE_CODE_SESSION_ID"}, {"codex", "CODEX_THREAD_ID"}, {"grok", "GROK_SESSION_ID"}, {"opencode", "OPENCODE_SESSION_ID"},
-}
-
 type issued struct{ harness, id, source string }
 
 // issuedIdentities are the sessions the environment says this is: AW_SESSION if aw new set it, else
@@ -41,18 +36,18 @@ func issuedIdentities() ([]issued, error) {
 		// AW_SESSION holds the name aw new made up, until the harness says its own. A hook has replaced
 		// that name in the record by now, and /clear gives a new ID, so the harness's is the true one.
 		if neverIdentified(state.Session{HarnessSession: id}) {
-			for _, e := range harnessEnv {
-				if real := os.Getenv(e.env); e.harness == h && real != "" {
-					return []issued{{h, real, e.env}}, nil
+			for _, e := range app.HarnessEnv {
+				if real := os.Getenv(e.Env); e.Harness == h && real != "" {
+					return []issued{{h, real, e.Env}}, nil
 				}
 			}
 		}
 		return []issued{{h, id, "AW_SESSION"}}, nil
 	}
 	var found []issued
-	for _, e := range harnessEnv {
-		if id := os.Getenv(e.env); id != "" {
-			found = append(found, issued{e.harness, id, e.env})
+	for _, e := range app.HarnessEnv {
+		if id := os.Getenv(e.Env); id != "" {
+			found = append(found, issued{e.Harness, id, e.Env})
 		}
 	}
 	return found, nil

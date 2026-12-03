@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
 	"strconv"
 
+	"github.com/connor981332/agent-workspace/internal/compose"
 	"github.com/connor981332/agent-workspace/internal/config"
 	gitrun "github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/harness/launch"
@@ -147,3 +150,28 @@ func RunHost(dir string, env, argv []string) (int, error) { return runners.RunHo
 
 // HasAWHooks reports whether aw's hooks are installed in the owner checkout.
 func HasAWHooks(owner string) bool { return sandbox.HasAWHooks(owner) }
+
+// HarnessEnv names the variable through which each harness tells its tool commands their session.
+var HarnessEnv = []struct{ Harness, Env string }{
+	{"claude", "CLAUDE_CODE_SESSION_ID"}, {"codex", "CODEX_THREAD_ID"}, {"grok", "GROK_SESSION_ID"}, {"opencode", "OPENCODE_SESSION_ID"},
+}
+
+// RandomHex is n random bytes, in hex: the made-up part of a session ID or a name.
+func RandomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+// OtherHooks names the hooks other tools have installed in the owner checkout's harness settings.
+func OtherHooks(owner string) []string { return sandbox.OtherHooks(owner) }
+
+// RehearseCommand is the command an onboarding lane's agent may run without asking.
+const RehearseCommand = sandbox.RehearseCommand
+
+// ApplyCompose writes the managed instruction files from the configuration, and returns what changed.
+func ApplyCompose(ctx context.Context, ws *workspace.Workspace, c *config.Config) ([]compose.Result, error) {
+	return compose.Apply(ctx, ws.Owner, c.Workspace.Name, c.Workspace.Namespace)
+}

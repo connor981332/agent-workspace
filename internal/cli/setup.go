@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
-	"github.com/connor981332/agent-workspace/internal/compose"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/doctor"
 	"github.com/connor981332/agent-workspace/internal/problem"
@@ -69,7 +68,7 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 	if asJSON {
 		progress = errOut // standard output is the JSON
 	}
-	if err := cloneProjects(cmd.Context(), ws.Owner, c, progress, errOut); err != nil {
+	if err := app.CloneProjects(cmd.Context(), ws.Owner, c, progress, errOut); err != nil {
 		return err
 	}
 	if err := ensureIndividual(c, harnessName, cmd.InOrStdin(), progress); err != nil {
@@ -88,18 +87,18 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 	if err := app.RegisterWorkspace(ws.Owner); err != nil {
 		return err
 	}
-	instructions, err := compose.Apply(cmd.Context(), ws.Owner, c.Workspace.Name, c.Workspace.Namespace)
+	instructions, err := app.ApplyCompose(cmd.Context(), ws, c)
 	if err != nil {
 		return err
 	}
-	skills, skillEdits, err := compose.ApplySkills(ws.Owner)
+	skills, skillEdits, err := app.ApplySkills(ws.Owner)
 	if err != nil {
 		return err
 	}
 	for _, f := range skillEdits {
 		fmt.Fprintf(errOut, "warning: %s was edited by hand, so aw left it alone\n", f)
 	}
-	sandboxes, err := setupSandboxes(ws, c)
+	sandboxes, err := app.SetupSandboxes(ws, c)
 	if err != nil {
 		return err
 	}
@@ -145,7 +144,7 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 		switch {
 		case r.Edited:
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", r.Note)
-		case r.Changed && r.Path != compose.PersonalPath:
+		case r.Changed && r.Path != app.PersonalPath:
 			changed = true
 			fmt.Fprintf(out, "%s: wrote the instructions\n", r.Path)
 		case r.Changed:

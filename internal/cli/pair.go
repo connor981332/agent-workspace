@@ -171,7 +171,7 @@ func startPairSession(cmd *cobra.Command, w *app.App, harnessName string, useMux
 			return err
 		}
 	}
-	id := "pair-" + randomHex(8)
+	id := "pair-" + app.RandomHex(8)
 	pid, start := os.Getpid(), ""
 	if useMux {
 		pid = 0 // the harness's own process is recorded by its first hook call
