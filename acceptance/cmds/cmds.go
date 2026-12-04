@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,6 +134,7 @@ func Commands() map[string]func(ts *testscript.TestScript, neg bool, args []stri
 		"workspace":        cmdWorkspace,
 		"safeguards":       cmdSafeguards,
 		"stubs":            cmdStubs,
+		"hide-tools":       cmdHideTools,
 		"json":             cmdJSON,
 		"owner-snapshot":   cmdOwnerSnapshot,
 		"owner-unchanged":  cmdOwnerUnchanged,
@@ -365,6 +367,33 @@ func withEager(toml string, projects []string) string {
 		toml += "\n"
 	}
 	return toml + "\n[lanes]\n" + line
+}
+
+// hide-tools <name>… gives a scenario a copy of PATH without the named executables. A developer's
+// installed multiplexer must not change tests for missing tools, or tests of a different CLI.
+func cmdHideTools(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) == 0 {
+		ts.Fatalf("usage: hide-tools <name>…")
+	}
+	dir := filepath.Join(ts.Getenv("WORK"), ".path")
+	ts.Check(os.MkdirAll(dir, 0o755))
+	for _, path := range filepath.SplitList(ts.Getenv("PATH")) {
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if slices.Contains(args, e.Name()) || e.IsDir() {
+				continue
+			}
+			err := os.Symlink(filepath.Join(path, e.Name()), filepath.Join(dir, e.Name()))
+			if !os.IsExist(err) {
+				ts.Check(err)
+			}
+		}
+	}
+	ts.Setenv("PATH", dir)
+	get(ts).pathDirs = map[string]bool{dir: true}
 }
 
 // stubs <name>…

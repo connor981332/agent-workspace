@@ -7,6 +7,7 @@
 
 workspace shop --init
 stubs claude
+hide-tools herdr hc herdr-core
 exec sh $WORK/use.sh
 
 # No Herdr tool on PATH.

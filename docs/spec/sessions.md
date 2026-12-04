@@ -56,6 +56,7 @@ The scope changes like a stack one deep. The session's *home* is the scope it st
 | `aw attach "<purpose>"` | pair | refused, with `aw move-to-lane "<purpose>"` instead; the session stays paired | none |
 | `aw attach "<purpose>"` | another lane | refused: `aw detach` first | unchanged |
 | `aw detach` | lane | its home: unattached, or the lane itself if it started there | released |
+| `aw detach --session <harness:id> [--lane N]` | another session's lane | that session's home | released unless a recorded process proves it alive |
 | `aw finish --summary` | lane | as `aw detach`, after writing the handoff | released |
 | `aw pair --session <h:id>` (the human) | anything | pair. If the lane it leaves has uncommitted work, it warns, since the work stays in the lane | released |
 | session end, process death | any | — | released |
@@ -64,6 +65,26 @@ The scope changes like a stack one deep. The session's *home* is the scope it st
 human grants pair. A session whose home is a lane stays in that lane's scope after it releases it.
 If it goes on working there, it holds nothing, and the lane's derived state shows that its
 heads have moved since the handoff (below).
+
+### Launch identity and recovery (R23, R77, R80)
+
+The first hook atomically replaces the launch placeholder's ID and records the harness process,
+including when `aw new` opens a multiplexer tab. A SessionStart cannot register the process and
+skip adoption. The original launch ID remains an alias across `/clear`, since child commands still
+inherit it in `AW_SESSION`. When a process registers a different harness session ID, that exact
+PID and start identity cease holding under older records of the same harness. Other processes
+resuming the older session remain protected. Sweep shows a live process even when the primary
+process has exited and a resumed one remains.
+
+Older versions can leave a placeholder with neither a PID nor any process in `session_processes`.
+There is no recorded terminal reference either. Absence of that evidence cannot prove the terminal
+closed: a live harness without hooks, or one whose hooks could not write, looks identical. Such a
+hold cannot be expired automatically, by age or by another session ending, without risking live
+work. `aw detach --session shell:new-…` releases that legacy hold explicitly, without impersonating
+it through `AW_SESSION`. The optional lane number checks the target. A process proven alive is
+refused with the lane's work it protects and the exit command. An unverified hold is released with
+a warning; files, commits, other sessions' holds and shared seats remain protected. Detach works
+even with broken configuration; resource cleanup waits for configuration repair in that case.
 
 An unattached session that writes in the owner checkout after it released a lane is refused as
 today. The refusal names its previous lane: `aw attach "<that lane's purpose>"` takes it back. It is

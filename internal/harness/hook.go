@@ -420,6 +420,21 @@ func recordStart(stateDir string, p Payload, s state.Session) {
 // unable to see it, but a hook can. Neither waits: a busy database is tried again on the next call.
 func attachment(s *state.Store, stateDir string, p Payload) (attached, error) {
 	rec, adopted, err := sessions.Lookup(s.DB(), os.Getenv, p.Harness, p.Session)
+	inherited := false
+	if errors.Is(err, state.ErrNotFound) && p.Session != "" {
+		// A plain harness can /clear without AW_SESSION. Preserve this exact process's scope;
+		// its new ID must not get a different scope from the directory of its next hook.
+		if pid := platform.HarnessAncestor(os.Getpid(), p.Harness); pid > 0 {
+			if start, e := platform.ProcessIdentity(pid); e == nil {
+				rec, err = state.SessionByProcess(s.DB(), p.Harness, pid, start)
+				if err == nil {
+					rec.HarnessSession, rec.PID, rec.PIDStart, rec.Joined = p.Session, pid, start, nil
+					_ = state.RecordSessionStart(stateDir, rec) // one write also transfers the process
+					inherited = true                            // even a busy database cannot change this call's scope
+				}
+			}
+		}
+	}
 	if errors.Is(err, state.ErrNotFound) {
 		return attached{}, nil
 	}
@@ -442,29 +457,21 @@ func attachment(s *state.Store, stateDir string, p Payload) (attached, error) {
 			current.previous = l.Purpose
 		}
 	}
-	// Only a session starting brings a record back: a harness resumed in a new process keeps its
-	// session ID. An ordinary tool call must not, or it would undo a session having ended.
-	if p.Event == SessionStart {
-		if pid := platform.HarnessAncestor(os.Getpid(), p.Harness); pid > 0 {
-			if start, err := platform.ProcessIdentity(pid); err == nil && !rec.Has(pid, start) {
-				_ = state.RecordSessionJoin(stateDir, rec.ID, pid, start) // best effort: retried next start
-				return current, nil
-			}
-		}
+	if inherited {
+		return current, nil
 	}
-	if !sessions.Running(rec) {
-		return current, nil // it no longer holds its lane, but its scope is still its own
+	// Adoption and process registration are one write. In particular, SessionStart must not join
+	// the PID and return before adopting aw new's made-up ID (#167).
+	starting := p.Event == SessionStart
+	if !starting && (!sessions.Running(rec) || (!adopted && rec.PID > 0)) {
+		return current, nil // ordinary calls neither revive ended sessions nor scan process ancestry
 	}
-	if adopted || rec.PID == 0 {
-		pid, start := 0, ""
-		if rec.PID == 0 {
-			if pid = platform.HarnessAncestor(os.Getpid(), p.Harness); pid > 0 {
-				start, _ = platform.ProcessIdentity(pid)
-			}
-		}
-		if adopted || pid > 0 {
-			_ = state.RecordSessionIdentity(stateDir, rec.ID, p.Session, pid, start) // best effort: retried next call
-		}
+	pid, start := 0, ""
+	if pid = platform.HarnessAncestor(os.Getpid(), p.Harness); pid > 0 {
+		start, _ = platform.ProcessIdentity(pid)
+	}
+	if starting || adopted || pid > 0 {
+		_ = state.RecordSessionIdentity(stateDir, rec.ID, p.Session, pid, start, starting)
 	}
 	return current, nil
 }

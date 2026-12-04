@@ -58,7 +58,7 @@ func recoveryCommand(s Scope, c shell.Command) bool {
 	case "aw":
 		sub, rest := subcommand(args)
 		switch sub {
-		case "doctor", "version", "whoami", "changelog":
+		case "doctor", "version", "whoami", "changelog", "detach":
 			return true
 		case "config":
 			st, _ := subcommand(rest)

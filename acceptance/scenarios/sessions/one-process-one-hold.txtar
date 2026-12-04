@@ -1,0 +1,46 @@
+# A plain harness changes its session ID in one process. It holds only once, under the new ID,
+# and sweep prints that process's live PID.
+# req: R23 R77 R80
+# source: issue #167
+# milestone: M12
+
+workspace solo --single --init
+exec aw attach 'fix checkout tax'
+exec sh $WORK/prepare.sh
+env PATH=$WORK/bin:$PATH
+cd .worktrees/01
+exec sh $WORK/start.sh
+cd $OWNER
+exec aw sweep --json
+json stdout .lanes[0].holders[0].session second
+! json stdout .lanes[0].holders[1]
+exec sh -c 'aw sweep --json > "$WORK/held.json"'
+exec sh $WORK/check-pid.sh
+! exec aw detach --session claude:second
+stderr 'is alive'
+exec sh -c 'kill "$(cat "$WORK/harness.pid")"; sleep 0.1'
+exec aw sweep --json
+! stdout '"held"'
+
+-- prepare.sh --
+mkdir -p "$WORK/bin"
+cat > "$WORK/bin/claude" <<'EOS'
+#!/bin/sh
+unset AW_SESSION AW_SESSION_PID
+awtest-hook -session first session-start - || exit
+awtest-hook -cwd "$OWNER" -session second session-start - || exit
+touch "$WORK/started"
+i=0
+while [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
+EOS
+chmod +x "$WORK/bin/claude"
+
+-- start.sh --
+claude </dev/null >"$WORK/hook.log" 2>&1 &
+echo $! > "$WORK/harness.pid"
+i=0
+while [ ! -e "$WORK/started" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+test -e "$WORK/started"
+
+-- check-pid.sh --
+grep -Eq '"pid": '"$(cat "$WORK/harness.pid")"'[,}]?' "$WORK/held.json"

@@ -18,8 +18,11 @@ import (
 	"github.com/connor981332/agent-workspace/internal/forge"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/providers"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
+	"github.com/connor981332/agent-workspace/internal/sessions"
+	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -484,16 +487,17 @@ func (d *Decision) lanePaths(m *Manager) []string {
 func describeHolders(ctx context.Context, holders []state.Session, lanePaths []string) []Holder {
 	out := make([]Holder, len(holders))
 	for i, h := range holders {
-		out[i] = Holder{Session: h.HarnessSession, Harness: h.Harness, PID: h.PID}
+		pid := sessions.LivePID(h)
+		out[i] = Holder{Session: h.HarnessSession, Harness: h.Harness, PID: pid}
 		if t, err := time.Parse(time.RFC3339Nano, h.Started); err == nil {
 			out[i].Since = t.UTC().Format(time.RFC3339)
 		}
-		if h.PID <= 0 {
+		if pid <= 0 {
 			continue
 		}
-		out[i].TTY = ttyOf(ctx, h.PID)
+		out[i].TTY = ttyOf(ctx, pid)
 		if h.Harness == "shell" {
-			if cwd := cwdOf(ctx, h.PID); cwd != "" && !inside(cwd, lanePaths) {
+			if cwd := cwdOf(ctx, pid); cwd != "" && !inside(cwd, lanePaths) {
 				out[i].Idle = "its directory is no longer in the lane (it is in " + cwd + ")"
 			}
 		}
@@ -537,6 +541,8 @@ func endSteps(holders []Holder) []string {
 				since = " since " + t.Local().Format("Jan 2")
 			}
 			how = fmt.Sprintf("an idle shell that has held the lane%s, but %s → exit that shell to release it", since, h.Idle)
+		case h.PID == 0:
+			how = problem.New("no live PID is known", "run aw detach --session "+shell.Quote(h.Harness+":"+h.Session)+" to release this hold").Error()
 		case h.Harness == "shell":
 			how = "exit that shell, or run aw detach in it"
 		}
