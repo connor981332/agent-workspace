@@ -16,7 +16,7 @@ json stdout .lanes[0].holders[0].harness claude
 stdout '"session": "new-'
 ! stdout '\(shell\)'
 exec sh $WORK/advance.sh allow-hook started
-exec awtest-sqlite .git/aw/state.db 'CREATE TEMP TABLE assertion (ok INTEGER CHECK (ok = 1))' 'INSERT INTO assertion SELECT count(*) = 1 AND min(harness) = ''claude'' AND min(harness_session) = ''mux-real'' AND min(pid) > 0 FROM sessions'
+exec awtest-sqlite .git/aw/state.db 'CREATE TEMP TABLE assertion (ok INTEGER NOT NULL CHECK (ok = 1))' 'INSERT INTO assertion SELECT count(*) = 1 AND min(harness) = ''claude'' AND min(harness_session) = ''mux-real'' AND min(pid) > 0 FROM sessions'
 exec aw sweep --json
 json stdout .lanes[0].holders[0].harness claude
 json stdout .lanes[0].holders[0].session mux-real
