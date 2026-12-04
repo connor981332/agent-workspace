@@ -67,7 +67,10 @@ expected but can follow.
 - **R22.** A lane is identified to people by a name derived from its purpose, never by a GUID.
 - **R23.** Lanes belong to work. A lane survives the end, crash or restart of any session attached to
   it. A session holds a lane only while it is alive and has not released it, and every session has
-  a one-command exit from a lane (`aw detach`, or `aw finish` with a handoff).
+  a one-command exit from a lane (`aw detach`, or `aw finish` with a handoff). A person or agent can
+  release a named session's hold with `aw detach --session <harness:id>` (optionally `--lane N`),
+  including an old placeholder with no PID, unless a recorded process proves that session alive.
+  Unknown liveness never authorizes automatic release; explicit release preserves the lane's work.
 - **R24.** Claiming a lane from the warm pool must be near-instant (see [speed.md](speed.md)).
 - **R25.** Cleanup removes a lane only when every repository in it is clean and its work is proven
   merged (see [lifecycle.md](lifecycle.md#merge-proof)). A gone remote branch, a handoff or a quiet
@@ -212,7 +215,9 @@ expected but can follow.
 ## Sessions and handoff (wishlist 19)
 
 - **R77.** The tool records each session's harness, harness session ID, lane, purpose and activity.
-  Resuming never requires the user to know an ID.
+  Resuming never requires the user to know an ID. The first hook adopts a launch placeholder and
+  records its harness and process together, including through a multiplexer. Changing session ID
+  within one harness process keeps one hold, and status shows a live process, not an exited PID.
 - **R78.** `aw finish` records exact heads, writes a handoff note, releases the lane and its leases,
   and leaves the lane protected. Ready for review is derived from the handoff, not stored.
 - **R79.** Lanes can be parked and unparked.

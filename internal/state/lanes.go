@@ -160,6 +160,9 @@ func loadJoined(q Querier, sessions []*Session) error {
 
 // JoinSession adds a process to a session and makes the session active again.
 func JoinSession(tx *sql.Tx, id, pid int, start string) error {
+	if err := claimProcess(tx, id, pid, start); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`INSERT OR IGNORE INTO session_processes (session, pid, pid_start) VALUES (?, ?, ?)`, id, pid, start); err != nil {
 		return err
 	}
@@ -177,24 +180,6 @@ func ActivateSession(tx *sql.Tx, id int) error {
 func InterruptSession(tx *sql.Tx, id int) error {
 	_, err := tx.Exec(`UPDATE sessions SET state = ? WHERE id = ?`, SessionInterrupted, id)
 	return err
-}
-
-// RecordSessionJoin is JoinSession for the hook at session start: it never waits for a lock.
-func RecordSessionJoin(dir string, id, pid int, start string) error {
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, File)+"?_pragma=busy_timeout(0)&_txlock=immediate")
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback() //nolint:errcheck // after a commit this does nothing
-	if err := JoinSession(tx, id, pid, start); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // Session states.
@@ -344,23 +329,105 @@ func SessionByHarnessID(q Querier, harness, id string) (Session, error) {
 	return s, err
 }
 
-// RecordSessionIdentity is the hook's write (speed.md, "The hot path"): a session's own ID on its
-// first hook call, and its process when that was not known. It never waits for a lock: if the
-// database is busy it returns an error, and the next call tries again.
-func RecordSessionIdentity(dir string, id int, harnessSession string, pid int, pidStart string) error {
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, File)+"?_pragma=busy_timeout(0)")
+// SessionByProcess finds the scope this harness process already had before changing session ID.
+// A PID without its start identity is never enough to inherit another session's scope.
+func SessionByProcess(q Querier, harness string, pid int, start string) (Session, error) {
+	if pid <= 0 || start == "" {
+		return Session{}, ErrNotFound
+	}
+	s, err := scanSession(q.QueryRow(`SELECT `+sessionColumns+` FROM sessions WHERE harness = ?1
+		AND ((pid = ?2 AND pid_start = ?3) OR id IN (SELECT session FROM session_processes WHERE pid = ?2 AND pid_start = ?3))
+		ORDER BY id DESC LIMIT 1`, harness, pid, start))
+	if errors.Is(err, sql.ErrNoRows) {
+		return s, ErrNotFound
+	}
+	return s, err
+}
+
+// RecordSessionIdentity atomically adopts the harness ID and records its process. Only a
+// SessionStart can reactivate an ended record. It never waits for a lock; the next hook retries.
+func RecordSessionIdentity(dir string, id int, harnessSession string, pid int, pidStart string, starting bool) error {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, File)+"?_pragma=busy_timeout(0)&_txlock=immediate")
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // after a commit this does nothing
 	var p any
-	if pid > 0 {
+	if pid > 0 && pidStart != "" {
 		p = pid
 	}
-	_, err = db.Exec(`UPDATE sessions SET issued_session = CASE WHEN harness_session != ?1 THEN harness_session ELSE issued_session END,
-			harness_session = ?1, pid = coalesce(?2, pid), pid_start = coalesce(nullif(?3, ''), pid_start)
-		WHERE id = ?4 AND state = ?5`, harnessSession, p, pidStart, id, SessionActive)
-	return err
+	// Keep the original launch ID across /clear: every child still inherits it in AW_SESSION.
+	result, err := tx.Exec(`UPDATE sessions SET issued_session = CASE WHEN issued_session = '' AND harness_session != ?1 THEN harness_session ELSE issued_session END,
+		harness_session = ?1, pid = coalesce(pid, ?2), pid_start = coalesce(pid_start, nullif(?3, ''))
+		WHERE id = ?4 AND (state = ?5 OR ?6)`, harnessSession, p, pidStart, id, SessionActive, starting)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return err // the session ended between the read and this write
+	}
+	if p != nil {
+		if err := claimProcess(tx, id, pid, pidStart); err != nil {
+			return err
+		}
+		// The first PID belongs in the primary columns, not only in session_processes.
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO session_processes (session, pid, pid_start)
+			SELECT id, ?2, ?3 FROM sessions WHERE id = ?1 AND (pid != ?2 OR pid_start != ?3)`, id, pid, pidStart); err != nil {
+			return err
+		}
+		if starting {
+			if err := ActivateSession(tx, id); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// claimProcess moves this exact process out of older records of the same harness. A /clear or
+// resume can change the harness ID without changing the process; it must hold as one session.
+// Other processes that resumed the old session keep their holds.
+func claimProcess(tx *sql.Tx, id, pid int, start string) error {
+	if pid <= 0 || start == "" {
+		return nil
+	}
+	rows, err := tx.Query(`SELECT id FROM sessions WHERE id != ?1 AND harness = (SELECT harness FROM sessions WHERE id = ?1)
+		AND ((pid = ?2 AND pid_start = ?3) OR id IN (SELECT session FROM session_processes WHERE pid = ?2 AND pid_start = ?3))`, id, pid, start)
+	if err != nil {
+		return err
+	}
+	var old []int
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		old = append(old, n)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, n := range old {
+		if _, err := tx.Exec(`DELETE FROM session_processes WHERE session = ? AND pid = ? AND pid_start = ?`, n, pid, start); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE sessions SET pid = NULL, pid_start = NULL WHERE id = ? AND pid = ? AND pid_start = ?`, n, pid, start); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE sessions SET state = ? WHERE id = ? AND state = ? AND pid IS NULL
+			AND NOT EXISTS (SELECT 1 FROM session_processes WHERE session = ?)`, SessionInterrupted, n, SessionActive, n); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RecordSessionPurpose is the hook's write for a session with no purpose: its first prompt. Like
@@ -528,10 +595,25 @@ func RecordSessionStart(dir string, s Session) error {
 		pid = s.PID
 	}
 	at := now()
-	_, err = db.Exec(`INSERT OR IGNORE INTO sessions (harness, harness_session, lane, lane_generation, purpose, state, started, last_activity, pid, pid_start, pair, home, released)
-		VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, nullif(?, ''), 0, ?, ?)`,
-		s.Harness, s.HarnessSession, lane, gen, SessionActive, at, at, pid, s.PIDStart, s.Home, s.Released)
-	return err
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // after a commit this does nothing
+	var id int
+	err = tx.QueryRow(`INSERT OR IGNORE INTO sessions (harness, harness_session, lane, lane_generation, purpose, state, started, last_activity, pid, pid_start, pair, home, released)
+		VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, nullif(?, ''), ?, ?, ?) RETURNING id`,
+		s.Harness, s.HarnessSession, lane, gen, SessionActive, at, at, pid, s.PIDStart, s.Pair, s.Home, s.Released).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // already recorded; an ordinary call cannot reactivate it
+	}
+	if err != nil {
+		return err
+	}
+	if err := claimProcess(tx, id, s.PID, s.PIDStart); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Now is the time format stored in state: UTC, RFC 3339 with nanoseconds.

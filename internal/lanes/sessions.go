@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 )
@@ -47,6 +49,16 @@ type Detached struct {
 // owner checkout, or the lane itself when it started there. It cannot widen anything. Detaching a
 // session that holds nothing changes nothing.
 func (m *Manager) Detach(ctx context.Context, who sessions.Identity) (*Detached, error) {
+	return m.detach(ctx, who, false, 0)
+}
+
+// DetachOther releases a named session's hold only when no recorded process proves it alive.
+// An unknown process requires the caller's explicit choice, never automatic recovery.
+func (m *Manager) DetachOther(ctx context.Context, who sessions.Identity, lane int) (*Detached, error) {
+	return m.detach(ctx, who, true, lane)
+}
+
+func (m *Manager) detach(ctx context.Context, who sessions.Identity, other bool, lane int) (*Detached, error) {
 	if !who.Known() {
 		return nil, errNoSession
 	}
@@ -54,10 +66,16 @@ func (m *Manager) Detach(ctx context.Context, who sessions.Identity) (*Detached,
 	err := m.Store.Write(ctx, func(tx *sql.Tx) error {
 		s, err := state.SessionByHarnessID(tx, who.Harness, who.Session)
 		if errors.Is(err, state.ErrNotFound) {
+			if other {
+				return problem.Errorf("session %s:%s is not recorded", who.Harness, who.Session).WithFix("run aw sweep to see the sessions holding lanes")
+			}
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if lane > 0 && s.Lane != lane {
+			return problem.Errorf("session %s:%s does not hold lane %02d", who.Harness, who.Session, lane).WithFix("run aw sweep to check its lane")
 		}
 		d.Home = s.Home
 		if s.Pair {
@@ -70,6 +88,12 @@ func (m *Manager) Detach(ctx context.Context, who sessions.Identity) (*Detached,
 		l, err := state.LaneByNumber(tx, s.Lane)
 		if err != nil || l.Generation != s.LaneGeneration {
 			return nil // its lane has moved on: it held nothing
+		}
+		if other {
+			if pid := sessions.LivePID(s); pid > 0 {
+				return problem.Errorf("session %s:%s is alive (pid %d); its hold protects lane %02d %s's work", who.Harness, who.Session, pid, l.Number, l.Name).
+					WithFix("end that session, or run aw detach in it").Protecting(fmt.Sprintf("lane %02d %s's live session and work", l.Number, l.Name))
+			}
 		}
 		d.Lane, d.Released = &l, true
 		return state.ReleaseSession(tx, s.ID)

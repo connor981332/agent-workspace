@@ -12,6 +12,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/lanes"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -470,33 +471,69 @@ func releasedLine(w *app.App, who sessions.Identity) string {
 
 func newDetachCmd() *cobra.Command {
 	var asJSON bool
+	var target string
+	var lane int
 	cmd := &cobra.Command{
-		Use:   "detach",
+		Use:   "detach [--session harness:id] [--lane N]",
 		Short: "Release this session's lane without a handoff, and return to where it started",
 		Long: `Release the lane this session holds: its seats and servers are given back, and sweep no longer
 keeps the lane for it. The work stays in the lane. A session that came to the lane from the owner
 checkout returns there; one that started in the lane stays in its scope, holding nothing.
 aw finish does the same after writing a handoff, which is what a reviewer needs; aw detach is for
-leaving without one. Attaching again for the same work takes the lane back.`,
+leaving without one. Attaching again for the same work takes the lane back.
+
+With --session harness:id, release another session's hold when no recorded process proves it
+alive. This is the supported recovery for an old placeholder without a PID. --lane N checks that
+the named session belongs to that lane. Its work stays in the lane. A live session must detach
+itself, or end first.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, args []string) error {
-			who, err := sessions.Identify(os.Getenv, "", "")
-			if err != nil {
-				return err
+			var who sessions.Identity
+			var err error
+			if target != "" {
+				h, id, ok := strings.Cut(target, ":")
+				if !ok || h == "" || id == "" {
+					return &usageError{problem.New("--session needs <harness>:<session id>", "copy the harness and ID from aw sweep")}
+				}
+				who = sessions.Identity{Harness: h, Session: id}
+			} else {
+				if cmd.Flags().Changed("session") || cmd.Flags().Changed("lane") {
+					return &usageError{problem.New("--lane needs --session <harness>:<session id>", "copy the session from aw sweep")}
+				}
+				who, err = sessions.Identify(os.Getenv, "", "")
+				if err != nil {
+					return err
+				}
 			}
-			w, err := openForWrite()
+			if cmd.Flags().Changed("lane") && lane <= 0 {
+				return &usageError{problem.New("--lane needs a positive lane number", "copy the number from aw sweep")}
+			}
+			w, err := app.Open(cmd.Context(), app.Options{Mode: app.Release, Version: frameworkVersion()})
 			if err != nil {
 				return err
 			}
 			defer w.Close()
-			d, err := w.Lanes().Detach(cmd.Context(), who)
+			var d *lanes.Detached
+			if target == "" {
+				d, err = w.Lanes().Detach(cmd.Context(), who)
+			} else {
+				d, err = w.Lanes().DetachOther(cmd.Context(), who, lane)
+			}
 			if err != nil {
 				return err
 			}
-			if d.Released {
+			if d.Released && w.Broken == nil && !laneHeld(w, *d.Lane) {
 				if err := w.Broker().ReleaseLane(cmd.Context(), d.Lane.Number); err != nil {
 					return fmt.Errorf("the lane is released, but its seats could not be given back (%v) → run aw detach again", err)
 				}
+			}
+			if target != "" && d.Released {
+				warning := problem.Errorf("released %s's unverified hold; its work stays in lane %02d", target, d.Lane.Number).WithFix("run aw sweep to check the lane")
+				ui.NewOut(cmd.ErrOrStderr()).Printf("aw: warning: %s\n", ui.Clean(warning.Error()))
+			}
+			if w.Broken != nil && d.Released {
+				warning := problem.New("the hold is released; resource cleanup is waiting for valid configuration", "repair workspace.toml, then run aw sweep")
+				ui.NewOut(cmd.ErrOrStderr()).Printf("aw: warning: %s\n", warning)
 			}
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), d)
@@ -505,7 +542,9 @@ leaving without one. Attaching again for the same work takes the lane back.`,
 			switch {
 			case d.Released:
 				out.Printf("Released lane %s; its work stays there.\n", ui.Clean(d.Lane.Name))
-				out.Println(releasedLine(w, who))
+				if target == "" {
+					out.Println(releasedLine(w, who))
+				}
 			case d.Home == state.HomePair:
 				out.Println("This is a pair session, which holds no lane: nothing to release.")
 			default:
@@ -514,8 +553,17 @@ leaving without one. Attaching again for the same work takes the lane back.`,
 			return nil
 		}),
 	}
+	cmd.Flags().StringVar(&target, "session", "", "release this recorded session's hold unless it is provably alive (<harness>:<id>)")
+	cmd.Flags().IntVar(&lane, "lane", 0, "require the named session to belong to this lane number")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print what was released as JSON")
 	return cmd
+}
+
+// laneHeld keeps shared seats while any other session still holds the lane. If state cannot be
+// read, leave the seats for normal recovery instead of stopping another session's resources.
+func laneHeld(w *app.App, l state.Lane) bool {
+	all, err := state.Sessions(w.Store.DB())
+	return err != nil || slices.ContainsFunc(all, func(s state.Session) bool { return s.Holds(l) })
 }
 
 // journalSummary is the first line of a journal entry's detail, which can hold a hook's whole

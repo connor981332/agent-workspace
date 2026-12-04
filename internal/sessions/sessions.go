@@ -180,6 +180,19 @@ func Running(s state.Session) bool { return s.State == state.SessionActive && s.
 // terminal, a reboot. It no longer holds its lane, and Recover-style callers mark it interrupted.
 func Gone(s state.Session) bool { return s.State == state.SessionActive && !s.Alive() }
 
+// LivePID is a process proven to belong to this session now, rather than a dead primary PID or
+// an uncheckable process. Unknown still protects automatic cleanup; explicit detach can release it.
+func LivePID(s state.Session) int {
+	for _, p := range s.Processes() {
+		if p.PID > 0 && p.Start != "" {
+			if start, err := platform.ProcessIdentity(p.PID); err == nil && start == p.Start {
+				return p.PID
+			}
+		}
+	}
+	return 0
+}
+
 // LivePair reports a running pair session, which acts for the human.
 func LivePair(s state.Session) bool { return s.Pair && Running(s) }
 

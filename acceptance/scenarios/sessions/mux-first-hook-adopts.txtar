@@ -1,0 +1,86 @@
+# A harness's first SessionStart through herdr adopts aw new's placeholder and records the live
+# process in that same row. Closing the tab frees the hold without another hook or AW_SESSION.
+# req: R23 R77 R80
+# source: issues #167 and #165
+# milestone: M12
+
+workspace solo --single --init
+hide-tools herdr hc herdr-core
+stubs hc
+env HC_TERMINAL_ID=term-9
+exec sh $WORK/prepare.sh
+env PATH=$WORK/bin:$PATH
+exec aw new 'fix checkout tax' --mux
+exec aw sweep --json
+json stdout .lanes[0].holders[0].harness claude
+stdout '"session": "new-'
+! stdout '\(shell\)'
+exec sh $WORK/advance.sh allow-hook started
+exec awtest-sqlite .git/aw/state.db 'CREATE TEMP TABLE assertion (ok INTEGER NOT NULL CHECK (ok = 1))' 'INSERT INTO assertion SELECT count(*) = 1 AND min(harness) = ''claude'' AND min(harness_session) = ''mux-real'' AND min(pid) > 0 FROM sessions'
+exec aw sweep --json
+json stdout .lanes[0].holders[0].harness claude
+json stdout .lanes[0].holders[0].session mux-real
+! json stdout .lanes[0].holders[1]
+! exec aw detach --session claude:mux-real --lane 1
+stderr 'session claude:mux-real is alive \(pid [0-9]+\); its hold protects lane 01 checkout-tax.s work'
+stderr 'end that session, or run aw detach in it'
+
+# /clear changes ID twice within the same process. Keep the original AW_SESSION alias usable.
+exec sh $WORK/advance.sh clear cleared
+exec aw sweep --json
+json stdout .lanes[0].holders[0].session mux-cleared
+! json stdout .lanes[0].holders[1]
+exec sh $WORK/advance.sh clear-again cleared-again
+exec aw sweep --json
+json stdout .lanes[0].holders[0].session mux-cleared-again
+! json stdout .lanes[0].holders[1]
+! exists $OWNER/.worktrees/02
+exec sh $WORK/close.sh
+exec aw sweep --json
+! stdout '"held"'
+! stdout '"holders"'
+
+-- prepare.sh --
+mkdir -p "$XDG_CONFIG_HOME/agent-workspace" "$WORK/bin"
+printf '[user]\nharness = "claude"\nmultiplexer = "herdr"\n' > "$XDG_CONFIG_HOME/agent-workspace/solo.toml"
+# A mux server starts the harness independently of the aw new process. Keep that process alive
+# after the synchronous test double returns, like a real pane, but send only its first hook.
+cat > "$WORK/bin/claude" <<'EOS'
+#!/bin/sh
+if [ "${1:-}" != child ]; then
+  "$0" child </dev/null >"$WORK/hook.log" 2>&1 &
+  echo $! > "$WORK/harness.pid"
+  i=0
+  while [ ! -e "$WORK/launched" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+  test -e "$WORK/launched"
+  exit
+fi
+touch "$WORK/launched"
+i=0
+while [ ! -e "$WORK/allow-hook" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
+awtest-hook -session mux-real session-start - || exit
+touch "$WORK/started"
+for step in clear clear-again; do
+  i=0
+  while [ ! -e "$WORK/$step" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
+  id=mux-cleared
+  [ "$step" = clear ] || id=mux-cleared-again
+  awtest-hook -session "$id" session-start - || exit
+  CLAUDE_CODE_SESSION_ID="$id" aw attach 'fix checkout tax' || exit
+  if [ "$step" = clear ]; then touch "$WORK/cleared"; else touch "$WORK/cleared-again"; fi
+done
+i=0
+while [ ! -e "$WORK/stop" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
+EOS
+chmod +x "$WORK/bin/claude"
+
+-- close.sh --
+touch "$WORK/stop"
+kill "$(cat "$WORK/harness.pid")"
+sleep 0.1
+
+-- advance.sh --
+touch "$WORK/$1"
+i=0
+while [ ! -e "$WORK/$2" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+test -e "$WORK/$2"

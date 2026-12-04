@@ -21,7 +21,7 @@ func TestAttachedLineNamesEverySession(t *testing.T) {
 		t.Errorf("attachedLine = %q, want %q", got, want)
 	}
 	steps := endSteps(holders)
-	if len(steps) != 2 || !strings.Contains(steps[1], "new-6d4a5b26 (shell): exit that shell, or run aw detach in it") {
+	if len(steps) != 2 || !strings.Contains(steps[1], "aw detach --session shell:new-6d4a5b26") {
 		t.Errorf("endSteps = %q", steps)
 	}
 }

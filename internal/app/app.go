@@ -31,6 +31,9 @@ const (
 	// Write refreshes a stale compiled cache, opens the state for writing, and recovers what dead
 	// processes left: sessions, seats and setups (R80).
 	Write
+	// Release opens only local state for a recovery command. Broken configuration never blocks
+	// releasing a hold, and this mode neither fetches nor recovers unrelated resources.
+	Release
 )
 
 // Options says what Open opens.
@@ -70,6 +73,27 @@ func Open(ctx context.Context, o Options) (*App, error) {
 		return nil, err
 	}
 	a := &App{WS: ws, version: o.Version}
+	if o.Mode == Release {
+		// Configuration is optional here: state owns the hold. When it is broken, resources are
+		// left for normal recovery, rather than running cleanup with guessed configuration.
+		a.Cfg, a.Broken = config.Load(ws.Owner)
+		if a.Cfg == nil {
+			a.Cfg = &config.Config{}
+		}
+		sd, err := ws.StateDir()
+		if err != nil {
+			return nil, err
+		}
+		a.Store, err = state.Open(sd, state.ReadWrite)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.Store.ReadOnly(); err != nil {
+			a.Close()
+			return nil, err
+		}
+		return a, nil
+	}
 	if o.Mode == Write {
 		if err := a.openForWrite(ctx); err != nil {
 			return nil, err

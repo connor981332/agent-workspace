@@ -1,0 +1,69 @@
+# Named detach is the one-command recovery for legacy placeholders, with no AW_SESSION trick.
+# Live primary or resumed processes protect their work; the target lane is checked and no files
+# are removed. It works from another session and with broken configuration.
+# req: R23 R77 R80
+# source: issues #167 and #165
+# milestone: M12
+
+workspace solo --single --init
+session legacy shell
+exec aw attach 'fix checkout tax'
+end-session legacy
+exec awtest-sqlite .git/aw/state.db 'UPDATE sessions SET harness_session = ''new-legacy'', pid = NULL, pid_start = NULL'
+exec aw sweep --json
+json stdout .lanes[0].kept held
+exec aw sweep
+stdout 'aw detach --session .?shell:new-legacy'
+
+! exec aw detach --session new-legacy
+stderr '--session needs <harness>:<session id>'
+! exec aw detach --session shell:new-legacy --lane 2
+stderr 'does not hold lane 02'
+! exec aw detach --session shell:missing
+stderr 'is not recorded'
+! exec aw detach --lane 1
+stderr '--lane needs --session'
+
+# A different live session holds this lane too. Releasing the placeholder leaves its hold alone.
+session real claude
+exec aw attach 'fix checkout tax'
+exec awtest-sqlite .git/aw/state.db 'UPDATE sessions SET lane = 1, lane_generation = (SELECT generation FROM lanes WHERE number = 1) WHERE harness_session = ''real'''
+! exec aw detach --session claude:real
+stderr 'is alive \(pid [0-9]+\); its hold protects lane 01 checkout-tax.s work'
+exec aw detach --session shell:new-legacy --lane 1 --json
+json stdout .released true
+stderr 'warning: released shell:new-legacy.s unverified hold'
+exec aw sweep --json
+json stdout .lanes[0].holders[0].session real
+! json stdout .lanes[0].holders[1]
+exists .worktrees/01/README.md
+
+# The primary can have exited while a joined process still holds the same session. Show and
+# protect the live PID, never the dead primary PID from an earlier invocation.
+exec awtest-sqlite .git/aw/state.db 'INSERT INTO session_processes (session, pid, pid_start) SELECT id, pid, pid_start FROM sessions WHERE harness_session = ''real''' 'UPDATE sessions SET pid = 999999999, pid_start = ''gone'' WHERE harness_session = ''real'''
+exec aw sweep --json
+! stdout '999999999'
+! exec aw detach --session claude:real
+stderr 'is alive \(pid [0-9]+\)'
+end-session real
+exec aw detach --session claude:real --json
+json stdout .released true
+exec aw detach --session claude:real --json
+json stdout .released false
+
+# A live process must still be refused with broken config; an unknown legacy hold can be
+# released even with malformed caller identity. Restoring config then lets sweep classify work.
+session broken claude
+exec aw attach 'fix checkout tax'
+exec awtest-sqlite .git/aw/state.db 'UPDATE sessions SET released = '''' WHERE harness_session = ''new-legacy'''
+exec sh -c 'printf "this is not TOML\n" >> workspace.toml'
+! exec aw detach --session claude:broken
+stderr 'is alive'
+env AW_SESSION=malformed
+exec aw detach --session shell:new-legacy --json
+json stdout .released true
+env AW_SESSION=
+exec git restore workspace.toml
+end-session broken
+exec aw sweep --json
+! stdout '"held"'
