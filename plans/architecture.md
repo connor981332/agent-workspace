@@ -10,12 +10,12 @@ This is a refactor. Behaviour does not change, and nothing is rewritten in anoth
 
 ## Status
 
-**State:** PARTIALLY IMPLEMENTED
+**State:** FULLY IMPLEMENTED
 
 **Updated:** 2026-12-03
 
 **Branches / MRs:** #158 (this plan, the review and the owner's direction). Phase 1: #159.
-Phase 2: #160. Phase 3: #161. Phase 4: #162. Phase 5: #163.
+Phase 2: #160. Phase 3: #161. Phase 4: #162. Phase 5: #163. Phase 6: #168.
 
 **Done:** Phase 1, every done-criterion met. Differences from the plan as written:
 - Each phase is one branch and one PR, with one commit per planned PR step (1.1 to 1.4), so that
@@ -165,9 +165,27 @@ the plan as written:
   The first run hung once in the preempt reset (`aw stop bench-evict` never returned); the rerun
   completed, and the hang has not recurred.
 
+Phase 6, every done-criterion met. Differences from the plan as written:
+- Two commits: the specifications describe the packages as built, then tests check them against
+  the code.
+- §4.2 of the release-candidate plan lists every package in `internal/`, `archtest` included.
+  §4.3 states the layering as one block of nine lines, from `cmd/aw` down to the leaves; the
+  leaves and the hot path's rules name the packages that exist (`gitx/gitenv`, not `gitx`).
+- `docs/spec/architecture.md`'s overview shows `cli`, `app`, the components and the leaves, and
+  says where the harness descriptors and their adapters live. Neither document describes
+  per-harness adapter packages or a `gitx` that reads Git without subprocesses.
+- New tests in `archtest/spec_test.go`: every package in `internal/` is named in §4.2, and none
+  that does not exist; every import goes down §4.3's layers, never up, checked against `go list`.
+  `TestListedPackagesExist` now requires each archtest entry to name an exact package.
+- The hot path names `gitx/gitenv` rather than all of `gitx`, so `gitx/run`, which runs Git, no
+  longer needs an exclusion.
+- Every package F9 listed has unit tests, as does every other package in `internal/`.
+- Acceptance: everything passes except the known `harness/mux-herdr-core` failure.
+
 **In progress:** Nothing.
 
-**Next step:** Phase 6: the specifications and `archtest` describe the code ([Phase 6](#phase-6-the-specifications-and-archtest-describe-the-code-f9)).
+**Next step:** None in this plan. The owner's decisions that follow it are listed under
+[After this plan](#after-this-plan).
 
 ## Rules for every phase
 

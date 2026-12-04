@@ -1,5 +1,7 @@
-// Package ui holds terminal concerns: whether to use color, and making untrusted text (names,
-// paths, values from configuration) safe to print.
+// Package ui holds terminal concerns. Commands render through Out, which draws progress and tables
+// for a person at a terminal and plain text for everyone else. Ask and Confirm put a question to a
+// person, and Terminal says whether a stream is one. It also decides whether to use color, and makes
+// untrusted text (names, paths, values from configuration) safe to print.
 package ui
 
 import (
