@@ -6,7 +6,6 @@ package cli
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,17 +14,19 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/launcher"
+	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
 // Main runs the command line in args (without the program name) and returns the exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
+	errOut := ui.NewOut(stderr)
 	proxyToPin(args)
 	root := newRoot(stdout, stderr)
 	if c, ok := teamCommandNamed(root, args); ok {
 		code, err := runTeamCommand(args[0], c, args[1:], stdout, stderr)
 		if err != nil {
-			fmt.Fprintf(stderr, "aw: %v\n", err)
+			errOut.Printf("aw: %v\n", err)
 		}
 		return code
 	}
@@ -38,12 +39,12 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	var queued *queuedError
 	if errors.As(err, &queued) {
-		fmt.Fprintln(stderr, "aw: "+queued.message)
+		errOut.Println("aw: " + queued.message)
 		return ExitQueued
 	}
 	code := exitCode(err)
 	if err != nil {
-		fmt.Fprintf(stderr, "aw: %v\n", err)
+		errOut.Printf("aw: %v\n", err)
 		var silent *silentError
 		if code == ExitError && wantsJSON(cmd) && !errors.As(err, &silent) {
 			_ = writeJSON(stdout, newJSONError(err))
@@ -56,10 +57,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		if where != root {
 			// The command's own usage line, so a missing argument is named here (#136).
-			fmt.Fprintf(stderr, "Usage: %s\n", where.UseLine())
-			fmt.Fprintf(stderr, "Run '%s --help' for the rest.\n", where.CommandPath())
+			errOut.Printf("Usage: %s\n", where.UseLine())
+			errOut.Printf("Run '%s --help' for the rest.\n", where.CommandPath())
 		} else {
-			fmt.Fprintf(stderr, "Run '%s --help' for usage.\n", where.CommandPath())
+			errOut.Printf("Run '%s --help' for usage.\n", where.CommandPath())
 		}
 	}
 	return code
@@ -104,7 +105,7 @@ configuration. On a fresh clone of a workspace already set up, aw setup is all y
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
 			asJSON, _ := cmd.Flags().GetBool("json")
 			if v, _ := cmd.Flags().GetBool("version"); v {
-				return printVersion(cmd.OutOrStdout(), asJSON)
+				return printVersion(ui.NewOut(cmd.OutOrStdout()), asJSON)
 			}
 			return dashboard(cmd, asJSON)
 		}),

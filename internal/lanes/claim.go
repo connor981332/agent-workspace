@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,6 +37,8 @@ type Manager struct {
 	Seats func(ctx context.Context, l state.Lane, needs []string) (func(), error)
 	// Progress is told what a claim is doing, for a person waiting at a terminal. It may be nil.
 	Progress func(string)
+	// Diagnostics receives timing reports when AW_DEBUG asks for them. It may be nil.
+	Diagnostics io.Writer
 
 	forges        map[string]*forge.Client // by host, for one sweep
 	forgeDeadline time.Time
@@ -55,12 +58,14 @@ type Deps struct {
 	Seats func(ctx context.Context, l state.Lane, needs []string) (func(), error)
 	// Progress is told what a long operation is doing, for a person waiting. It may be nil.
 	Progress func(string)
+	// Diagnostics receives timing reports when they are asked for. It may be nil.
+	Diagnostics io.Writer
 }
 
 // New is a Manager. internal/app is its one caller (plans/architecture.md, phase 2), so that every
 // Manager is wired the same way.
 func New(d Deps) *Manager {
-	return &Manager{WS: d.WS, Cfg: d.Cfg, Store: d.Store, Seats: d.Seats, Progress: d.Progress}
+	return &Manager{WS: d.WS, Cfg: d.Cfg, Store: d.Store, Seats: d.Seats, Progress: d.Progress, Diagnostics: d.Diagnostics}
 }
 
 // ClaimRequest is aw attach or aw new.
@@ -131,8 +136,8 @@ func (m *Manager) Root(n int) string {
 // transaction, built, then recorded in another.
 func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error) {
 	t := timing.Start()
-	if timing.Debug() {
-		defer t.Report(os.Stderr, "claim")
+	if timing.Debug() && m.Diagnostics != nil {
+		defer t.Report(m.Diagnostics, "claim")
 	}
 	ctx, err := m.authorizeRefs(ctx)
 	if err != nil {

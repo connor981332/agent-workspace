@@ -9,6 +9,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
 func newKeepCmd() *cobra.Command {
@@ -65,7 +66,7 @@ func containersVerb(use, short string, remove, start bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ctx, out := cmd.Context(), cmd.OutOrStdout()
+			ctx, out := cmd.Context(), ui.NewOut(cmd.OutOrStdout())
 			for _, project := range projects {
 				d, err := w.Devcontainer(project)
 				if err != nil {
@@ -95,9 +96,9 @@ func containersVerb(use, short string, remove, start bool) *cobra.Command {
 					if _, err := d.Up(ctx, cmd.ErrOrStderr()); err != nil {
 						return err
 					}
-					fmt.Fprintf(out, "The %s container is running.\n", project)
+					out.Printf("The %s container is running.\n", project)
 				} else {
-					fmt.Fprintf(out, "The %s container is stopped and removed. Its volumes are kept.\n", project)
+					out.Printf("The %s container is stopped and removed. Its volumes are kept.\n", project)
 				}
 			}
 			return nil

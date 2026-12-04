@@ -33,6 +33,7 @@ func newInspectCmd() *cobra.Command {
 		Short: "Report what lanes will need before anything is created: checkout hooks, local files, tools. It only reads",
 		Args:  cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			ws, c, err := loadConfig()
 			if err != nil {
 				return err
@@ -44,24 +45,19 @@ func newInspectCmd() *cobra.Command {
 			inspect.Preflight(cmd.Context(), ws.Owner, c, projects)
 			unconfigured := unconfiguredRepos(ws.Owner, c)
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"projects": projects, "other_hooks": app.OtherHooks(ws.Owner), "unconfigured": unconfigured,
-					// What the workspace audit starts from: the configuration's last audit, what a program
-					// can suggest, and what changed in aw since.
-					"audited_with":    c.Workspace.AuditedWith,
-					"suggestions":     audit.Suggest(cmd.Context(), ws.Owner, c, frameworkVersion()),
-					"changelog_since": audit.Changelog(c.Workspace.AuditedWith)})
+				return writeJSON(cmd.OutOrStdout(), inspectJSON{Projects: projects, OtherHooks: app.OtherHooks(ws.Owner), Unconfigured: unconfigured, AuditedWith: c.Workspace.AuditedWith, Suggestions: audit.Suggest(cmd.Context(), ws.Owner, c, frameworkVersion()), ChangelogSince: audit.Changelog(c.Workspace.AuditedWith)})
 			}
 			for _, h := range app.OtherHooks(ws.Owner) {
-				fmt.Fprintf(cmd.OutOrStdout(), "! a hook that is not aw's, which also runs in lanes: %s\n", ui.Clean(h))
+				stdout.Printf("! a hook that is not aw's, which also runs in lanes: %s\n", ui.Clean(h))
 			}
 			for _, p := range projects {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s (%s): %s; %d environment variables, %d findings\n", p.Name, p.Directory, strings.Join(p.Stacks, ", "), len(p.EnvVars), len(p.Findings))
+				stdout.Printf("%s (%s): %s; %d environment variables, %d findings\n", p.Name, p.Directory, strings.Join(p.Stacks, ", "), len(p.EnvVars), len(p.Findings))
 				for _, line := range p.PreflightLines() {
-					fmt.Fprintf(cmd.OutOrStdout(), "  ! %s\n", ui.Clean(line))
+					stdout.Printf("  ! %s\n", ui.Clean(line))
 				}
 			}
 			for _, name := range unconfigured {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s: a Git repository that is not a project yet → aw add project %s\n", ui.Clean(name), ui.Clean(name))
+				stdout.Printf("%s: a Git repository that is not a project yet → aw add project %s\n", ui.Clean(name), ui.Clean(name))
 			}
 			return nil
 		}),
@@ -95,6 +91,7 @@ func unconfiguredRepos(owner string, c *config.Config) []string {
 }
 
 func doctorProjects(cmd *cobra.Command, asJSON bool) error {
+	stdout := ui.NewOut(cmd.OutOrStdout())
 	ws, c, err := loadConfig()
 	if err != nil {
 		return err
@@ -108,15 +105,15 @@ func doctorProjects(cmd *cobra.Command, asJSON bool) error {
 		findings = append(findings, p.Findings...)
 	}
 	if asJSON {
-		if err := writeJSON(cmd.OutOrStdout(), map[string]any{"findings": findings}); err != nil {
+		if err := writeJSON(cmd.OutOrStdout(), doctorProjectsJSON{Findings: findings}); err != nil {
 			return err
 		}
 	} else {
 		for _, f := range findings {
-			fmt.Fprintf(cmd.OutOrStdout(), "! %s %s:%d [%s]: %s → %s\n", f.Project, f.File, f.Line, f.Kind, ui.Clean(f.Message), ui.Clean(f.Fix))
+			stdout.Printf("! %s %s:%d [%s]: %s → %s\n", f.Project, f.File, f.Line, f.Kind, ui.Clean(f.Message), ui.Clean(f.Fix))
 		}
 		if len(findings) == 0 {
-			fmt.Fprintln(cmd.OutOrStdout(), "No project has anything that would collide in lanes, that a program can see.")
+			stdout.Println("No project has anything that would collide in lanes, that a program can see.")
 		}
 	}
 	if len(findings) > 0 {
@@ -152,8 +149,9 @@ workspace.toml under [projects.<name>.env].
 To revisit a configuration that already exists, use aw audit.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
+			stderr := ui.NewOut(cmd.ErrOrStderr())
 			if review {
-				fmt.Fprintln(cmd.ErrOrStderr(), "aw onboard: --review is now aw audit, which also compares the configuration with what this aw can do. Starting it.")
+				stderr.Println("aw onboard: --review is now aw audit, which also compares the configuration with what this aw can do. Starting it.")
 				return startConfigAgent(cmd, auditAgent("", harness, dropOtherHooks, inLane))
 			}
 			return startConfigAgent(cmd, configAgent{
@@ -191,8 +189,8 @@ type configAgent struct {
 // checkout still, when there can be no lane). A failure in setup goes to the agent instead of
 // ending the command.
 func startConfigAgent(cmd *cobra.Command, a configAgent) error {
-	errOut := cmd.ErrOrStderr()
-	fmt.Fprintf(errOut, "%s: setting up this workspace, then starting an agent. On a large project this can take a few minutes, and progress is shown here.\n", a.name)
+	errOut := ui.NewOut(cmd.ErrOrStderr())
+	errOut.Printf("%s: setting up this workspace, then starting an agent. On a large project this can take a few minutes, and progress is shown here.\n", a.name)
 	ws, c, err := loadConfig()
 	if err != nil {
 		return err
@@ -241,10 +239,10 @@ func startConfigAgent(cmd *cobra.Command, a configAgent) error {
 		switch {
 		case !a.lane:
 		case a.dropOtherHooks:
-			fmt.Fprintf(errOut, "%s: turning off hooks that are not aw's, in the onboarding lane only, as asked. Your checkout keeps them:\n  %s\n", a.name, strings.Join(others, "\n  "))
+			errOut.Printf("%s: turning off hooks that are not aw's, in the onboarding lane only, as asked. Your checkout keeps them:\n  %s\n", a.name, strings.Join(others, "\n  "))
 			laneNote = "\n\nThese hooks are not aw's, and aw turned them off in this lane only. Decide whether the workspace should keep each one, and change the harness files on your branch to match:\n" + list
 		default:
-			fmt.Fprintf(errOut, "%s: these hooks are not aw's and they run in the lane too. If one refuses everything there, run %s --without-other-hooks:\n  %s\n", a.name, a.name, strings.Join(others, "\n  "))
+			errOut.Printf("%s: these hooks are not aw's and they run in the lane too. If one refuses everything there, run %s --without-other-hooks:\n  %s\n", a.name, a.name, strings.Join(others, "\n  "))
 			laneNote = "\n\nThese hooks are not aw's, and they run in this lane too:\n" + list
 		}
 	}
@@ -253,7 +251,7 @@ func startConfigAgent(cmd *cobra.Command, a configAgent) error {
 	steps.Heading("Starting the agent")
 	canReview := m.CanReview(cmd.Context())
 	if canReview && a.lane {
-		fmt.Fprintf(errOut, "%s: letting this lane's agent run %s without asking, in this lane only, so that it can test its own proposal in a throwaway copy\n", a.name, app.RehearseCommand)
+		errOut.Printf("%s: letting this lane's agent run %s without asking, in this lane only, so that it can test its own proposal in a throwaway copy\n", a.name, app.RehearseCommand)
 	}
 	switch {
 	case !canReview:
@@ -266,7 +264,7 @@ func startConfigAgent(cmd *cobra.Command, a configAgent) error {
 		} else if failed = startLaneSession(cmd, a.purpose, harness, "", "", nil, muxNever, a.dropOtherHooks, true, app.PromptArgs(harness, prompt+laneNote)); failed == nil {
 			return nil
 		}
-		fmt.Fprintf(errOut, "%s: no lane could be created (%v). Starting the agent in the owner checkout to work on that.\n", a.name, failed)
+		errOut.Printf("%s: no lane could be created (%v). Starting the agent in the owner checkout to work on that.\n", a.name, failed)
 		prompt += ownerNote + failureContext(failed, "") + "\n\nNo lane could be created, so you are a pair session in the owner checkout. Fix what stops lanes first, then carry on."
 	}
 	w, err := openForWrite()
@@ -298,6 +296,7 @@ func failureContext(err error, output string) string {
 // human says so. The question says what failed and what the hour is for: without it, it reads like
 // an offer to rerun the same failing setup.
 func offerDelegation(cmd *cobra.Command, w *app.App, setupErr, laneErr error) {
+	stderr := ui.NewOut(cmd.ErrOrStderr())
 	var why []string
 	if setupErr != nil {
 		why = append(why, "Setup did not finish: "+ui.FirstLine(setupErr.Error())+".")
@@ -307,16 +306,16 @@ func offerDelegation(cmd *cobra.Command, w *app.App, setupErr, laneErr error) {
 	}
 	what := "The agent will look into this with you. Let it run aw setup, aw sweep --apply and aw park for the next hour, to try its fixes?"
 	for _, line := range why {
-		fmt.Fprintln(cmd.ErrOrStderr(), ui.Clean(line))
+		stderr.Println(ui.Clean(line))
 	}
-	if !confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), what) {
+	if !ui.Interactive(cmd.InOrStdin()) || !ui.Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), what) {
 		return
 	}
 	if err := w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { _, err := state.Grant(tx, time.Hour); return err }); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: the delegation was not granted: %v\n", err)
+		stderr.Printf("aw: warning: the delegation was not granted: %v\n", err)
 		return
 	}
-	fmt.Fprintln(cmd.ErrOrStderr(), "aw: delegated maintenance for one hour. aw delegate --revoke ends it.")
+	stderr.Println("aw: delegated maintenance for one hour. aw delegate --revoke ends it.")
 }
 
 // reportPreflight prints what lanes will need and do not have, and returns it for the agent.
@@ -422,9 +421,9 @@ aw setup after the merge.`,
 					return err
 				}
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if inLane {
-				fmt.Fprintf(out, "Added project %s to this lane's workspace.toml and .gitignore. Next: fill in its servers and install, commit, and open a merge request; after it is merged, the human runs aw setup, which clones it and installs its Git hooks.\n", alias)
+				out.Printf("Added project %s to this lane's workspace.toml and .gitignore. Next: fill in its servers and install, commit, and open a merge request; after it is merged, the human runs aw setup, which clones it and installs its Git hooks.\n", alias)
 				return nil
 			}
 			if !noClone {
@@ -438,7 +437,7 @@ aw setup after the merge.`,
 			if _, err := app.ApplyCompose(cmd.Context(), ws, c2); err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "Added project %s. Next: fill in its servers and install in workspace.toml, run aw doctor --projects, and commit.\n", alias)
+			out.Printf("Added project %s. Next: fill in its servers and install in workspace.toml, run aw doctor --projects, and commit.\n", alias)
 			return nil
 		}),
 	}
@@ -464,6 +463,7 @@ containers and configuration are not touched, and the copy is removed afterwards
 a workspace may do this for its own lane.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stderr := ui.NewOut(cmd.ErrOrStderr())
 			ctx, stop := context.WithTimeout(cmd.Context(), app.RehearsalLimit)
 			defer stop()
 			ws, c, err := loadConfig()
@@ -476,10 +476,10 @@ a workspace may do this for its own lane.`,
 			if why := unguardedAgent(); why != "" {
 				return fmt.Errorf("aw rehearse in the owner checkout is only for the human, and this looks like an agent session (%s) → from your own onboarding lane, run bin/aw rehearse", why)
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			collisions, err := app.Rehearse(ctx, ws, c, out, cmd.ErrOrStderr())
 			for _, x := range collisions {
-				fmt.Fprintf(cmd.ErrOrStderr(), "collision: %s\n", ui.Clean(x))
+				stderr.Printf("collision: %s\n", ui.Clean(x))
 			}
 			if err != nil {
 				return err
@@ -487,7 +487,7 @@ a workspace may do this for its own lane.`,
 			if len(collisions) > 0 {
 				return &silentError{fmt.Errorf("%d collisions", len(collisions))}
 			}
-			fmt.Fprintln(out, "The rehearsal passed: the lanes did not collide, and nothing is left behind.")
+			out.Println("The rehearsal passed: the lanes did not collide, and nothing is left behind.")
 			return nil
 		}),
 	}
@@ -540,4 +540,19 @@ func noFreeLane(ws *workspace.Workspace, c *config.Config, purpose string) error
 	}
 	defer s.Close()
 	return lanes.Full(s.DB(), c.Lanes.Max, purpose)
+}
+
+// inspectJSON is what aw inspect --json prints.
+type inspectJSON struct {
+	AuditedWith    string             `json:"audited_with"`
+	ChangelogSince []audit.Change     `json:"changelog_since"`
+	OtherHooks     []string           `json:"other_hooks"`
+	Projects       []*inspect.Project `json:"projects"`
+	Suggestions    []audit.Suggestion `json:"suggestions"`
+	Unconfigured   []string           `json:"unconfigured"`
+}
+
+// doctorProjectsJSON is what aw doctor --projects --json prints.
+type doctorProjectsJSON struct {
+	Findings []inspect.Finding `json:"findings"`
 }

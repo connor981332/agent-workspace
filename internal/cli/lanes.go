@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -80,7 +79,7 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				if rep.Lanes == nil {
 					rep.Lanes = []*lanes.Decision{}
@@ -90,7 +89,7 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 				}
 			} else {
 				if len(rep.Lanes) == 0 {
-					fmt.Fprintln(out, "No lanes.")
+					out.Println("No lanes.")
 				}
 				// One row a lane; on a narrow terminal the reason gives way (aw sweep <lane> and
 				// --json have it whole), and anywhere else it is printed in full.
@@ -131,31 +130,31 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 						}
 					}
 					if len(next) > 0 {
-						fmt.Fprintln(out, "\n"+list.title)
+						out.Println("\n" + list.title)
 						for _, d := range next {
-							fmt.Fprintf(out, "%s %s\n", d.Dir, ui.Clean(d.Name))
+							out.Printf("%s %s\n", d.Dir, ui.Clean(d.Name))
 							for _, step := range d.Next {
-								fmt.Fprintf(out, "   %s\n", ui.Clean(step))
+								out.Printf("   %s\n", ui.Clean(step))
 							}
 						}
 					}
 				}
 				if n := len(rep.PrunedArchives); n > 0 {
-					fmt.Fprintf(out, "Removed %d archived tip%s older than [lanes] archive_retention.\n", n, ui.Plural(n))
+					out.Printf("Removed %d archived tip%s older than [lanes] archive_retention.\n", n, ui.Plural(n))
 				}
 				if len(rep.UnrecognizedForges) > 0 {
-					fmt.Fprintf(out, "\nforge = \"auto\" recognizes no forge at %s, so a squash-merged lane there cannot be proven merged → set [workspace] forge = \"gitlab\" or \"github\" in workspace.toml\n", ui.Clean(strings.Join(rep.UnrecognizedForges, ", ")))
+					out.Printf("\nforge = \"auto\" recognizes no forge at %s, so a squash-merged lane there cannot be proven merged → set [workspace] forge = \"gitlab\" or \"github\" in workspace.toml\n", ui.Clean(strings.Join(rep.UnrecognizedForges, ", ")))
 				}
 				for _, id := range rep.Closed {
-					fmt.Fprintf(out, "Closed unfinished cleanup %d: its lane no longer exists and no repository has a worktree for it. Its branches and archived tips are untouched (aw archives lists the tips).\n", id)
+					out.Printf("Closed unfinished cleanup %d: its lane no longer exists and no repository has a worktree for it. Its branches and archived tips are untouched (aw archives lists the tips).\n", id)
 				}
 				for _, e := range rep.Open {
 					detail := ui.Clean(journalSummary(e.Detail))
 					if slices.Contains(rep.Stale, e.ID) {
-						fmt.Fprintf(out, "Unfinished: %s of lane %02d failed (%s); the lane no longer exists → aw sweep --apply closes it\n", e.Kind, e.Lane, detail)
+						out.Printf("Unfinished: %s of lane %02d failed (%s); the lane no longer exists → aw sweep --apply closes it\n", e.Kind, e.Lane, detail)
 						continue
 					}
-					fmt.Fprintf(out, "Unfinished: %s of lane %02d failed (%s) → fix the cause, then aw sweep --apply --retry %d\n", e.Kind, e.Lane, detail, e.ID)
+					out.Printf("Unfinished: %s of lane %02d failed (%s) → fix the cause, then aw sweep --apply --retry %d\n", e.Kind, e.Lane, detail, e.ID)
 				}
 				if !apply {
 					n, r := 0, 0
@@ -169,9 +168,9 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 					}
 					switch {
 					case pushed && n+r > 0:
-						fmt.Fprintf(out, "Nothing was changed. If this looks right, run aw sweep --pushed --apply to recycle or remove %d lane(s).\n", n+r)
+						out.Printf("Nothing was changed. If this looks right, run aw sweep --pushed --apply to recycle or remove %d lane(s).\n", n+r)
 					case n > 0:
-						fmt.Fprintf(out, "Nothing was changed. If this looks right, run aw sweep --apply to recycle or remove %d lane(s).\n", n)
+						out.Printf("Nothing was changed. If this looks right, run aw sweep --apply to recycle or remove %d lane(s).\n", n)
 					}
 				}
 			}
@@ -205,6 +204,8 @@ With --orphans, clean up what no lane records: branches with the lane prefix and
 .worktrees that an interrupted lane left, in any project. aw doctor lists them. Each branch is
 archived the same way, and a worktree with uncommitted files is left alone.`,
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
+			stderr := ui.NewOut(cmd.ErrOrStderr())
 			if orphans != (len(args) == 0) {
 				return &usageError{errors.New("name one lane, or pass --orphans")}
 			}
@@ -228,16 +229,14 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 				// Say what would go, so the next call can decide: the lane's own commits are archived,
 				// and those no remote has exist nowhere else afterwards.
 				printDiscardPreview(cmd, m, l, force)
-				if !ui.IsTerminal(os.Stdin) {
+				if !ui.Interactive(os.Stdin) {
 					return fmt.Errorf("aw discard removes lane %s; confirm with --yes", l.Name)
 				}
 				lose := ""
 				if force {
 					lose = " Its uncommitted changes are lost."
 				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "Discard lane %s (%q)? Its branches are archived first.%s [y/N] ", l.Name, l.Purpose, lose)
-				answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-				if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+				if !ui.Confirm(os.Stdin, stderr, fmt.Sprintf("Discard lane %s (%q)? Its branches are archived first.%s", l.Name, l.Purpose, lose)) {
 					return errors.New("not discarded")
 				}
 			}
@@ -250,11 +249,11 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 				return err
 			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"lane": l.Name, "archived": archived})
+				return writeJSON(cmd.OutOrStdout(), discardJSON{Lane: l.Name, Archived: archived})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Discarded lane %s. Archived:\n", l.Name)
+			stdout.Printf("Discarded lane %s. Archived:\n", l.Name)
 			for _, a := range archived {
-				fmt.Fprintf(cmd.OutOrStdout(), "  %s\n", a)
+				stdout.Printf("  %s\n", a)
 			}
 			return nil
 		}),
@@ -274,14 +273,14 @@ func printDiscardPreview(cmd *cobra.Command, m *lanes.Manager, l state.Lane, for
 	if err != nil || len(ss) == 0 {
 		return
 	}
-	errOut := cmd.ErrOrStderr()
+	errOut := ui.NewOut(cmd.ErrOrStderr())
 	any := false
 	for _, r := range ss[0].Repos {
 		if r.Ahead == 0 && r.Dirty == 0 {
 			continue
 		}
 		if !any {
-			fmt.Fprintf(errOut, "Lane %s has work of its own; its branches would be archived under refs/aw/archive/%s/<time>:\n", l.Name, l.Name)
+			errOut.Printf("Lane %s has work of its own; its branches would be archived under refs/aw/archive/%s/<time>:\n", l.Name, l.Name)
 			any = true
 		}
 		line := fmt.Sprintf("  %s: %d commit%s, %s", ui.Clean(r.Project), r.Ahead, ui.Plural(r.Ahead), r.Push)
@@ -292,21 +291,20 @@ func printDiscardPreview(cmd *cobra.Command, m *lanes.Manager, l state.Lane, for
 				line += fmt.Sprintf(", %d uncommitted (discard refuses until they are committed or removed, or --force loses them)", r.Dirty)
 			}
 		}
-		fmt.Fprintln(errOut, line)
+		errOut.Println(line)
 	}
 	if !any {
-		fmt.Fprintf(errOut, "Lane %s has no commits or changes of its own.\n", l.Name)
+		errOut.Printf("Lane %s has no commits or changes of its own.\n", l.Name)
 	}
 }
 
 func discardOrphans(cmd *cobra.Command, m *lanes.Manager, yes, asJSON bool) error {
+	stderr := ui.NewOut(cmd.ErrOrStderr())
 	if !yes {
-		if !ui.IsTerminal(os.Stdin) {
+		if !ui.Interactive(os.Stdin) {
 			return errors.New("aw discard --orphans removes leftover branches and worktrees; confirm with --yes")
 		}
-		fmt.Fprint(cmd.ErrOrStderr(), "Remove the branches and worktrees no lane records? Branches are archived first. [y/N] ")
-		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+		if !ui.Confirm(os.Stdin, stderr, "Remove the branches and worktrees no lane records? Branches are archived first.") {
 			return errors.New("nothing was removed")
 		}
 	}
@@ -314,15 +312,15 @@ func discardOrphans(cmd *cobra.Command, m *lanes.Manager, yes, asJSON bool) erro
 	if err != nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
+	out := ui.NewOut(cmd.OutOrStdout())
 	if asJSON {
 		if done == nil {
 			done = []lanes.DiscardedOrphan{}
 		}
-		return writeJSON(out, map[string]any{"orphans": done})
+		return writeJSON(out, discardOrphansJSON{Orphans: done})
 	}
 	if len(done) == 0 {
-		fmt.Fprintln(out, "No leftovers: every lane branch and worktree belongs to a lane.")
+		out.Println("No leftovers: every lane branch and worktree belongs to a lane.")
 	}
 	for _, o := range done {
 		what := o.Branch
@@ -330,10 +328,10 @@ func discardOrphans(cmd *cobra.Command, m *lanes.Manager, yes, asJSON bool) erro
 			what = o.Worktree
 		}
 		if o.Skipped != "" {
-			fmt.Fprintf(cmd.ErrOrStderr(), "aw: left %s in %s: %s\n", ui.Clean(what), o.Label, ui.CleanLines(o.Skipped, "    "))
+			stderr.Printf("aw: left %s in %s: %s\n", ui.Clean(what), o.Label, ui.CleanLines(o.Skipped, "    "))
 			continue
 		}
-		fmt.Fprintf(out, "Removed %s from %s. %s\n", ui.Clean(what), o.Label, o.Archive)
+		out.Printf("Removed %s from %s. %s\n", ui.Clean(what), o.Label, o.Archive)
 	}
 	return nil
 }
@@ -349,6 +347,7 @@ func newParkCmd(unpark bool) *cobra.Command {
 		Short: short,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			w, err := openForWrite()
 			if err != nil {
 				return err
@@ -373,9 +372,9 @@ func newParkCmd(unpark bool) *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), l)
 			}
 			if l.State == state.LaneParked {
-				fmt.Fprintf(cmd.OutOrStdout(), "Lane %s is parked.\n", l.Name)
+				stdout.Printf("Lane %s is parked.\n", l.Name)
 			} else {
-				fmt.Fprintf(cmd.OutOrStdout(), "Lane %s is unparked.\n", l.Name)
+				stdout.Printf("Lane %s is unparked.\n", l.Name)
 			}
 			return nil
 		}),
@@ -386,13 +385,14 @@ func newParkCmd(unpark bool) *cobra.Command {
 
 // warnOpenNotes says, at a handoff, what the lane's agent wrote down and has not done.
 func warnOpenNotes(cmd *cobra.Command, w *app.App, l state.Lane) {
+	stderr := ui.NewOut(cmd.ErrOrStderr())
 	notes, err := state.OpenNotes(w.Store.DB(), l.Number, l.Generation)
 	if err != nil || len(notes) == 0 {
 		return
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: lane %s has %d open note%s → do them, or mark them done with aw note --done <n>:\n", l.Name, len(notes), ui.Plural(len(notes)))
+	stderr.Printf("aw: warning: lane %s has %d open note%s → do them, or mark them done with aw note --done <n>:\n", l.Name, len(notes), ui.Plural(len(notes)))
 	for _, n := range notes {
-		fmt.Fprintf(cmd.ErrOrStderr(), "  %d. %s\n", n.ID, ui.Clean(n.Text))
+		stderr.Printf("  %d. %s\n", n.ID, ui.Clean(n.Text))
 	}
 }
 
@@ -411,6 +411,8 @@ changed since its handoff. It refuses, listing every problem, when a repository 
 work, is not on the lane's branch, or changes while it runs.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stderr := ui.NewOut(cmd.ErrOrStderr())
+			stdout := ui.NewOut(cmd.OutOrStdout())
 			w, err := openForWrite()
 			if err != nil {
 				return err
@@ -437,15 +439,15 @@ work, is not on the lane's branch, or changes while it runs.`,
 				return writeJSON(cmd.OutOrStdout(), f)
 			}
 			if f.Already {
-				fmt.Fprintf(cmd.OutOrStdout(), "Lane %s was already handed off at these heads.\n", f.Lane.Name)
+				stdout.Printf("Lane %s was already handed off at these heads.\n", f.Lane.Name)
 				return nil
 			}
 			if f.Incomplete {
-				fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: lane %s's setup had not completed; its work is handed off as committed → to work in it again, run aw setup %s\n", ui.Clean(f.Lane.Name), ui.Clean(f.Lane.Name))
+				stderr.Printf("aw: warning: lane %s's setup had not completed; its work is handed off as committed → to work in it again, run aw setup %s\n", ui.Clean(f.Lane.Name), ui.Clean(f.Lane.Name))
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Lane %s is ready for review. It stays protected until its work is proven merged.\n", f.Lane.Name)
+			stdout.Printf("Lane %s is ready for review. It stays protected until its work is proven merged.\n", f.Lane.Name)
 			if f.Released {
-				fmt.Fprintln(cmd.OutOrStdout(), releasedLine(w, o.Who))
+				stdout.Println(releasedLine(w, o.Who))
 			}
 			warnOpenNotes(cmd, w, l)
 			return nil
@@ -499,15 +501,15 @@ leaving without one. Attaching again for the same work takes the lane back.`,
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), d)
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			switch {
 			case d.Released:
-				fmt.Fprintf(out, "Released lane %s; its work stays there.\n", ui.Clean(d.Lane.Name))
-				fmt.Fprintln(out, releasedLine(w, who))
+				out.Printf("Released lane %s; its work stays there.\n", ui.Clean(d.Lane.Name))
+				out.Println(releasedLine(w, who))
 			case d.Home == state.HomePair:
-				fmt.Fprintln(out, "This is a pair session, which holds no lane: nothing to release.")
+				out.Println("This is a pair session, which holds no lane: nothing to release.")
 			default:
-				fmt.Fprintln(out, "This session holds no lane: nothing to release.")
+				out.Println("This session holds no lane: nothing to release.")
 			}
 			return nil
 		}),
@@ -528,4 +530,15 @@ func journalSummary(detail string) string {
 		line += "; aw sweep --json has the full detail"
 	}
 	return line
+}
+
+// discardJSON is what aw discard --json prints.
+type discardJSON struct {
+	Archived []string `json:"archived"`
+	Lane     string   `json:"lane"`
+}
+
+// discardOrphansJSON is what aw discard --orphans --json prints.
+type discardOrphansJSON struct {
+	Orphans []lanes.DiscardedOrphan `json:"orphans"`
 }

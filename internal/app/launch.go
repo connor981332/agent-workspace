@@ -108,8 +108,16 @@ func ProcessStart(pid int) (string, error) { return platform.ProcessIdentity(pid
 // HarnessAncestor is the PID of the nearest ancestor of pid running the named harness, or 0.
 func HarnessAncestor(pid int, harness string) int { return platform.HarnessAncestor(pid, harness) }
 
-// RunHost runs argv on the host, in dir, with env, and returns its exit status.
-func RunHost(dir string, env, argv []string) (int, error) { return runners.RunHost(dir, env, argv) }
+// Stdio is the streams an interactive command is attached to (runners.Stdio).
+type Stdio = runners.Stdio
+
+// Terminal is this process's own standard streams, for a command the person runs through aw.
+func Terminal() Stdio { return Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr} }
+
+// RunHost runs argv on the host, in dir, with env, attached to s, and returns its exit status.
+func RunHost(dir string, env, argv []string, s Stdio) (int, error) {
+	return runners.RunHost(dir, env, argv, s)
+}
 
 // HasAWHooks reports whether aw's hooks are installed in the owner checkout.
 func HasAWHooks(owner string) bool { return sandbox.HasAWHooks(owner) }

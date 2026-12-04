@@ -197,6 +197,37 @@ var hardRules = []hardRule{
 		}),
 	},
 	{
+		name: "a command printing around ui.Out",
+		why:  "commands render through ui.Out, which knows the terminal, its live region and the log; fmt may still fill a buffer (plans/architecture.md, phase 5)",
+		in:   []string{"internal/cli"},
+		find: rawPrints,
+	},
+	{
+		name:    "a terminal check outside ui",
+		why:     "ui decides what a terminal is, so that colour, redrawing and prompts agree (ui.Terminal, ui.Interactive) (plans/architecture.md, phase 5)",
+		allowed: []string{"internal/ui"},
+		find: calls(func(c *ast.CallExpr) bool {
+			se, ok := c.Fun.(*ast.SelectorExpr)
+			return ok && se.Sel.Name == "IsTerminal"
+		}),
+	},
+	{
+		name:    "a question asked by hand",
+		why:     "ui.Ask and ui.Confirm are the one way to read an answer from a person (plans/architecture.md, phase 5)",
+		allowed: []string{"internal/ui"},
+		in:      []string{"internal/cli", "internal/app"},
+		find: calls(func(c *ast.CallExpr) bool {
+			se, ok := c.Fun.(*ast.SelectorExpr)
+			return ok && se.Sel.Name == "ReadString"
+		}),
+	},
+	{
+		name:    "a component writing to this process's own streams",
+		why:     "components take the writers and streams they use, so that app and cli decide where output goes; only the files in streamsAllowed pass the streams on as they are (plans/architecture.md, phase 5)",
+		allowed: []string{"cmd/aw", "internal/cli", "internal/app", "internal/ui"},
+		find:    processStreams,
+	},
+	{
 		name:    "text cut at the arrow",
 		why:     "read a message with problem.From, which knows where its fix starts (plans/architecture.md, phase 1)",
 		allowed: []string{"internal/problem"},
@@ -531,4 +562,46 @@ func sqlCalls(s sourceFile) []token.Pos {
 		lit, ok := c.Args[i].(*ast.BasicLit)
 		return ok && lit.Kind == token.STRING
 	})(s)
+}
+
+// rawPrints finds fmt.Print, Println and Printf, and fmt.Fprint, Fprintln and Fprintf to anything
+// but a buffer being filled (&b).
+func rawPrints(s sourceFile) []token.Pos {
+	return calls(func(c *ast.CallExpr) bool {
+		for _, name := range []string{"Print", "Println", "Printf"} {
+			if isCall(c, "fmt", name) {
+				return true
+			}
+		}
+		for _, name := range []string{"Fprint", "Fprintln", "Fprintf"} {
+			if isCall(c, "fmt", name) && len(c.Args) > 0 {
+				_, buffer := c.Args[0].(*ast.UnaryExpr)
+				return !buffer
+			}
+		}
+		return false
+	})(s)
+}
+
+// streamsAllowed are the files outside cli, app and ui that use os.Stdin, os.Stdout or os.Stderr,
+// each with the reason.
+var streamsAllowed = map[string]string{
+	"internal/harness/githook.go": "Git runs the hook; it hands Git's own streams to the team's hook it chains to",
+}
+
+// processStreams finds os.Stdin, os.Stdout and os.Stderr outside streamsAllowed.
+func processStreams(s sourceFile) []token.Pos {
+	if _, ok := streamsAllowed[s.path]; ok {
+		return nil
+	}
+	var out []token.Pos
+	ast.Inspect(s.file, func(n ast.Node) bool {
+		if se, ok := n.(*ast.SelectorExpr); ok {
+			if id, ok := se.X.(*ast.Ident); ok && id.Name == "os" && (se.Sel.Name == "Stdin" || se.Sel.Name == "Stdout" || se.Sel.Name == "Stderr") {
+				out = append(out, se.Pos())
+			}
+		}
+		return true
+	})
+	return out
 }

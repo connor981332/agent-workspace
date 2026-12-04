@@ -1,6 +1,8 @@
 package ui
 
-import "testing"
+import (
+	"testing"
+)
 
 func TestClean(t *testing.T) {
 	cases := map[string]string{

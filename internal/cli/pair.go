@@ -120,6 +120,7 @@ Destructive Git, publication beyond the policy, and changes to the workspace's o
 stay refused. With --session, grant a session already running in the owner checkout instead; a
 session that is refused a write prints the exact command. Only you can grant pairing.`,
 		RunE: run(func(cmd *cobra.Command, args []string) error {
+			stderr := ui.NewOut(cmd.ErrOrStderr())
 			if dash := cmd.ArgsLenAtDash(); dash != 0 && len(args) > 0 {
 				return &usageError{errors.New("aw pair takes no arguments; put the harness's arguments after --")}
 			}
@@ -136,7 +137,7 @@ session that is refused a write prints the exact command. Only you can grant pai
 				return err
 			}
 			if n := len(others); n > 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: %d other pair session%s running in the owner checkout; agents editing one tree can collide, which is what lanes prevent\n", n, ui.Plural(n))
+				stderr.Printf("aw: warning: %d other pair session%s running in the owner checkout; agents editing one tree can collide, which is what lanes prevent\n", n, ui.Plural(n))
 			}
 			if session != "" {
 				if harnessName != "" || len(args) > 0 || useMux {
@@ -210,6 +211,8 @@ func savePair(ctx context.Context, store *state.Store, s state.Session) error {
 // work is uncommitted, a warning says so. The session's process is not known here; its next hook
 // call records it.
 func grantPair(ctx context.Context, w *app.App, session string, cmd *cobra.Command) error {
+	stderr := ui.NewOut(cmd.ErrOrStderr())
+	stdout := ui.NewOut(cmd.OutOrStdout())
 	store := w.Store
 	h, id, ok := strings.Cut(session, ":")
 	if !ok || id == "" || !slices.Contains(descriptor.Names(), h) {
@@ -236,14 +239,14 @@ func grantPair(ctx context.Context, w *app.App, session string, cmd *cobra.Comma
 	if err := store.Write(ctx, func(tx *sql.Tx) error { return state.ForgetSessionProcesses(tx, h, rec.HarnessSession) }); err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Session %s is now a pair session in the owner checkout.\n", session)
+	stdout.Printf("Session %s is now a pair session in the owner checkout.\n", session)
 	if left != nil {
 		if err := w.Broker().ReleaseLane(ctx, left.Number); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: lane %s's seats could not be given back (%v) → aw stop releases them\n", ui.Clean(left.Name), err)
+			stderr.Printf("aw: warning: lane %s's seats could not be given back (%v) → aw stop releases them\n", ui.Clean(left.Name), err)
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "It no longer holds lane %s.\n", ui.Clean(left.Name))
+		stdout.Printf("It no longer holds lane %s.\n", ui.Clean(left.Name))
 		if dirty := app.Uncommitted(ctx, store, left.Number); len(dirty) > 0 {
-			fmt.Fprintf(cmd.ErrOrStderr(), "aw: warning: lane %s has uncommitted work in %s, which stays in the lane → the pair session can still commit it there (cd %s)\n",
+			stderr.Printf("aw: warning: lane %s has uncommitted work in %s, which stays in the lane → the pair session can still commit it there (cd %s)\n",
 				ui.Clean(left.Name), strings.Join(dirty, ", "), shell.Quote(w.Lanes().Root(left.Number)))
 		}
 	}

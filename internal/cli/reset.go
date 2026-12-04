@@ -33,22 +33,22 @@ still holds an earlier purpose's commits.`,
 				return err
 			}
 			results, err := m.ResetBranch(cmd.Context(), l, args, time.Now())
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				if results == nil {
 					results = []lanes.ResetResult{}
 				}
-				if werr := writeJSON(out, map[string]any{"lane": l.Name, "reset": results}); werr != nil {
+				if werr := writeJSON(out, resetJSON{Lane: l.Name, Reset: results}); werr != nil {
 					return werr
 				}
 				return err
 			}
 			for _, r := range results {
-				fmt.Fprintf(out, "%s: reset %s to %s (%s), after archiving its %d commit%s at %s → git branch <name> %s brings them back\n",
+				out.Printf("%s: reset %s to %s (%s), after archiving its %d commit%s at %s → git branch <name> %s brings them back\n",
 					ui.Clean(r.Repo), ui.Clean(r.Branch), ui.Clean(r.Base), short(r.To), r.Commits, ui.Plural(r.Commits), r.Archived, r.Archived)
 			}
 			if err == nil && len(results) == 0 {
-				fmt.Fprintf(out, "Lane %s has no commits of its own to reset.\n", l.Name)
+				out.Printf("Lane %s has no commits of its own to reset.\n", l.Name)
 			}
 			return err
 		}),
@@ -60,6 +60,7 @@ still holds an earlier purpose's commits.`,
 // leftoverNote warns a session that attached again with another purpose that its lane still has
 // the earlier purpose's commits (plans/agent-feedback.md, item 10).
 func leftoverNote(cmd *cobra.Command, m *lanes.Manager, l state.Lane) {
+	stderr := ui.NewOut(cmd.ErrOrStderr())
 	ss, err := m.Status(cmd.Context(), lanes.StatusOptions{Only: l.Number})
 	if err != nil || len(ss) == 0 {
 		return
@@ -73,9 +74,15 @@ func leftoverNote(cmd *cobra.Command, m *lanes.Manager, l state.Lane) {
 	if len(work) == 0 {
 		return
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "aw: note: this session's lane %s still has the commits of its earlier purpose, %q:\n", l.Name, ui.Clean(l.Purpose))
+	stderr.Printf("aw: note: this session's lane %s still has the commits of its earlier purpose, %q:\n", l.Name, ui.Clean(l.Purpose))
 	for _, w := range work {
-		fmt.Fprintf(cmd.ErrOrStderr(), "  %s\n", ui.Clean(w))
+		stderr.Printf("  %s\n", ui.Clean(w))
 	}
-	fmt.Fprintln(cmd.ErrOrStderr(), "  → to start the new work from the base, run bin/aw reset-branch, which archives them first; or bin/aw finish this lane, and attach from a new session")
+	stderr.Println("  → to start the new work from the base, run bin/aw reset-branch, which archives them first; or bin/aw finish this lane, and attach from a new session")
+}
+
+// resetJSON is what aw reset --json prints.
+type resetJSON struct {
+	Lane  string              `json:"lane"`
+	Reset []lanes.ResetResult `json:"reset"`
 }

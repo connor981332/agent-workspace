@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
@@ -50,7 +51,7 @@ is archived, so aw archives lists it.`,
 			if own := m.CallerLane(); own != 0 && own != l.Number {
 				return fmt.Errorf("this runs in another lane, and a lane backs up only its own branch → run it from lane %s's root, or from the owner checkout", l.Name)
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			switch {
 			case list:
 				all, err := m.Backups(cmd.Context(), l)
@@ -58,14 +59,14 @@ is archived, so aw archives lists it.`,
 					return err
 				}
 				if asJSON {
-					return writeJSON(out, map[string]any{"backups": all})
+					return writeJSON(out, backupListJSON{Backups: all})
 				}
 				if len(all) == 0 {
-					fmt.Fprintf(out, "Lane %s has no backups.\n", ui.Clean(l.Name))
+					out.Printf("Lane %s has no backups.\n", ui.Clean(l.Name))
 					return nil
 				}
 				for _, b := range all {
-					fmt.Fprintf(out, "%s  %s %s %s\n", ui.Clean(b.Label), ui.Clean(b.Repo), b.Head[:min(12, len(b.Head))], ui.Clean(b.Subject))
+					out.Printf("%s  %s %s %s\n", ui.Clean(b.Label), ui.Clean(b.Repo), b.Head[:min(12, len(b.Head))], ui.Clean(b.Subject))
 				}
 				return nil
 			case restore != "":
@@ -74,13 +75,13 @@ is archived, so aw archives lists it.`,
 					return err
 				}
 				if asJSON {
-					return writeJSON(out, map[string]any{"restored": restored, "saved": saved})
+					return writeJSON(out, backupRestoreJSON{Restored: restored, Saved: saved})
 				}
 				if len(saved) > 0 {
-					fmt.Fprintf(out, "Saved where the branch was as backup %s.\n", ui.Clean(saved[0].Label))
+					out.Printf("Saved where the branch was as backup %s.\n", ui.Clean(saved[0].Label))
 				}
 				for _, b := range restored {
-					fmt.Fprintf(out, "%s: restored to %s %s\n", ui.Clean(b.Repo), b.Head[:min(12, len(b.Head))], ui.Clean(b.Subject))
+					out.Printf("%s: restored to %s %s\n", ui.Clean(b.Repo), b.Head[:min(12, len(b.Head))], ui.Clean(b.Subject))
 				}
 				return nil
 			}
@@ -93,12 +94,12 @@ is archived, so aw archives lists it.`,
 				return err
 			}
 			if asJSON {
-				return writeJSON(out, map[string]any{"saved": saved})
+				return writeJSON(out, backupSaveJSON{Saved: saved})
 			}
 			for _, b := range saved {
-				fmt.Fprintf(out, "%s: saved %s %s as backup %s\n", ui.Clean(b.Repo), b.Head[:min(12, len(b.Head))], ui.Clean(b.Subject), ui.Clean(b.Label))
+				out.Printf("%s: saved %s %s as backup %s\n", ui.Clean(b.Repo), b.Head[:min(12, len(b.Head))], ui.Clean(b.Subject), ui.Clean(b.Label))
 			}
-			fmt.Fprintf(out, "Restore it with bin/aw backup --restore %s\n", ui.Clean(saved[0].Label))
+			out.Printf("Restore it with bin/aw backup --restore %s\n", ui.Clean(saved[0].Label))
 			return nil
 		}),
 	}
@@ -107,4 +108,20 @@ is archived, so aw archives lists it.`,
 	cmd.Flags().StringVar(&laneName, "lane", "", "the lane (default: the one this runs in)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print it as JSON")
 	return cmd
+}
+
+// backupListJSON is what aw backup --list --json prints.
+type backupListJSON struct {
+	Backups []lanes.Backup `json:"backups"`
+}
+
+// backupRestoreJSON is what aw backup --restore --json prints.
+type backupRestoreJSON struct {
+	Restored []lanes.Backup `json:"restored"`
+	Saved    []lanes.Backup `json:"saved"`
+}
+
+// backupSaveJSON is what aw backup --json prints.
+type backupSaveJSON struct {
+	Saved []lanes.Backup `json:"saved"`
 }

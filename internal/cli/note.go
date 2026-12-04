@@ -37,7 +37,7 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			switch {
 			case done > 0 && len(args) > 0:
 				return &usageError{errors.New("give a note's text, or --done with its number, not both")}
@@ -49,7 +49,7 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(out, "Note %d is done.\n", done)
+				out.Printf("Note %d is done.\n", done)
 				return nil
 			case len(args) == 1:
 				text := strings.TrimSpace(args[0])
@@ -63,7 +63,7 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 				}); err != nil {
 					return err
 				}
-				fmt.Fprintf(out, "Noted on lane %s as %d. aw note --done %d when it is done.\n", l.Name, id, id)
+				out.Printf("Noted on lane %s as %d. aw note --done %d when it is done.\n", l.Name, id, id)
 				return nil
 			}
 			notes, err := state.OpenNotes(w.Store.DB(), l.Number, l.Generation)
@@ -74,13 +74,13 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 				if notes == nil {
 					notes = []state.Note{}
 				}
-				return writeJSON(out, map[string]any{"lane": l.Name, "notes": notes})
+				return writeJSON(out, notesJSON{Lane: l.Name, Notes: notes})
 			}
 			if len(notes) == 0 {
-				fmt.Fprintf(out, "Lane %s has no open notes.\n", l.Name)
+				out.Printf("Lane %s has no open notes.\n", l.Name)
 			}
 			for _, n := range notes {
-				fmt.Fprintf(out, "%s. %s\n", strconv.Itoa(n.ID), ui.Clean(n.Text))
+				out.Printf("%s. %s\n", strconv.Itoa(n.ID), ui.Clean(n.Text))
 			}
 			return nil
 		}),
@@ -88,4 +88,10 @@ With no text, it lists the lane's open notes. --done <n> marks one done.`,
 	cmd.Flags().IntVar(&done, "done", 0, "mark this note done")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the open notes as JSON")
 	return cmd
+}
+
+// notesJSON is what aw note --json prints.
+type notesJSON struct {
+	Lane  string       `json:"lane"`
+	Notes []state.Note `json:"notes"`
 }

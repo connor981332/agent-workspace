@@ -16,9 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/term"
-
 	"github.com/connor981332/agent-workspace/internal/subprocess"
+	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
 // A keeper (S8) is a host process that stays attached to a command in a container. The container's
@@ -88,7 +87,7 @@ func Keep(s KeepSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	// In its own group: a signal to the keeper must not kill the client, which would leave the
 	// command running with nobody attached. Input from a terminal needs the foreground group, and
 	// there Ctrl-C reaches both, so the forward below is waited for.
-	if f, ok := stdin.(*os.File); !ok || !term.IsTerminal(int(f.Fd())) {
+	if !ui.Terminal(stdin) {
 		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}
 	pipe, err := c.StdoutPipe()

@@ -196,45 +196,45 @@ session, and the aw version. It only reads, and it works before setup.`,
 				defer t.Report(cmd.ErrOrStderr(), "whoami")
 			}
 
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				return writeJSON(out, info)
 			}
-			fmt.Fprintf(out, "workspace  %s (namespace %s)\n", info.Workspace.Name, info.Workspace.Namespace)
-			fmt.Fprintf(out, "owner      %s\n", ui.Clean(info.Owner))
+			out.Printf("workspace  %s (namespace %s)\n", info.Workspace.Name, info.Workspace.Namespace)
+			out.Printf("owner      %s\n", ui.Clean(info.Owner))
 			if info.LaneRoot != nil {
-				fmt.Fprintf(out, "location   lane root %s\n", ui.Clean(*info.LaneRoot))
+				out.Printf("location   lane root %s\n", ui.Clean(*info.LaneRoot))
 			} else {
-				fmt.Fprintln(out, "location   the owner checkout")
+				out.Println("location   the owner checkout")
 				if info.Attached != nil {
-					fmt.Fprintf(out, "attached   lane %s %s\n", info.Attached.Lane, info.Attached.Name)
+					out.Printf("attached   lane %s %s\n", info.Attached.Lane, info.Attached.Name)
 				}
 				if info.Pair {
-					fmt.Fprintln(out, "role       pair session, granted by the human")
+					out.Println("role       pair session, granted by the human")
 				}
 			}
 			if info.Session != nil {
-				fmt.Fprintf(out, "session    %s\n", *info.Session)
+				out.Printf("session    %s\n", *info.Session)
 			} else {
-				fmt.Fprintln(out, "session    none")
+				out.Println("session    none")
 			}
 			pin := ""
 			if info.Pinned != "" && info.Pinned != info.Version {
 				pin = fmt.Sprintf(" (the workspace pins %s → run bin/aw)", ui.Clean(info.Pinned))
 			}
-			fmt.Fprintf(out, "aw         %s%s\n", info.Version, pin)
+			out.Printf("aw         %s%s\n", info.Version, pin)
 			for _, s := range info.Seats {
-				fmt.Fprintf(out, "seat       %d on %s", s.Seat, s.Resource)
+				out.Printf("seat       %d on %s", s.Seat, s.Resource)
 				if s.Token != "" {
-					fmt.Fprintf(out, ", token %s", ui.Clean(s.Token))
+					out.Printf(", token %s", ui.Clean(s.Token))
 				}
 				for _, name := range slices.Sorted(maps.Keys(s.URLs)) {
-					fmt.Fprintf(out, ", %s %s", name, s.URLs[name])
+					out.Printf(", %s %s", name, s.URLs[name])
 				}
-				fmt.Fprintln(out)
+				out.Println()
 			}
 			for _, w := range info.Warnings {
-				fmt.Fprintf(out, "warning    %s\n", w)
+				out.Printf("warning    %s\n", w)
 			}
 			return nil
 		}),

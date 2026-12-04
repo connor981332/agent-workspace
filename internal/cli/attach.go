@@ -75,11 +75,11 @@ end of the step's log and the command that retries it.`,
 			if timing.Debug() {
 				t.Report(cmd.ErrOrStderr(), "attach")
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				var setupErr error
 				if wait {
-					setupErr = waitForSetup(cmd, c.Lane.Number, io.Discard)
+					setupErr = waitForSetup(cmd, c.Lane.Number, ui.NewOut(io.Discard))
 				}
 				st := c.Lane.State
 				if st == state.LaneClaimed {
@@ -88,11 +88,7 @@ end of the step's log and the command that retries it.`,
 						st = lanes.Working
 					}
 				}
-				if err := writeJSON(out, map[string]any{
-					"number": c.Lane.Number, "lane": c.Dir, "name": c.Lane.Name, "purpose": c.Lane.Purpose,
-					"state": st, "root": c.Root, "repos": c.Repos, "reused": c.Reused, "returned": c.Returned, "joined": c.Joined, "from_pool": c.FromPool,
-					"notes": c.Notes,
-				}); err != nil {
+				if err := writeJSON(out, attachJSON{Number: c.Lane.Number, Lane: c.Dir, Name: c.Lane.Name, Purpose: c.Lane.Purpose, State: st, Root: c.Root, Repos: c.Repos, Reused: c.Reused, Returned: c.Returned, Joined: c.Joined, FromPool: c.FromPool, Notes: c.Notes}); err != nil {
 					return err
 				}
 				return setupErr
@@ -105,13 +101,13 @@ end of the step's log and the command that retries it.`,
 				verb = "Already attached to"
 			}
 			if c.Joined && !c.Returned {
-				fmt.Fprintln(out, "Registered this process with the session (a resumed harness).")
+				out.Println("Registered this process with the session (a resumed harness).")
 			}
-			fmt.Fprintf(out, "%s lane %s %s for %q.\n", verb, c.Dir, ui.Clean(c.Lane.Name), ui.Clean(c.Lane.Purpose))
-			fmt.Fprintf(out, "Work in the lane root: cd %s\n", shell.Quote(c.Root))
-			printNotes(cmd.ErrOrStderr(), c.Notes)
+			out.Printf("%s lane %s %s for %q.\n", verb, c.Dir, ui.Clean(c.Lane.Name), ui.Clean(c.Lane.Purpose))
+			out.Printf("Work in the lane root: cd %s\n", shell.Quote(c.Root))
+			printNotes(ui.NewOut(cmd.ErrOrStderr()), c.Notes)
 			if wait {
-				return waitForSetup(cmd, c.Lane.Number, cmd.ErrOrStderr())
+				return waitForSetup(cmd, c.Lane.Number, ui.NewOut(cmd.ErrOrStderr()))
 			}
 			return nil
 		}),
@@ -128,7 +124,7 @@ end of the step's log and the command that retries it.`,
 
 // waitForSetup waits until a lane's setup has finished or failed, saying each step as it starts. A
 // setup whose process died is noticed (lifecycle.Recover), so this never waits forever on one.
-func waitForSetup(cmd *cobra.Command, lane int, say io.Writer) error {
+func waitForSetup(cmd *cobra.Command, lane int, say *ui.Out) error {
 	w, err := openForWrite()
 	if err != nil {
 		return err
@@ -164,16 +160,16 @@ func waitForSetup(cmd *cobra.Command, lane int, say io.Writer) error {
 				}
 			}
 			if later > 0 {
-				fmt.Fprintf(say, "aw: lane %s is set up (%d steps); %d more set up their projects on first use\n", ui.Clean(l.Name), done, later)
+				say.Printf("aw: lane %s is set up (%d steps); %d more set up their projects on first use\n", ui.Clean(l.Name), done, later)
 			} else {
-				fmt.Fprintf(say, "aw: lane %s is set up (%d steps)\n", ui.Clean(l.Name), done)
+				say.Printf("aw: lane %s is set up (%d steps)\n", ui.Clean(l.Name), done)
 			}
 			return nil
 		}
 		for _, s := range steps {
 			if s.Status == state.StepRunning && s.Name != last {
 				last = s.Name
-				fmt.Fprintf(say, "aw: setting up lane %s: %s\n", ui.Clean(l.Name), s.Name)
+				say.Printf("aw: setting up lane %s: %s\n", ui.Clean(l.Name), s.Name)
 				break
 			}
 		}
@@ -215,8 +211,24 @@ func applyRole(ctx context.Context, w *app.App, c *lanes.Claimed, role string) e
 }
 
 // printNotes shows how a new lane's start differs from the owner checkout.
-func printNotes(w io.Writer, notes []string) {
+func printNotes(w *ui.Out, notes []string) {
 	for _, n := range notes {
-		fmt.Fprintf(w, "aw: note: %s\n", ui.Clean(n))
+		w.Printf("aw: note: %s\n", ui.Clean(n))
 	}
+}
+
+// attachJSON is what aw attach --json prints.
+type attachJSON struct {
+	FromPool bool             `json:"from_pool"`
+	Joined   bool             `json:"joined"`
+	Lane     string           `json:"lane"`
+	Name     string           `json:"name"`
+	Notes    []string         `json:"notes"`
+	Number   int              `json:"number"`
+	Purpose  string           `json:"purpose"`
+	Repos    []state.LaneRepo `json:"repos"`
+	Returned bool             `json:"returned"`
+	Reused   bool             `json:"reused"`
+	Root     string           `json:"root"`
+	State    string           `json:"state"`
 }

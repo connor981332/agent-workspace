@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,7 +33,7 @@ func loadConfig() (*workspace.Workspace, *config.Config, error) {
 // loadProposedConfig is loadConfig for the commands that show the configuration. In a lane whose
 // workspace.toml differs from the owner checkout's, it reads the lane's, the change the lane
 // proposes, as aw config validate checks it, and says so on errOut.
-func loadProposedConfig(errOut io.Writer) (*workspace.Workspace, *config.Config, error) {
+func loadProposedConfig(errOut *ui.Out) (*workspace.Workspace, *config.Config, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, nil, err
@@ -49,7 +48,7 @@ func loadProposedConfig(errOut io.Writer) (*workspace.Workspace, *config.Config,
 		if lerr == nil && (oerr != nil || string(lane) != string(owner)) {
 			c, err := config.Load(dir)
 			if err == nil {
-				fmt.Fprintln(errOut, "aw: this is the lane's workspace.toml, the change it proposes; the owner checkout's configures lanes until it is merged")
+				errOut.Println("aw: this is the lane's workspace.toml, the change it proposes; the owner checkout's configures lanes until it is merged")
 			}
 			return ws, c, err
 		}
@@ -84,7 +83,7 @@ func newConfigGetCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("%q is not a key: %v → write a dotted key, such as lanes.max", args[0], err)
 			}
-			_, c, err := loadProposedConfig(cmd.ErrOrStderr())
+			_, c, err := loadProposedConfig(ui.NewOut(cmd.ErrOrStderr()))
 			if err != nil {
 				return err
 			}
@@ -100,9 +99,9 @@ func newConfigGetCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
-				return writeJSON(out, map[string]any{"key": path.String(), "value": v})
+				return writeJSON(out, configGetJSON{Key: path.String(), Value: v})
 			}
-			return printValue(out, path, v)
+			return printValue(ui.NewOut(out), path, v)
 		}),
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the key and its value as JSON")
@@ -158,10 +157,10 @@ func keys[V any](m map[string]V) []string {
 }
 
 // printValue prints a string as it is (for scripts), any other leaf as TOML, and a table as TOML.
-func printValue(w io.Writer, p config.Path, v any) error {
+func printValue(w *ui.Out, p config.Path, v any) error {
 	switch x := v.(type) {
 	case string:
-		_, err := fmt.Fprintln(w, ui.Clean(x))
+		_, err := w.Println(ui.Clean(x))
 		return err
 	case map[string]any:
 		data, err := toml.Marshal(x)
@@ -175,7 +174,7 @@ func printValue(w io.Writer, p config.Path, v any) error {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(w, strings.TrimSpace(strings.TrimPrefix(string(data), "v = ")))
+		_, err = w.Println(strings.TrimSpace(strings.TrimPrefix(string(data), "v = ")))
 		return err
 	}
 }
@@ -195,7 +194,7 @@ shown as refused, with the lock.`,
 			if err != nil {
 				return fmt.Errorf("%q is not a key: %v → write a dotted key, such as lanes.max", args[0], err)
 			}
-			_, c, err := loadProposedConfig(cmd.ErrOrStderr())
+			_, c, err := loadProposedConfig(ui.NewOut(cmd.ErrOrStderr()))
 			if err != nil {
 				return err
 			}
@@ -206,22 +205,22 @@ shown as refused, with the lock.`,
 			if !known {
 				return unknownKey(path)
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				if provs == nil {
 					provs = []*config.Provenance{}
 				}
-				return writeJSON(out, map[string]any{"key": path.String(), "keys": provs})
+				return writeJSON(out, configExplainJSON{Key: path.String(), Keys: provs})
 			}
 			if len(provs) == 0 {
-				_, err := fmt.Fprintf(out, "%s is not set by any layer\n", path)
+				_, err := out.Printf("%s is not set by any layer\n", path)
 				return err
 			}
 			for i, pr := range provs {
 				if i > 0 {
-					fmt.Fprintln(out)
+					out.Println()
 				}
-				fmt.Fprintf(out, "%s = %s\n", pr.Key, tomlInline(pr.Value))
+				out.Printf("%s = %s\n", pr.Key, tomlInline(pr.Value))
 				for j := len(pr.Settings) - 1; j >= 0; j-- {
 					s := pr.Settings[j]
 					where := s.Pos.String()
@@ -232,7 +231,7 @@ shown as refused, with the lock.`,
 					if s.Lock != "" {
 						status = fmt.Sprintf("refused: the team locks %q", s.Lock)
 					}
-					fmt.Fprintf(out, "  %-10s  %-9s  %s  (%s)\n", s.Layer, tomlInline(s.Value), where, status)
+					out.Printf("  %-10s  %-9s  %s  (%s)\n", s.Layer, tomlInline(s.Value), where, status)
 				}
 			}
 			return nil
@@ -267,7 +266,7 @@ func newConfigValidateCmd() *cobra.Command {
 With no arguments, it checks the workspace's layers. With files, it checks each as a team layer on
 its own, which is how the examples in the repository are checked.`,
 		RunE: run(func(cmd *cobra.Command, args []string) error {
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			type result struct {
 				File    string           `json:"file"`
 				Valid   bool             `json:"valid"`
@@ -338,21 +337,26 @@ its own, which is how the examples in the repository are checked.`,
 				}
 			}
 			if asJSON {
-				if err := writeJSON(out, map[string]any{"valid": invalid == 0, "results": results}); err != nil {
+				// configValidateJSON is what aw config validate --json prints.
+				type configValidateJSON struct {
+					Results []result `json:"results"`
+					Valid   bool     `json:"valid"`
+				}
+				if err := writeJSON(out, configValidateJSON{Valid: invalid == 0, Results: results}); err != nil {
 					return err
 				}
 			} else {
 				for _, r := range results {
 					if r.Valid {
-						fmt.Fprintf(out, "%s: valid\n", r.File)
+						out.Printf("%s: valid\n", r.File)
 					} else if strings.Contains(r.File, ", with option ") {
-						fmt.Fprintf(out, "%s: invalid (a choice not in effect for you, which others may pick):\n", r.File)
+						out.Printf("%s: invalid (a choice not in effect for you, which others may pick):\n", r.File)
 					}
 					for _, e := range r.Errors {
-						fmt.Fprintln(out, e.Error())
+						out.Println(e.Error())
 					}
 					for _, ref := range r.Refused {
-						fmt.Fprintln(out, "warning: "+ref.String())
+						out.Println("warning: " + ref.String())
 					}
 				}
 			}
@@ -372,3 +376,15 @@ type silentError struct{ err error }
 
 func (e *silentError) Error() string { return e.err.Error() }
 func (e *silentError) Unwrap() error { return e.err }
+
+// configGetJSON is what aw config get --json prints.
+type configGetJSON struct {
+	Key   string `json:"key"`
+	Value any    `json:"value"`
+}
+
+// configExplainJSON is what aw config explain --json prints.
+type configExplainJSON struct {
+	Key  string               `json:"key"`
+	Keys []*config.Provenance `json:"keys"`
+}

@@ -33,13 +33,13 @@ It only reads, so it is safe before setup and from any lane. It exits 1 if any c
 				return doctorProjects(cmd, asJSON)
 			}
 			r := app.Doctor(cmd.Context(), cwd, frameworkVersion(), doctor.Options{Timings: timings, Prerequisites: prerequisites})
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				if err := writeJSON(out, r); err != nil {
 					return err
 				}
 			} else {
-				color := ui.Color(os.Stdout) && out == os.Stdout
+				color := ui.Color(os.Stdout) && cmd.OutOrStdout() == os.Stdout
 				marks := map[string]string{doctor.OK: "✓", doctor.Info: "·", doctor.Warn: "!", doctor.Fail: "✗"}
 				colors := map[string]string{doctor.OK: "32", doctor.Info: "2", doctor.Warn: "33", doctor.Fail: "31"}
 				for _, c := range r.Checks {
@@ -48,10 +48,10 @@ It only reads, so it is safe before setup and from any lane. It exits 1 if any c
 						mark = "\x1b[" + colors[c.Status] + "m" + mark + "\x1b[0m"
 					}
 					line := fmt.Sprintf("%s %s: %s", mark, c.Name, problem.Problem{What: ui.Clean(c.Message), Fix: ui.Clean(c.Fix)}.Text())
-					fmt.Fprintln(out, line)
+					out.Println(line)
 				}
 				for _, p := range r.Timings {
-					fmt.Fprintf(out, "  timing  %-26s %8.3f ms\n", p.Name, float64(p.Duration)/float64(time.Millisecond))
+					out.Printf("  timing  %-26s %8.3f ms\n", p.Name, float64(p.Duration)/float64(time.Millisecond))
 				}
 			}
 			if !r.OK {

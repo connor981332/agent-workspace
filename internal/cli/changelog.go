@@ -42,32 +42,32 @@ workspace can tell which items touch keys the workspace sets.`,
 				since = auditedWith()
 			}
 			entries := audit.Changelog(since)
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				return writeJSON(out, changelogJSON{Since: since, Version: frameworkVersion(), Entries: entries})
 			}
 			if len(entries) == 0 {
 				if since == "" {
-					_, err := fmt.Fprintln(out, "The changelog is empty.")
+					_, err := out.Println("The changelog is empty.")
 					return err
 				}
-				_, err := fmt.Fprintf(out, "Nothing has changed in aw since %s.\n", since)
+				_, err := out.Printf("Nothing has changed in aw since %s.\n", since)
 				return err
 			}
 			if since != "" {
-				fmt.Fprintf(out, "What changed in aw since %s, newest first:\n", since)
+				out.Printf("What changed in aw since %s, newest first:\n", since)
 			}
 			version := ""
 			for _, e := range entries {
 				if e.Version != version {
 					version = e.Version
-					fmt.Fprintf(out, "\n%s\n", version)
+					out.Printf("\n%s\n", version)
 				}
 				mark := "-"
 				if e.Breaking {
 					mark = "- Breaking:"
 				}
-				fmt.Fprintf(out, "%s %s\n", mark, ui.Clean(e.Text))
+				out.Printf("%s %s\n", mark, ui.Clean(e.Text))
 			}
 			return nil
 		}),

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
@@ -9,6 +8,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/launcher"
+	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
 func newInitCmd() *cobra.Command {
@@ -37,17 +37,17 @@ The checksums come from the release, or from $AW_MIRROR when it is set.`,
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
+			out := ui.NewOut(cmd.OutOrStdout())
 			if asJSON {
 				return writeJSON(out, res)
 			}
-			fmt.Fprintf(out, "Created the workspace %s (namespace %s), pinned to aw %s.\n", res.Owner, res.Namespace, res.Version)
-			fmt.Fprintf(out, "Projects: %s\n", strings.Join(res.Projects, ", "))
-			fmt.Fprintf(out, "Wrote: %s\n", strings.Join(res.Files, ", "))
+			out.Printf("Created the workspace %s (namespace %s), pinned to aw %s.\n", res.Owner, res.Namespace, res.Version)
+			out.Printf("Projects: %s\n", strings.Join(res.Projects, ", "))
+			out.Printf("Wrote: %s\n", strings.Join(res.Files, ", "))
 			if len(res.Missing) > 0 {
-				fmt.Fprintf(out, "Warning: the release has no binary for %s, so bin/aw will refuse to run there.\n", strings.Join(res.Missing, ", "))
+				out.Printf("Warning: the release has no binary for %s, so bin/aw will refuse to run there.\n", strings.Join(res.Missing, ", "))
 			}
-			fmt.Fprintln(out, "Next: review workspace.toml, commit these files, and run bin/aw doctor.")
+			out.Println("Next: review workspace.toml, commit these files, and run bin/aw doctor.")
 			return nil
 		}),
 	}
