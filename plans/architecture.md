@@ -15,7 +15,7 @@ This is a refactor. Behaviour does not change, and nothing is rewritten in anoth
 **Updated:** 2026-12-03
 
 **Branches / MRs:** #158 (this plan, the review and the owner's direction). Phase 1: #159.
-Phase 2: #160. Phase 3: #161. Phase 4: #162. Phase 5: #163. Phase 6: #164.
+Phase 2: #160. Phase 3: #161. Phase 4: #162. Phase 5: #163. Phase 6: #168.
 
 **Done:** Phase 1, every done-criterion met. Differences from the plan as written:
 - Each phase is one branch and one PR, with one commit per planned PR step (1.1 to 1.4), so that
