@@ -108,11 +108,46 @@ func Check(ctx context.Context, path, baseRef string, o Options) Repo {
 			slices.Sort(kept) // listing a directory's files can name one twice
 			kept = slices.Compact(kept)
 			r.Ignored = kept
-			r.Dirty = summarize("ignored files that are not declared generated", strings.Join(kept, "\n"))
+			r.Dirty = summarize(IgnoredKinds(kept)+map[bool]string{true: " that is", false: " that are"}[len(kept) == 1]+" not declared generated", strings.Join(kept, "\n"))
 		}
 	}
 	r.Clean = r.Dirty == ""
 	return prove(ctx, g, r, baseRef)
+}
+
+// IgnoredKinds names ignored entries for people: "2 ignored paths (directories)" is what Git listed,
+// where "2 ignored files" would hide that each may hold many. Directories end in "/". The count
+// itself is left to the caller.
+func IgnoredKinds(entries []string) string {
+	dirs := 0
+	for _, e := range entries {
+		if strings.HasSuffix(e, "/") {
+			dirs++
+		}
+	}
+	files := len(entries) - dirs
+	noun := "ignored paths"
+	if len(entries) == 1 {
+		noun = "ignored path"
+	}
+	plural := func(n int, one, many string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %s", n, many)
+	}
+	switch {
+	case files == 0 && dirs == 1:
+		return noun + " (a directory)"
+	case files == 0:
+		return noun + " (directories)"
+	case dirs == 0 && files == 1:
+		return noun + " (a file)"
+	case dirs == 0:
+		return noun + " (files)"
+	default:
+		return noun + " (" + plural(dirs, "directory", "directories") + ", " + plural(files, "file", "files") + ")"
+	}
 }
 
 // IgnoredBlockers is the shared discovery used by sweep and recoverable file cleanup. NUL-delimited

@@ -11,7 +11,7 @@ chosen guards.
 
 **Updated:** 2026-12-04
 
-**Branches / MRs:** Plan PR #171; phase 1: #172 (`feat/housekeeping-phase-1`); phase 2: `feat/housekeeping-phase-2`.
+**Branches / MRs:** Plan PR #171; phase 1: #172 (`feat/housekeeping-phase-1`); phase 2: #173 (`feat/housekeeping-phase-2`); phase 3: `feat/housekeeping-phase-3`.
 
 **Done:** Read issues #164 and #166 in full, including comments; checked #167's merged resolution;
 traced every prompt-producing policy branch; ran seven existing acceptance scenarios and a
@@ -24,20 +24,24 @@ v0.7.0 passes all ten operations (hook p50 5.18 vs 5.17 ms; ref-hook 4.48 vs 4.5
 The final flag-handling commit also passes full acceptance and a relative comparison at scale 0.3
 (hook p50 5.21 vs 5.22 ms; ref-hook 4.77 vs 4.77 ms).
 
-**In progress:** Phase 2 is implemented and verified locally on `feat/housekeeping-phase-2`
-(continued by Claude from the handoff worktree `/tmp/aw-owner-housekeeping`): shared
-ignored-blocker discovery, byte-preserving manifests, durable archive/copy/retry and restore,
-CLI integration, manifest destination guards and stable lane locks, plus the review fixes listed
-under Implementation decisions. All 405 acceptance scenarios, the full unit suite, race tests for
-lanes/policy/harness/archtest/state/evidence/app/cli, `go vet ./...` and darwin builds pass. The
-full-sample relative bench against v0.7.0 passes all ten operations (hook p50 5.20 vs 5.19 ms;
-ref-hook 4.52 vs 4.50 ms; whoami 4.83 vs 4.08 ms, within its 25 % budget and on a path phase 2
-does not touch). Its PR and CI are next.
+**In progress:** Phase 2 is PR #173 (see Implementation decisions for its review fixes and the
+macOS raw-name test fix). Phase 3 is implemented on `feat/housekeeping-phase-3`, stacked on it:
+`aw config generated add (<project> | --workspace) <path>… [--apply]` drafts a minimal,
+comment-preserving edit validated against the effective configuration with sweep's own matching;
+applying is limited to the human, a pair session (owner checkout) or a lane session (its own copy,
+by recorded identity), with team guards on the destination; housekeeping and unattached sessions
+are refused with the pair/review route. Sweep's next step now names both the declaration command
+and `aw sweep --clean-ignored`, and blockers read "2 ignored paths (directories)". All 406
+acceptance scenarios, the full unit suite, race tests and architecture checks pass. A relative
+bench against v0.7.0 first reported ref-hook 6.04 vs 4.54 ms, on a path phase 3 does not touch;
+an immediate rerun at scale 0.5 passed with ref-hook 5.37 vs 5.38 ms and hook 5.23 vs 5.21 ms, so
+the baseline itself had moved. whoami stays about 18 % above v0.7.0, within its budget.
 
-**Next step:** Open and merge the single phase 2 PR when every CI check is green. Then implement
-phases 3 and 4, close #164/#166 with PR links, and prepare the requested v0.8.0 notes. Issue #170
-is also open; the owner has been asked whether to fix it in a separate PR after the plan or leave
-release readiness blocked, with no answer yet. No release notes, tags or releases have been created.
+**Next step:** Merge #173 when every CI check is green, then open and merge the phase 3 PR the same
+way, then implement phase 4. Afterwards close #164/#166 with PR links and prepare the requested
+v0.8.0 notes. Issue #170 is also open; the owner has been asked whether to fix it in a separate PR
+after the plan or leave release readiness blocked, with no answer yet. No release notes, tags or
+releases have been created.
 
 ## Owner's decision
 
@@ -424,3 +428,11 @@ do not reopen their placeholder lifecycle design or use `AW_SESSION` impersonati
   - The no-grant Ask for `--clean-ignored --apply` and `archives --files --restore` now says what
     the command does and names the housekeeping grant for this session, rather than "removes lanes"
     or "makes branches".
+
+- Phase 3: the edit is text, not a re-serialization. go-toml's position-aware parser finds the
+  key or the table header; the result is parsed again and refused unless only that array gained
+  exactly the new paths. A path already covered by a declaration is reported and skipped, so a
+  repeat is idempotent. Paths that would cover the whole repository, aw's or Git's own paths, a
+  secret, a local file, or (for `--workspace`) a project's directory are refused with a fix. The
+  target file follows recorded identity, not the agent's directory: a lane session's own lane, a
+  pair session's owner checkout. The human chooses by where they run it.

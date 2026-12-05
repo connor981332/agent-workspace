@@ -21,9 +21,9 @@ exec sh -c 'echo mine > web/.worktrees/01/lib/generated/notes.txt && echo mine >
 exec aw sweep --json
 json stdout .lanes[0].action keep
 exec aw sweep
-stdout 'web: 1 ignored files that are not declared generated \(lib/generated/notes\.txt\)'
-stdout '^   web: if builds make lib/generated/notes\.txt, add it to generated under \[projects\.web\] in workspace\.toml; if not, delete it from '
-stdout '^   workspace repository: if builds make tools/__pycache__/notes\.txt, add it to generated under \[workspace\] in workspace\.toml'
+stdout 'web: 1 ignored path \(a file\) that is not declared generated \(lib/generated/notes\.txt\)'
+stdout '^   web: if builds make lib/generated/notes\.txt, declare it with aw config generated add web lib/generated/notes\.txt \(a reviewed change to workspace\.toml\); to clear it now, aw sweep --clean-ignored 1 archives it first'
+stdout '^   workspace repository: if builds make tools/__pycache__/notes\.txt, declare it with aw config generated add --workspace tools/__pycache__/notes\.txt'
 ! stdout 'Nothing was changed'
 
 -- workspace.toml --

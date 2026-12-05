@@ -30,7 +30,7 @@ The workspace itself. Team layer only.
 | `namespace` | string | — | Names the state, Git metadata, environment prefixes and the individual file (~/.config/agent-workspace/<namespace>.toml). Lowercase letters and digits, starting with a letter. *Team only.* |
 | `schema` | integer | — | Configuration schema version. This release reads schema 1. *Team only.* |
 | `forge` | one of `"auto"`, `"github"`, `"gitlab"`, `"none"` | `"auto"` | Where merge requests live: auto (from each remote's host), github, gitlab or none. |
-| `generated` | array of strings | — | Ignored paths (Git pathspecs) in the workspace repository itself that builds create and that do not block recycling a lane, such as *.pyc or tools/cache. Each project declares its own under [projects.<name>]. |
+| `generated` | array of strings | — | Ignored paths (Git pathspecs) in the workspace repository itself that builds create and that do not block recycling a lane, such as *.pyc or tools/cache. Each project declares its own under [projects.<name>]. aw config generated add --workspace <path>… proposes the edit. |
 | `audited_with` | string | — | The aw version that last designed or audited this configuration, such as "0.2.1". The workspace-design and workspace-audit skills set it. aw changelog starts from it, and aw doctor notes when it is missing or a minor version behind. *Team only.* |
 
 ## `[lanes]`
@@ -104,7 +104,7 @@ The project repositories. The key is the project's name.
 | `accepted_findings` | table of string | — | Readiness findings a person has reviewed, by file: the key is a path relative to the project, matched as in .gitignore (** spans any number of directories, a key without a slash matches at any depth, a leading / anchors it, and dir/** matches a directory), and the value says why it is fine. aw rehearse and aw doctor --projects skip them; rehearsal still refuses a script that names the Compose project of an accepted Compose file, since starting it would reach the real one. For example: [projects.web.accepted_findings] followed by ".claude/settings.local.json" = "personal permissions, not server configuration". |
 | `post_checkout` | one of `"run"`, `"skip"` | `"run"` | run: the repository's own post-checkout hook runs as a setup step of each lane, which can be retried. skip: it does not run in lanes. |
 | `env` | table of string | — | Variables for this project's hooks and aw run commands, such as a switch one of its hooks reads. {lane} and {namespace} are filled in, as in lane_env, so a value such as "lane-{lane}" differs per lane. |
-| `generated` | array of strings | — | Ignored paths (Git pathspecs) that builds create and that do not block recycling a lane, such as node_modules or tmp; a glob such as *.log or **/rspec.xml matches a name at any depth. Other ignored files may be someone's work, so they keep the lane. |
+| `generated` | array of strings | — | Ignored paths (Git pathspecs) that builds create and that do not block recycling a lane, such as node_modules or tmp; a glob such as *.log or **/rspec.xml matches a name at any depth. Other ignored files may be someone's work, so they keep the lane. aw config generated add <project> <path>… proposes the edit. |
 
 ### `[projects."<name>".lane_guards.<name>]`
 

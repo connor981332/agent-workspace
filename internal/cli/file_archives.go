@@ -57,9 +57,9 @@ func cleanIgnoredCommand(cmd *cobra.Command, w *app.App, lane, check, project st
 		if len(e.Nodes) > 0 && os.FileMode(e.Nodes[0].Mode)&os.ModeSymlink != 0 {
 			kind = "symlink"
 		}
-		out.Printf("%s %s (%s): %d files, %d bytes\n", ui.Clean(e.Project), ui.Clean(e.Display), kind, e.Files, e.Bytes)
+		out.Printf("%s %s (%s): %d file%s, %d byte%s\n", ui.Clean(e.Project), ui.Clean(e.Display), kind, e.Files, ui.Plural(e.Files), e.Bytes, ui.Plural(int(e.Bytes)))
 	}
-	out.Printf("%d ignored paths; %d files, %d bytes.\n", len(a.Entries), files, bytes)
+	out.Printf("%d ignored path%s; %d file%s, %d byte%s.\n", len(a.Entries), ui.Plural(len(a.Entries)), files, ui.Plural(files), bytes, ui.Plural(int(bytes)))
 	if apply {
 		out.Printf("Archived; the bytes remain outside recyclable lanes, without automatic expiry.\nRestore: %s\nAfter lane reuse: %s --to <directory>\nNext: aw sweep %d\n", a.Restore, a.Restore, a.Lane)
 	} else {

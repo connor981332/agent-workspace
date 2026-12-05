@@ -1,0 +1,70 @@
+# Declaring build output generated is a reviewed change. Anyone may see the exact proposal; a
+# housekeeping grant cannot apply it; a lane writes only its own workspace.toml; a pair session
+# applies the precise diff, keeping comments, and a repeat changes nothing. Paths inside an ignored
+# parent then count as merge evidence expects, so sweep recycles the lane.
+# req: R6 R7 R8 R9 R10 R25 R63 R67
+# source: issue #166, plans/owner-housekeeping.md phase 3
+# milestone: M9
+owner-may-change
+workspace solo --single --init
+exec sh -c 'printf "cypress/\n" >> .gitignore && printf "\n# The team decides what counts as output.\n" >> workspace.toml && git add .gitignore workspace.toml && git commit -qm setup && git push -q'
+exec aw attach 'cypress run'
+exec sh -c 'mkdir -p .worktrees/01/cypress/screenshots .worktrees/01/cypress/videos; printf a > .worktrees/01/cypress/screenshots/a; printf b > .worktrees/01/cypress/videos/b'
+exec aw sweep 01
+stdout 'solo: 1 ignored path \(a directory\) that is not declared generated \(cypress/\)'
+stdout 'declare it with aw config generated add solo cypress \(a reviewed change to workspace\.toml\); to clear it now, aw sweep --clean-ignored 1 archives it first'
+cp workspace.toml $WORK/before.toml
+
+# An unattached owner session, even with housekeeping, may propose but not apply.
+exec awtest-hook -session owner session-start ''
+exec aw delegate --scope housekeeping --session claude:owner --ttl 1h
+env CLAUDE_CODE_SESSION_ID=owner
+exec awtest-hook -session owner bash 'aw config generated add solo cypress/screenshots cypress/videos'
+! stdout 'permissionDecision'
+exec aw config generated add solo cypress/screenshots cypress/videos
+stdout '^\+generated = \["cypress/screenshots", "cypress/videos"\]$'
+stdout 'show the human this diff'
+cmp workspace.toml $WORK/before.toml
+! exec awtest-hook -session owner bash 'aw config generated add solo cypress/screenshots --apply'
+stderr 'housekeeping does not cover it'
+stderr 'aw pair --session claude:owner'
+! exec aw config generated add solo cypress/screenshots --apply
+stderr 'housekeeping does not cover it'
+cmp workspace.toml $WORK/before.toml
+
+# Unsafe declarations are refused with a fix.
+! exec aw config generated add solo '../elsewhere'
+stderr 'escapes the repository'
+! exec aw config generated add solo '**'
+stderr 'so broad'
+! exec aw config generated add nope cypress
+stderr 'there is no project "nope"'
+env CLAUDE_CODE_SESSION_ID=
+
+# A lane session writes its own lane's copy, wherever it runs from.
+session s-1 claude
+exec aw attach 'output policy'
+exec aw config generated add solo cypress/screenshots --apply
+stdout 'commit workspace.toml in this lane'
+exec grep -q 'cypress/screenshots' .worktrees/02/workspace.toml
+cmp workspace.toml $WORK/before.toml
+end-session s-1
+
+# A pair session applies the exact diff in the owner checkout; a repeat is idempotent.
+exec aw pair --session claude:p-1
+session p-1 claude
+exec awtest-hook -session p-1 bash 'aw config generated add solo cypress/screenshots cypress/videos --apply'
+! stdout 'permissionDecision'
+exec aw config generated add solo cypress/screenshots cypress/videos/ --apply
+stdout 'Wrote .*workspace.toml'
+exec grep -q '^# The team decides what counts as output.$' workspace.toml
+exec grep -q '^generated = \["cypress/screenshots", "cypress/videos"\]$' workspace.toml
+exec aw config validate
+exec aw config generated add solo cypress/videos --apply
+stdout 'already covered by "cypress/videos"'
+stdout 'nothing to change'
+end-session p-1
+
+# The declarations inside the ignored cypress/ parent now prove the lane disposable.
+exec aw sweep 01 --json
+json stdout .lanes[0].action recycle

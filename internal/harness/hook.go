@@ -124,7 +124,7 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 					if words[0] == "delegate" {
 						_ = state.RecordGrantOffer(notes.stateDir, p.Harness+":"+p.Session, words[1:])
 					}
-					if words[0] == "sweep" || words[0] == "archives" {
+					if words[0] == "sweep" || words[0] == "archives" || words[0] == "config" {
 						_ = state.RecordGrantOffer(notes.stateDir, p.Harness+":"+p.Session, words)
 					}
 				}
