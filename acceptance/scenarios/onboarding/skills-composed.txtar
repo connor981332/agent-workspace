@@ -11,6 +11,11 @@ exists .agents/skills/aw-workspace-audit/SKILL.md
 ! exists .agents/skills/aw-readiness-audit
 exists .opencode/commands/aw-workspace-design.md
 grep 'a human approves' .claude/skills/aw-workspace-design/SKILL.md
+grep 'Review the instructions agents get' .claude/skills/aw-workspace-design/SKILL.md
+grep 'a `CLAUDE.md` in the project' .claude/skills/aw-workspace-design/SKILL.md
+grep 'the design skill.s step 5' .agents/skills/aw-workspace-audit/SKILL.md
+! grep 'since aw 0.5.0' .agents/skills/aw-workspace-audit/SKILL.md
+! grep 'aw onboard. granted' .claude/skills/aw-workspace-design/SKILL.md
 grep 'aw-workspace-design' .aw/managed
 exec sh -c 'echo "# mine" >> .claude/skills/aw-workspace-design/SKILL.md'
 exec aw setup --harness claude

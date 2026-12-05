@@ -1,0 +1,27 @@
+# aw doctor notes a skill file the team ejected when this aw ships a newer version of it, naming the
+# --take command that hands it back. Ejecting it again keeps the team's copy and ends the note.
+# req: R18
+# source: spec owner decision 2026-12-05 (plans/agent-context.md, decision 5)
+# milestone: M12
+
+owner-may-change
+workspace solo --single --init
+exec aw setup
+exec sh -c 'echo "# ours" >> .claude/skills/aw-workspace-audit/SKILL.md'
+env AW_MIRROR=$AW_NEW_MIRROR
+exec aw upgrade --to $AW_NEW_VERSION --eject .claude/skills/aw-workspace-audit/SKILL.md
+exec aw doctor --json
+! stdout 'ships a newer version'
+
+# The record says which version the team took over. A later aw that ships another reads as newer.
+exec sh -c 'sed "s#^ejected@[0-9a-f]*  .claude/skills/aw-workspace-audit/SKILL.md#ejected@0000  .claude/skills/aw-workspace-audit/SKILL.md#" .aw/managed > m && mv m .aw/managed'
+grep '^ejected@0000  .claude/skills/aw-workspace-audit/SKILL.md$' .aw/managed
+exec aw doctor --json
+stdout '.claude/skills/aw-workspace-audit/SKILL.md is the team''s own copy, and this aw ships a newer version of it'
+stdout 'bin/aw upgrade --to [^ ]+ --take .claude/skills/aw-workspace-audit/SKILL.md'
+
+# Ejecting it again takes the new version as seen, and keeps the team's copy.
+exec aw upgrade --to $AW_NEW_VERSION --eject .claude/skills/aw-workspace-audit/SKILL.md
+grep '# ours' .claude/skills/aw-workspace-audit/SKILL.md
+exec aw doctor --json
+! stdout 'ships a newer version'

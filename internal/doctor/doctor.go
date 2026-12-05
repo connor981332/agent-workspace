@@ -198,6 +198,7 @@ func RunWith(ctx context.Context, dir, version string, o Options) *Report {
 	checkHooksPath(ctx, ws.Owner, c, add)
 	checkInstructions(ws.Owner, add)
 	checkHiding(ws.Owner, c, add)
+	checkEjectedSkills(ws.Owner, version, add)
 	checkClaudeVersion(ctx, add)
 	checkMachine(ws.Owner, c, add)
 	checkDevcontainers(ws.Owner, c, add)
@@ -684,6 +685,17 @@ func checkHiding(owner string, c *config.Config, add func(Check)) {
 			continue
 		}
 		add(Check{Name: "instructions", Status: Warn, Message: h.Path + " hides AGENTS.md from Claude Code, so its sessions here miss aw's instructions and the team's", Fix: fix})
+	}
+}
+
+// checkEjectedSkills notes a skill file the team ejected when this aw ships a newer version of it,
+// so that the team learns of it and chooses (plans/agent-context.md, decision 5). It is a note: an
+// ejected file is the team's, and nothing is wrong with keeping it.
+func checkEjectedSkills(owner, version string, add func(Check)) {
+	for _, path := range compose.NewerThanEjected(owner) {
+		add(Check{Name: "skills", Status: Info,
+			Message: path + " is the team's own copy, and this aw ships a newer version of it; --eject " + path + " instead keeps yours and stops this note",
+			Fix:     "run bin/aw upgrade --to " + version + " --take " + path + " to replace it with aw's version"})
 	}
 }
 

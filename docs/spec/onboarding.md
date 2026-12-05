@@ -80,6 +80,16 @@ For each project, the agent decides and explains:
 It writes `workspace.toml`, the hook scripts and `docs/workspace-design.md`, which records each
 decision and the reason, in the style of a decisions document.
 
+### Reviewing the instructions agents get
+
+Both skills review the instructions outside aw's generated block: `AGENTS.md`, a `CLAUDE.md` at the
+workspace root, `.aw/instructions.md` and each role's instructions file. They look for text that
+contradicts aw (worktrees or branches made by hand, servers on fixed ports, raw `docker compose up`,
+commits to the default branch, push or merge steps that clash with the publication safeguard),
+text that repeats aw's block or skill, stale facts, and team knowledge agents lack, which goes in
+`.aw/instructions.md`. Each is offered to the human as a change. A `CLAUDE.md` at the root is
+offered as a move into `AGENTS.md`: aw never edits it (R52).
+
 ### Checking the projects
 
 The design skill also checks each project's own code. Prompt, in spirit: *what goes wrong in this
@@ -95,6 +105,9 @@ Findings, each with its fix:
 - Idempotency keys for external providers that can repeat across restored snapshots.
 - Secrets read in ways that break through links, or printed in logs.
 - Absolute paths that differ between host and container.
+- A `CLAUDE.md` in the project, which a Claude Code session started inside the project reads
+  instead of the workspace's `AGENTS.md` (plans/agent-context.md, "To verify first"). The project
+  change is an `AGENTS.md` in the project, which Claude Code reads together with the workspace's.
 
 Each finding goes into one of three groups: a gap in aw, reported as a request for aw; a real lane
 problem in the project, offered as an option with its tradeoff; or accepted, in the project's
@@ -168,5 +181,8 @@ The deterministic part comes from aw, so the agent judges rather than searches:
 `aw inspect --json` carries all of these, and `aw upgrade` mentions `aw audit` when the versions it
 skipped touch keys the workspace sets, or aw has suggestions.
 
-This audits the workspace's configuration, and runs the design skill's project check on a project
-that is new or whose servers, storage or setup changed.
+This audits the workspace's configuration and the instructions agents get. A project that is new,
+or whose servers, storage or setup changed, gets the design skill's decisions and its project check,
+as if it were being designed. The audit refers to the design skill for what both do (the project
+check and its three groups, the review of instructions, rehearsing, the handoff), so that each is
+written once.

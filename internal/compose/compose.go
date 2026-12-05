@@ -524,9 +524,72 @@ func RetiredSkill(path string) bool {
 // one with no record at all may be one whose record was lost, which is still aw's.
 const ejected = "ejected"
 
-// EjectSkill stops aw managing a skill file (aw upgrade --eject), until a --take hands it back.
+// EjectSkill stops aw managing a skill file (aw upgrade --eject), until a --take hands it back. The
+// mark records the version aw shipped when the team took the file over, ejected@<hash>, so that
+// aw doctor can say when a later release ships a newer one (plans/agent-context.md, decision 5).
 func EjectSkill(owner, target string) error {
+	if _, hash, ok := shippedFor(target); ok {
+		return recordHash(owner, target, ejected+"@"+hash)
+	}
 	return recordHash(owner, target, ejected)
+}
+
+// isEjected says whether a recorded hash marks a file the team ejected.
+func isEjected(recorded string) bool {
+	return recorded == ejected || strings.HasPrefix(recorded, ejected+"@")
+}
+
+// shippedFor is the skill file a target holds in this release, and its hash: ok is false for a
+// target of a skill this release does not ship.
+func shippedFor(target string) (unit, hash string, ok bool) {
+	for _, u := range units() {
+		if !slices.Contains(skillTargets(u), target) {
+			continue
+		}
+		data, err := skillFiles.ReadFile("skills/" + u + ".md")
+		if err != nil {
+			return "", "", false
+		}
+		sum := sha256.Sum256(data)
+		return u, hex.EncodeToString(sum[:]), true
+	}
+	return "", "", false
+}
+
+// NewerThanEjected lists the ejected skill files for which this release ships a version the team
+// has not taken over: one other than the version it ejected, or, for a record from before ejection
+// kept the version, a file that still holds an older version aw shipped. A file the team changed
+// after ejecting it, with no version recorded, is theirs and not listed: nothing says it is behind.
+func NewerThanEjected(owner string) []string {
+	var out []string
+	for _, u := range units() {
+		data, err := skillFiles.ReadFile("skills/" + u + ".md")
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(data)
+		current := hex.EncodeToString(sum[:])
+		for _, target := range skillTargets(u) {
+			recorded := recordedHash(owner, target)
+			if !isEjected(recorded) {
+				continue
+			}
+			have, err := os.ReadFile(filepath.Join(owner, filepath.FromSlash(target)))
+			if err != nil {
+				continue
+			}
+			haveSum := sha256.Sum256(have)
+			mine := hex.EncodeToString(haveSum[:])
+			if mine == current {
+				continue
+			}
+			base, versioned := strings.CutPrefix(recorded, ejected+"@")
+			if versioned && base != current || !versioned && shipped(u, mine) {
+				out = append(out, target)
+			}
+		}
+	}
+	return out
 }
 
 // ApplySkills composes the skills into each harness's own format. Grok reads Claude Code's. A file
@@ -540,7 +603,7 @@ func ApplySkills(owner string, take ...string) (changed []string, edited []strin
 			return nil, nil, err
 		}
 		for _, target := range skillTargets(name) {
-			if recordedHash(owner, target) == ejected && !slices.Contains(take, target) {
+			if isEjected(recordedHash(owner, target)) && !slices.Contains(take, target) {
 				continue
 			}
 			path := filepath.Join(owner, filepath.FromSlash(target))
@@ -593,7 +656,7 @@ func retireSkills(owner string, take []string) (removed, edited []string, err er
 		for _, target := range skillTargets(name) {
 			recorded := recordedHash(owner, target)
 			taken := slices.Contains(take, target)
-			if recorded == ejected && !taken {
+			if isEjected(recorded) && !taken {
 				continue
 			}
 			path := filepath.Join(owner, filepath.FromSlash(target))
