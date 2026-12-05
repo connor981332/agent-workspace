@@ -1,0 +1,60 @@
+# aw setup <lane> runs prepare again, so a lane picks up a tool installed after prepare left it out
+# of the env file. A failed step's error repeats what prepare said, which names the cause. A command's
+# first use of a project does not rerun prepare.
+# req: R30 R31
+# source: GitHub issue #170
+# milestone: M12
+
+workspace shop --init
+exec aw attach 'add feature flag'
+cd .worktrees/01
+! exec aw run web true
+stderr 'lane feature-flag: setup incomplete \(web\.install failed: exit status 127'
+stderr 'prepare wrote the environment this step ran with, and said:'
+stderr 'prepare: awtool is not installed → install it'
+exec aw run api sh -c 'cat "$AW_LANE_STATE/prepared"'
+stdout -count=1 '^ran$'
+cd ../..
+
+# The tool is installed: the retry reruns prepare, whose env file now finds it.
+mkdir .git/tools
+cp $WORK/awtool .git/tools/awtool
+chmod 755 .git/tools/awtool
+exec aw setup feature-flag
+stdout 'Lane feature-flag is set up'
+stderr '^aw: prepare: done'
+stderr '^aw: web\.install: done'
+cd .worktrees/01
+exec aw run web sh -c 'awtool; cat "$AW_LANE_STATE/prepared"'
+stdout '^awtool works$'
+stdout -count=2 '^ran$'
+
+-- awtool --
+#!/bin/sh
+echo awtool works
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+
+[lifecycle]
+prepare = '''
+echo ran >> "$AW_LANE_STATE/prepared"
+if [ -x "$AW_OWNER/.git/tools/awtool" ]; then
+  echo "PATH=$AW_OWNER/.git/tools:$PATH" > "$AW_LANE_STATE/web.env"
+else
+  : > "$AW_LANE_STATE/web.env"
+  echo "prepare: awtool is not installed → install it"
+fi
+'''
+
+[projects.web]
+directory = "web"
+install = 'awtool'
+
+[projects.api]
+directory = "api"

@@ -55,7 +55,7 @@ func retrySetup(cmd *cobra.Command, ref string, projects []string) error {
 	if len(projects) == 0 {
 		projects = nil // every step
 	}
-	err = w.RunSetup(ctx, m, l, cmd.ErrOrStderr(), projects)
+	err = w.RunSetup(ctx, m, l, cmd.ErrOrStderr(), projects, true)
 	if errors.Is(err, lifecycle.ErrRunning) {
 		return fmt.Errorf("lane %s's setup is already running → wait for it; aw shows its progress", ui.Clean(l.Name))
 	}
@@ -91,7 +91,7 @@ func newBackgroundSetupCmd() *cobra.Command {
 			if lifecycle.Lazy(w.Cfg) {
 				projects = []string{} // the steps at claim time; each project's wait for its first use
 			}
-			return w.RunSetup(ctx, w.Lanes(), l, nil, projects)
+			return w.RunSetup(ctx, w.Lanes(), l, nil, projects, false)
 		}),
 	}
 }

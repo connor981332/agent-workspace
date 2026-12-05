@@ -66,7 +66,7 @@ names another, which only the human does.`,
 				if lifecycle.Lazy(w.Cfg) {
 					projects = []string{}
 				}
-				switch err := w.RunSetup(ctx, m, u.Lane, cmd.ErrOrStderr(), projects); {
+				switch err := w.RunSetup(ctx, m, u.Lane, cmd.ErrOrStderr(), projects, false); {
 				case errors.Is(err, lifecycle.ErrRunning):
 					note = "the lane's setup is still running, so their prepare runs on their first aw run or aw serve"
 				case err != nil:

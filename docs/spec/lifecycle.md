@@ -134,8 +134,12 @@ setup = { run = "npm run build:assets", needs = ["build-slot"] }
 - For a project whose runner is `devcontainer`, `install`, `setup`, `reset` and `restore` run in the
   project's container. `prepare` and `teardown` run on the host at both levels
   ([architecture.md](architecture.md#runners)).
-- Hooks must be safe to rerun. `aw setup <lane>` reruns from the first incomplete step, in the
-  foreground. An agent may run it for its own lane; every other use of `aw setup` is the human's.
+- Hooks must be safe to rerun. `aw setup <lane>` runs the `prepare` steps again, since what they
+  write may depend on a tool installed since, then reruns from the first incomplete step, in the
+  foreground. Data is not provisioned again. A command's first use of a project does not rerun
+  `prepare`. An agent may run it for its own lane; every other use of `aw setup` is the human's.
+- A failed step's error ends with the last lines its `prepare` steps printed, which often name what
+  their env file left out.
 - By default, `aw run <project>` and team commands wait for the workspace's `prepare` and their
   project's own steps. A team command can name others in `after = ["api.setup"]`. `aw serve` waits
   for the steps of its servers' projects. A command that a hook runs is part of setup, so it does

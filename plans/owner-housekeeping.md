@@ -37,8 +37,8 @@ four-platform CI before merge (phase 4 bench: hook p50 5.27 vs 5.21 ms; ref-hook
 **In progress:** Nothing.
 
 **Next step:** None for this plan. Issues #164 and #166 are closed with links to these PRs once
-#175 merges. Issue #170 (aw setup does not rerun prepare) is outside this plan and awaits the
-owner's decision.
+#175 merges. Issue #170 (aw setup does not rerun prepare) is outside this plan; the owner approved
+the fix on 2026-12-05, and it lands on `fix/setup-reruns-prepare`.
 
 ## Owner's decision
 

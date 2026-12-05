@@ -25,7 +25,7 @@ func newSetupCmd() *cobra.Command {
 	var projects []string
 	cmd := &cobra.Command{
 		Use:   "setup [lane [--project p]…]",
-		Short: "Set up this workspace after cloning it, or rerun a lane's setup from its first incomplete step",
+		Short: "Set up this workspace after cloning it, or rerun a lane's setup",
 		Long: `aw onboard runs this first, so you only need it alone on a fresh clone of a workspace that is already
 configured, or to retry a lane.
 
@@ -35,8 +35,9 @@ sandbox settings, install dependencies in the owner checkout, and run aw doctor.
 
 Containers start only if you say so: on a terminal aw asks, and otherwise pass --containers.
 
-With a lane, rerun that lane's setup in the foreground, from its first incomplete step. An agent may
-do this for its own lane. With lazy setup ([lanes] setup = "lazy"), a project's own steps otherwise
+With a lane, rerun that lane's setup in the foreground: prepare again, so the lane's environment
+picks up tools installed since, then from its first incomplete step. An agent may do this for its
+own lane. With lazy setup ([lanes] setup = "lazy"), a project's own steps otherwise
 wait for its first aw run, aw serve or team command; --project sets up only the projects named, and
 without it every project is set up.`,
 		Args: cobra.MaximumNArgs(1),

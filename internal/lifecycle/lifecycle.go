@@ -225,20 +225,44 @@ func Incomplete(name string, s state.Step) error {
 		where = ", log " + s.Log
 	}
 	p := problem.New(fmt.Sprintf("lane %s: setup incomplete (%s%s)", name, why, where), "aw setup "+name)
+	var b strings.Builder
 	if t := Tail(s.Log); t != "" {
-		return fmt.Errorf("%w\nThe end of its log:\n%s", p, t)
+		fmt.Fprintf(&b, "\nThe end of its log:\n%s", t)
+	}
+	// What prepare printed when it wrote the environment this step ran with, such as a tool it could
+	// not find: printed once at claim time, it is otherwise gone by the time someone retries.
+	for _, log := range prepareLogs(s) {
+		if t := tail(log, prepareTailLines); t != "" {
+			fmt.Fprintf(&b, "\n%s wrote the environment this step ran with, and said:\n%s", strings.TrimSuffix(filepath.Base(log), ".log"), t)
+		}
+	}
+	if b.Len() > 0 {
+		return fmt.Errorf("%w%s", p, b.String())
 	}
 	return p
 }
 
+// prepareLogs are the logs of the prepare steps that a failed step's environment came from: the
+// workspace's, and its project's. A prepare step's own failure has none.
+func prepareLogs(s state.Step) []string {
+	if s.Log == "" || StepProject(s.Name) == "" || strings.HasSuffix(s.Name, "."+PhasePrepare) {
+		return nil
+	}
+	dir := filepath.Dir(s.Log)
+	return []string{filepath.Join(dir, PhasePrepare+".log"), filepath.Join(dir, StepProject(s.Name)+"."+PhasePrepare+".log")}
+}
+
 const (
-	tailLines = 20
-	tailWidth = 300
+	tailLines        = 20
+	prepareTailLines = 5
+	tailWidth        = 300
 )
 
 // Tail is the end of a hook's log, for an error: its last lines, none of them long. The whole log
 // stays in its file.
-func Tail(path string) string {
+func Tail(path string) string { return tail(path, tailLines) }
+
+func tail(path string, max int) string {
 	if path == "" {
 		return ""
 	}
@@ -247,8 +271,8 @@ func Tail(path string) string {
 		return ""
 	}
 	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if len(lines) > tailLines {
-		lines = lines[len(lines)-tailLines:]
+	if len(lines) > max {
+		lines = lines[len(lines)-max:]
 	}
 	for i, l := range lines {
 		l = ui.Clean(l)
@@ -406,6 +430,9 @@ type Runner struct {
 	// Owner is the owner checkout, where prerequisites' checks run, and CacheDir the workspace's
 	// state directory, which keeps their results for every lane. Without Owner none is checked.
 	Owner, CacheDir string
+	// RerunPrepare runs the prepare steps again even when they finished, as aw setup <lane> does:
+	// what they write may depend on tools installed since, and they must be safe to rerun.
+	RerunPrepare bool
 }
 
 // plan is the lane's plan: the projects it has checked out, as its recorded repositories say.
@@ -548,7 +575,7 @@ func (r *Runner) installStale(s Step) bool {
 
 // step runs one step, and reports whether the steps after it may run.
 func (r *Runner) step(ctx context.Context, s Step, b *begun) bool {
-	if b.finished[s.Name] && !r.installStale(s) {
+	if b.finished[s.Name] && !r.installStale(s) && !(r.RerunPrepare && s.Phase == PhasePrepare) {
 		return true
 	}
 	log := filepath.Join(r.StateDir, "logs", "setup", s.Name+".log")

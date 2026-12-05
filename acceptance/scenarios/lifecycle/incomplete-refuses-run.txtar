@@ -1,5 +1,5 @@
-# A failed step makes the lane incomplete: aw run refuses and names the retry command. The retry reruns
-# from the first incomplete step, and steps that finished do not run again.
+# A failed step makes the lane incomplete: aw run refuses and names the retry command. The retry runs
+# prepare again, then reruns from the first incomplete step: other steps that finished do not run again.
 # req: R31 R93
 # source: C1 test_setup_failure_no_wait_and_server_refusal
 # milestone: M5
@@ -24,10 +24,12 @@ exec touch .git/fixed
 exec aw setup feature-flag
 stdout 'Lane feature-flag is set up'
 stderr 'web\.setup: done'
-! stderr '^aw: prepare'
+stderr '^aw: prepare: done'
+! stderr '^aw: api\.setup'
 cd .worktrees/01
-exec aw run web sh -c 'cat "$AW_LANE_STATE/prepared"'
-stdout -count=1 '^ran$'
+exec aw run web sh -c 'cat "$AW_LANE_STATE/prepared"; cat "$AW_LANE_STATE/api-setup"'
+stdout -count=3 '^ran$'
+stdout -count=1 '^api set up$'
 cd ../..
 exec aw --json
 json stdout .lanes[0].state recyclable
@@ -53,3 +55,6 @@ setup = 'test -e "$AW_OWNER/.git/fixed" || exit 3'
 
 [projects.api]
 directory = "api"
+
+[projects.api.lifecycle]
+setup = 'echo api set up >> "$AW_LANE_STATE/api-setup"'
