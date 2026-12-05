@@ -19,11 +19,16 @@ func TestArchiveCopiesRawNamesModesAndSymlinksWithoutFollowing(t *testing.T) {
 	if err := os.Mkdir(src, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	names := []string{"ordinary", "line\nbreak", string([]byte{0xff, 'x'}), "quote'\\name"}
-	for _, name := range names {
-		if err := os.WriteFile(filepath.Join(src, name), []byte("unique bytes\x00"), 0o640); err != nil {
+	var names []string
+	for _, name := range []string{"ordinary", "line\nbreak", string([]byte{0xff, 'x'}), "quote'\\name"} {
+		err := os.WriteFile(filepath.Join(src, name), []byte("unique bytes\x00"), 0o640)
+		if errors.Is(err, syscall.EILSEQ) {
+			continue // APFS refuses names that are not UTF-8; where they exist, they are kept
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
+		names = append(names, name)
 	}
 	outside := filepath.Join(base, "outside")
 	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
