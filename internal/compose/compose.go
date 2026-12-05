@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,27 +46,30 @@ var ClaudePath = claude.Instructions
 // plan wrote the personal layer. aw now only removes its own block from it.
 const LegacyPersonalPath = "CLAUDE.local.md"
 
-// framework is the framework layer: how to work in any workspace.
+// framework is the framework layer's always-on core: what must hold before the first edit, and
+// where the rest is. The rest is in the aw skill, which an agent loads when a task needs it
+// (plans/agent-context.md, Phase 3). The guards enforce the core either way.
 const framework = `## Working in this workspace
 
 This workspace runs several agents in parallel, each in its own lane.
 
 - What the human tells you in the conversation comes first, then the team's instructions, then aw's.
-- Working on your own, you claim a lane and hand the work off from it. In a pair session, which only the human grants (` + "`aw pair`" + `), you work in the owner checkout with them: they review the diff, and ` + "`bin/aw move-to-lane \"<purpose>\"`" + ` gives the work a branch of its own when one is wanted.
-- The checkout you start in belongs to the human. Reading needs nothing, here or from a lane. Before changing anything, run ` + "`bin/aw attach \"<what you are working on>\"`" + ` and work in the lane root it prints.
-- If your working directory stays where it was, start each shell command with ` + "`cd <lane root> &&`" + ` and use absolute paths inside the lane for file tools.
-- ` + "`bin/aw lanes`" + ` lists the lanes, and ` + "`bin/aw whoami`" + ` shows where you are. ` + "`bin/aw run <project> <command>`" + ` runs a command with the lane's environment.
-- Once you are in a lane, paths these instructions name, such as a ` + "`scratch/`" + ` directory, mean your lane root's copy, not the owner checkout's.
-- A repository that is not a project of this workspace can be cloned into your lane, for example under its ` + "`scratch/`" + `; aw's guards and hooks do not cover it, and its own conventions apply.
-- When you stop, or hand the work off for review with merge requests still open, run ` + "`bin/aw finish`" + ` so that the next session can pick up the work. It releases the lane; ` + "`bin/aw detach`" + ` releases it without a handoff.
-- When aw refuses something, its message says what to do instead.
-- For anything else about working here, such as running tests or servers, ports, data, branches and merge requests, finishing, or a refusal from aw, use the ` + "`aw`" + ` skill.`
+- The checkout you start in belongs to the human. Reading needs nothing, here or from a lane. Before changing anything, run ` + "`bin/aw attach \"<what you are working on>\"`" + ` and work in the lane root it prints. In a pair session, which only the human grants (` + "`aw pair`" + `), you work in the owner checkout with them instead.
+- When aw refuses something, its message says what to do instead.`
+
+// skillPointer names the daily skill, and where its files are for an agent whose harness loads no
+// skills (plans/agent-context.md, 3.4). Without it, Claude Code loaded the skill for fewer tasks.
+const skillPointer = `- For anything else about working here, such as running tests or servers, ports, data, branches and merge requests, finishing, or a refusal from aw, use the ` + "`aw`" + ` skill. If your harness does not load skills, read ` + "`.agents/skills/aw/SKILL.md`" + ` and the guides beside it. ` + "`bin/aw help`" + ` lists every command.`
 
 // publishing is added when the publication safeguard is on, and carefully is added with any safeguard:
 // without them aw has no opinion about either.
-const publishing = `- To publish a lane's work, run these from the project's worktree: ` + "`git push -u origin HEAD`" + `, then ` + "`gh pr create`" + ` or ` + "`glab mr create`" + `. To comment on or merge the lane's own merge request, name no number (` + "`gh pr merge`" + `, ` + "`glab mr merge`" + `), so that it means this lane's branch. Where the workspace pre-authorizes publishing, these need no approval.`
+const publishing = `- Pushing and merge requests need the human's approval here, unless the workspace pre-authorizes them: the ` + "`aw`" + ` skill's publishing guide says how.`
 
 const carefully = ` If the human asked for this work, ask them to approve it and carry on. Do not stop at the refusal, and do not reach the same result by another route.`
+
+// maxFacts is how many items one list of generated facts names, so that the block stays short in a
+// large workspace; workspace.toml has the rest.
+const maxFacts = 8
 
 // Result says what aw setup did to one file.
 type Result struct {
@@ -84,7 +88,8 @@ func sum(s string) string {
 	return hex.EncodeToString(b[:])
 }
 
-// body is the generated block's content.
+// body is the generated block's content: the core, then the workspace's facts from its
+// configuration, then the team's own instructions.
 func body(owner string) (string, error) {
 	team, err := os.ReadFile(filepath.Join(owner, TeamPath))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -98,13 +103,38 @@ func body(owner string) (string, error) {
 			text += "\n" + publishing
 		}
 	}
+	text += "\n" + skillPointer
 	if cerr == nil {
-		text += lazyProjects(c)
+		text += facts(c)
 	}
 	if t := strings.TrimSpace(string(team)); t != "" {
 		text += "\n\n" + t
 	}
 	return text, nil
+}
+
+// facts are what workspace.toml says that agents need, composed rather than written by hand, so
+// that they never drift from the configuration: the projects a lane checks out, the team's
+// commands, the resources that are scarce, and the lane's data.
+func facts(c *config.Config) string {
+	var lines []string
+	for _, f := range []string{lazyProjects(c), teamCommands(c), resources(c), laneData(c)} {
+		if f != "" {
+			lines = append(lines, f)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n\n### This workspace\n\n" + strings.Join(lines, "\n")
+}
+
+// list names at most maxFacts items, and says how many more workspace.toml has.
+func list(items []string) string {
+	if len(items) > maxFacts {
+		return strings.Join(items[:maxFacts], "; ") + fmt.Sprintf("; and %d more in workspace.toml", len(items)-maxFacts)
+	}
+	return strings.Join(items, "; ")
 }
 
 // lazyProjects tells agents which projects a lane may lack and how to check one out, when lanes
@@ -123,8 +153,83 @@ func lazyProjects(c *config.Config) string {
 		return ""
 	}
 	slices.Sort(names)
-	return "\n- A lane checks out a project on first use. This workspace's projects are " + strings.Join(names, ", ") +
+	return "- A lane checks out a project on first use. This workspace's projects are " + strings.Join(names, ", ") +
 		"; a new lane starts with " + eagerList(c.Lanes.Eager) + ". `bin/aw use <project>` checks out another, on the lane's branch, with the projects it depends on, and `bin/aw run` and `bin/aw serve` do it for you."
+}
+
+// teamCommands lists the team's named commands, with the project each runs in and what it holds.
+func teamCommands(c *config.Config) string {
+	var items []string
+	for _, name := range slices.Sorted(maps.Keys(c.Commands)) {
+		cmd := c.Commands[name]
+		item := "`bin/aw " + name + "`"
+		if cmd.Project != "" {
+			item += " runs in " + cmd.Project
+		}
+		if len(cmd.Needs) > 0 {
+			item += ", holding " + strings.Join(cmd.Needs, " and ")
+		}
+		items = append(items, item)
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	return "- Team commands, which run in the right project with the resources they need: " + list(items) + "."
+}
+
+// resources lists what lanes share and must wait for, and how to wait.
+func resources(c *config.Config) string {
+	var items []string
+	for _, name := range slices.Sorted(maps.Keys(c.Resources)) {
+		r := c.Resources[name]
+		seats := r.Capacity
+		if seats == 0 {
+			seats = len(r.Tokens)
+		}
+		var about []string
+		switch {
+		case seats == 1:
+			about = append(about, "1 seat")
+		case seats > 1:
+			about = append(about, fmt.Sprintf("%d seats", seats))
+		}
+		if len(r.Servers) > 0 {
+			about = append(about, "starts "+strings.Join(r.Servers, " and "))
+		}
+		item := "`" + name + "`"
+		if len(about) > 0 {
+			item += " (" + strings.Join(about, ", ") + ")"
+		}
+		items = append(items, item)
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	return "- Shared resources, held one lane per seat: " + list(items) + ". `bin/aw serve <resource>` takes a seat; when none is free it says its place in line and exits with status 3, and `--wait` waits instead. Do not start these servers yourself."
+}
+
+// laneData says what data each lane has of its own, and how to return it to a known state.
+func laneData(c *config.Config) string {
+	var items []string
+	for _, name := range slices.Sorted(maps.Keys(c.Lanes.Data)) {
+		d := c.Lanes.Data[name]
+		item := "`" + name + "`"
+		if d.Provider != "" {
+			item += " (" + d.Provider
+			if len(d.Databases) > 0 {
+				item += ": " + strings.Join(d.Databases, ", ")
+			}
+			if d.Template != "" {
+				item += ", cloned from " + d.Template
+			}
+			item += ")"
+		}
+		items = append(items, item)
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	return "- Each lane has its own data: " + list(items) + ". Change only the lane's own. `bin/aw snapshots` lists the named snapshots, and `bin/aw restore <name>` returns the lane's data to one."
 }
 
 func eagerList(eager []string) string {

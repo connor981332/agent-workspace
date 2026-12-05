@@ -191,9 +191,9 @@ the lanes it recycles are the ones the human's own sweep would.
 ## Routes and precedence
 
 The generated instructions state the precedence: what the human says in the conversation, then the
-team's instructions, then aw's. They describe two routes: an agent working alone claims a lane and
-hands off; a pair session works in the owner checkout, the human reviews the diff, and
-`aw move-to-lane` gives a branch when one is wanted. `aw audit` and `aw onboard` start pair
+team's instructions, then aw's. They and the `aw` skill they name describe two routes: an agent
+working alone claims a lane and hands off; a pair session works in the owner checkout, the human
+reviews the diff, and `aw move-to-lane` gives a branch when one is wanted. `aw audit` and `aw onboard` start pair
 sessions by default, and `--lane` starts one in a lane.
 
 The developer's personal instructions sit between the conversation and the team's: the session

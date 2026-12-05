@@ -1,0 +1,58 @@
+# AGENTS.md's block is a short core, the skill's name and where its files are, and the facts aw
+# composes from workspace.toml: the projects, the team's commands and what they hold, and the
+# shared resources and how to wait for one. A change to the configuration changes the facts.
+# req: R52 R96
+# source: spec owner decision 2026-12-05 (plans/agent-context.md)
+# milestone: M12
+
+workspace shop --init
+owner-may-change
+exec aw setup
+grep 'run `bin/aw attach "<what you are working on>"`' AGENTS.md
+grep 'use the `aw` skill' AGENTS.md
+grep 'read `.agents/skills/aw/SKILL.md`' AGENTS.md
+grep '^### This workspace$' AGENTS.md
+grep 'This workspace''s projects are api, web' AGENTS.md
+grep '`bin/aw e2e` runs in web, holding db' AGENTS.md
+grep '`db` \(1 seat\)' AGENTS.md
+grep '`bin/aw serve <resource>` takes a seat' AGENTS.md
+! grep 'gh pr merge' AGENTS.md
+
+exec sh -c 'printf "\n[commands.lint]\nproject = \"api\"\nrun = \"true\"\n" >> workspace.toml'
+exec aw doctor --json
+stdout 'out of date'
+exec aw setup
+grep '`bin/aw lint` runs in api' AGENTS.md
+
+# A session's start context names the skill, and a lane's says how to finish.
+exec awtest-hook session-start -
+stdout 'use the aw skill'
+exec aw attach 'add checkout'
+cd .worktrees/01
+exec awtest-hook -session in-lane session-start -
+stdout 'You are working in lane'
+stdout 'bin/aw finish --summary'
+
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+
+[projects.web]
+directory = "web"
+
+[projects.api]
+directory = "api"
+
+[resources.db]
+kind = "token"
+tokens = ["d1"]
+
+[commands.e2e]
+project = "web"
+run = "true"
+needs = ["db"]

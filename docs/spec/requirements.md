@@ -144,7 +144,9 @@ expected but can follow.
   personal layer reaches each session at its start, under R53. aw never creates a harness's own
   instructions file (`CLAUDE.md`, `CLAUDE.local.md`), because one makes its harness stop reading
   `AGENTS.md`, and it does not edit a team's. *Amended 2026-12-05 (plans/agent-context.md):* aw no
-  longer adds an `@AGENTS.md` import to a harness's file.
+  longer adds an `@AGENTS.md` import to a harness's file. The block is a short core, what must hold
+  before the first edit and a pointer to the `aw` skill (R96), then the facts aw composes from
+  `workspace.toml`, within a size budget, then the team layer.
 - **R53.** Composed personal content never dirties the team repository. Every harness gets the
   personal layer in its session-start context, which states its precedence: above `AGENTS.md`, below
   what the human says in the conversation. aw writes it to no file. *Amended 2026-12-05
