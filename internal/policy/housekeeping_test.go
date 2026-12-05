@@ -11,7 +11,7 @@ func TestHousekeepingOperationDoesNotWiden(t *testing.T) {
 		{"sweep", []string{"--apply", "02"}, true}, {"sweep", []string{"--apply=true", "--retry=4"}, true},
 		{"sweep", []string{"--retry", "5"}, false}, {"sweep", []string{"--retry=6"}, false},
 		{"sweep", []string{"--pushed=false", "--apply"}, false}, {"sweep", []string{"--force"}, false},
-		{"park", []string{"02"}, true}, {"unpark", []string{"02"}, true}, {"setup", nil, false}, {"delegate", nil, false},
+		{"park", []string{"02"}, true}, {"unpark", []string{"02"}, true}, {"park", []string{"02", "--json"}, true}, {"unpark", nil, true}, {"setup", nil, false}, {"delegate", nil, false},
 	} {
 		if got := HousekeepingOperation(c.command, c.args, map[int]string{4: "recycle", 5: "reclaim", 6: "discard"}); got != c.want {
 			t.Errorf("%s %v = %v", c.command, c.args, got)

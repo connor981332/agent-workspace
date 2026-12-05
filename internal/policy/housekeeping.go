@@ -11,7 +11,17 @@ import (
 func HousekeepingOperation(command string, args []string, retries map[int]string) bool {
 	switch command {
 	case "park", "unpark":
-		return len(args) == 1 && !strings.HasPrefix(args[0], "-")
+		targets := 0
+		for _, a := range args {
+			if a == "--json" || a == "--json=true" || a == "--json=false" {
+				continue
+			}
+			if strings.HasPrefix(a, "-") {
+				return false
+			}
+			targets++
+		}
+		return targets <= 1
 	case "sweep":
 		for i := 0; i < len(args); i++ {
 			a := args[i]

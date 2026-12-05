@@ -28,7 +28,7 @@ exec awtest-hook -session owner bash 'aw sweep --apply'
 ! stdout .
 exec awtest-hook -session owner bash 'aw sweep --apply=true 01'
 ! stdout .
-exec awtest-hook -session owner bash 'aw park 01 && aw unpark 01'
+exec awtest-hook -session owner bash 'aw park 01 --json && aw unpark 01 --json=true'
 ! stdout .
 exec awtest-hook -session owner bash 'aw sweep --apply --pushed=false'
 stdout '"permissionDecision":"ask"'
