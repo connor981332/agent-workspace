@@ -60,6 +60,8 @@ func recoveryCommand(s Scope, c shell.Command) bool {
 		switch sub {
 		case "doctor", "version", "whoami", "changelog", "detach":
 			return true
+		case "delegate":
+			return hasArg(rest, "--status", "--revoke") && !hasArg(rest, "--ttl")
 		case "config":
 			st, _ := subcommand(rest)
 			return st == "validate" || st == "explain" || st == "get"

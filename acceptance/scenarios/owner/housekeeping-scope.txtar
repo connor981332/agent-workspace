@@ -1,0 +1,57 @@
+# One session-bound housekeeping grant covers repeated eligible commands and no arbitrary writes.
+# req: R23 R25 R60 R61 R62 R63 R64 R77 R80
+# source: issues #164 #166, plans/owner-housekeeping.md phase 1
+# milestone: M9
+workspace solo --single --init
+owner-may-change
+exec aw setup --harness claude
+exec awtest-hook -session owner session-start ''
+exec awtest-hook -session owner bash 'aw sweep --apply 01'
+stdout '"permissionDecision":"ask"'
+exec awtest-hook -session owner bash 'aw delegate --scope housekeeping --session claude:owner --ttl 1h'
+stdout '"permissionDecision":"ask"'
+# A real approval offer works even if hook files are subsequently absent.
+rm -f .claude/settings.json
+env CLAUDE_CODE_SESSION_ID=owner
+exec aw delegate --scope housekeeping --session claude:owner --ttl 1h
+stdout 'Delegated housekeeping'
+exec aw delegate --status --json
+json stdout .housekeeping.scope housekeeping
+exec aw delegate --scope housekeeping --status --json
+json stdout .delegated true
+json stdout .delegation.scope housekeeping
+exec aw whoami --json
+json stdout .housekeeping.scope housekeeping
+exec aw sweep --apply --json
+json stdout .archive_pruning_skipped true
+exec awtest-hook -session owner bash 'aw sweep --apply'
+! stdout .
+exec awtest-hook -session owner bash 'aw sweep --apply=true 01'
+! stdout .
+exec awtest-hook -session owner bash 'aw park 01 && aw unpark 01'
+! stdout .
+exec awtest-hook -session owner bash 'aw sweep --apply --pushed=false'
+stdout '"permissionDecision":"ask"'
+exec awtest-hook -session owner bash 'aw sweep --retry=123'
+stdout '"permissionDecision":"ask"'
+! exec awtest-hook -session owner write product.txt
+stderr 'not attached to a lane'
+! exec awtest-hook -session owner bash 'rm product.txt'
+exec awtest-hook -session another bash 'aw sweep --apply'
+stdout '"permissionDecision":"ask"'
+# Installed hooks cannot manufacture a fresh grant without an exact offered command.
+! exec aw delegate --scope housekeeping --session claude:owner --ttl 2h
+stderr 'no approved hook offer'
+# Status and self-revocation survive invalid configuration; ordinary writes fail closed.
+cp $WORK/bad.toml workspace.toml
+exec awtest-hook -session owner bash 'aw delegate --scope housekeeping --status --json'
+exec aw delegate --scope housekeeping --status --json
+json stdout .delegated true
+exec awtest-hook -session owner bash 'aw delegate --scope housekeeping --revoke'
+exec aw delegate --scope housekeeping --revoke
+exec aw delegate --scope housekeeping --status --json
+json stdout .delegated false
+env CLAUDE_CODE_SESSION_ID=
+
+-- bad.toml --
+this is not valid TOML = [

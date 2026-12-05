@@ -1,16 +1,21 @@
 package cli
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/policy"
+	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
@@ -57,46 +62,139 @@ func parseTTL(text string) (time.Duration, error) {
 }
 
 func newDelegateCmd() *cobra.Command {
-	var scope, ttl string
+	var scope, ttl, session string
 	var status, revoke, asJSON bool
 	cmd := &cobra.Command{
-		Use:   "delegate [--ttl 1h] | --status | --revoke",
-		Short: "Let sessions in the owner checkout do routine maintenance, for a limited time",
-		Long: `Grant sessions in the owner checkout routine maintenance for up to 8 hours: aw setup, park, unpark,
-sweep --apply, containers up, and the commands in [delegation] maintenance. Lanes never use it.
-
-It never covers starting agents, discarding work, pairing, delegating, upgrading, or recreating or
-removing containers. Only the human can grant it. Maintenance is the only scope there is, and the
-grant lasts an hour unless --ttl says otherwise.`,
+		Use:   "delegate [--scope maintenance|housekeeping] [--session H:ID] [--ttl 1h] | --status | --revoke",
+		Short: "Grant maintenance or session-bound housekeeping authority",
+		Long: `Maintenance covers owner sessions for 1h (5m to 8h), including setup, park, unpark,
+sweep --apply and containers up. Housekeeping covers one existing owner session: ordinary
+proof-based sweep without archive pruning, park and unpark. It never covers raw deletion,
+product edits, --pushed, discard, setup, upgrade or grants. A verified running process may hold
+housekeeping for its session lifetime; otherwise --ttl is required. Only the human grants it.
+Team guards and enabled safeguards still apply. Status and self-revocation work with broken config.`,
 		Args: cobra.NoArgs,
 		RunE: run2(func(cmd *cobra.Command) error {
-			w, err := openForWrite()
+			if scope != state.ScopeMaintenance && scope != sessions.Housekeeping {
+				return &usageError{fmt.Errorf("--scope must be maintenance or housekeeping")}
+			}
+			if status && revoke {
+				return &usageError{fmt.Errorf("choose --status or --revoke")}
+			}
+			var w *app.App
+			var err error
+			if status || revoke {
+				w, err = app.OpenAuthority(revoke)
+			} else {
+				w, err = openForWrite()
+			}
 			if err != nil {
 				return err
 			}
 			defer w.Close()
 			ctx, out := cmd.Context(), ui.NewOut(cmd.OutOrStdout())
-			switch {
-			case revoke:
-				if err := w.Store.Write(ctx, state.Revoke); err != nil {
-					return err
+			if scope == sessions.Housekeeping {
+				if session == "" {
+					ids, e := sessions.IssuedBy(os.Getenv)
+					if e != nil {
+						return e
+					}
+					if len(ids) == 1 {
+						session = ids[0].Harness + ":" + ids[0].ID
+					}
 				}
-			case status:
-			default:
-				if scope != state.ScopeMaintenance {
-					return &usageError{fmt.Errorf("--scope must be %s", state.ScopeMaintenance)}
+				h, id, ok := strings.Cut(session, ":")
+				if !ok || id == "" {
+					return &usageError{fmt.Errorf("housekeeping needs --session <harness>:<id>")}
 				}
-				d, err := parseTTL(ttl)
+				rec, err := state.SessionByHarnessID(w.Store.DB(), h, id)
+				if err != nil {
+					return problem.Errorf("session %s is not recorded", session).WithFix("start it in this workspace first")
+				}
+				if revoke && agentContext() != "" {
+					ids, e := sessions.IssuedBy(os.Getenv)
+					if e != nil || len(ids) != 1 || ids[0].Harness != h || ids[0].ID != id {
+						return problem.New("self-revocation only", "ask the human to revoke another session")
+					}
+				}
+				switch {
+				case revoke:
+					err = w.Store.Write(ctx, func(tx *sql.Tx) error { return sessions.RevokeGrant(tx, rec) })
+				case status:
+				default:
+					var d time.Duration
+					if cmd.Flags().Changed("ttl") {
+						d, err = parseTTL(ttl)
+						if err != nil {
+							return err
+						}
+					}
+					if w.WS.LaneRoot != "" {
+						return problem.New("grant housekeeping from the owner checkout", "cd "+w.WS.Owner)
+					}
+					g, e := sessions.NewGrant(w.WS.Owner, rec, d)
+					if e != nil {
+						return e
+					}
+					err = w.Store.Write(ctx, func(tx *sql.Tx) error {
+						if agentContext() != "" {
+							ids, e := sessions.IssuedBy(os.Getenv)
+							if e != nil || len(ids) != 1 || !state.ConsumeGrantOffer(tx, ids[0].Harness+":"+ids[0].ID, os.Args[2:]) {
+								return problem.New("no approved hook offer for this grant", fmt.Sprintf("ask the human to run aw delegate --scope housekeeping --session %s%s", session, func() string {
+									if d > 0 {
+										return " --ttl " + ttl
+									}
+									return ""
+								}()))
+							}
+						}
+						return sessions.SaveGrant(tx, rec, g)
+					})
+				}
 				if err != nil {
 					return err
 				}
-				if err := w.Store.Write(ctx, func(tx *sql.Tx) error { _, err := state.Grant(tx, d); return err }); err != nil {
-					return err
+				g, active := sessions.CurrentGrant(w.Store.DB(), w.WS.Owner, rec)
+				if asJSON {
+					return writeJSON(out, struct {
+						Delegated  bool           `json:"delegated"`
+						Delegation sessions.Grant `json:"delegation"`
+					}{active, g})
 				}
+				if !active {
+					out.Println("Nothing is delegated to this session.")
+					return nil
+				}
+				expiry := "session end or process death"
+				if g.Expires != nil {
+					expiry = g.Expires.Local().Format(time.RFC3339)
+				}
+				out.Printf("Delegated housekeeping to %s until %s.\n", session, expiry)
+				return nil
+			}
+			if session != "" {
+				return &usageError{fmt.Errorf("--session requires --scope housekeeping")}
+			}
+			switch {
+			case revoke:
+				err = w.Store.Write(ctx, state.Revoke)
+			case status:
+			default:
+				if scope != state.ScopeMaintenance {
+					return &usageError{fmt.Errorf("--scope must be maintenance or housekeeping")}
+				}
+				d, e := parseTTL(ttl)
+				if e != nil {
+					return e
+				}
+				err = w.Store.Write(ctx, func(tx *sql.Tx) error { _, e := state.Grant(tx, d); return e })
+			}
+			if err != nil {
+				return err
 			}
 			current, active := state.CurrentDelegation(w.Store.DB())
 			if asJSON {
-				return writeJSON(out, delegationJSON{Delegated: active, Delegation: current})
+				return writeJSON(out, delegationJSON{Delegated: active, Delegation: current, Housekeeping: currentHousekeeping(w)})
 			}
 			if active {
 				out.Printf("Delegated %s to sessions in the owner checkout until %s.\n", current.Scope, current.Expires.Local().Format("15:04 Mon"))
@@ -106,12 +204,58 @@ grant lasts an hour unless --ttl says otherwise.`,
 			return nil
 		}),
 	}
-	cmd.Flags().StringVar(&scope, "scope", state.ScopeMaintenance, "what to delegate; maintenance is the only scope")
-	cmd.Flags().StringVar(&ttl, "ttl", "1h", "how long, from 5m to 8h")
-	cmd.Flags().BoolVar(&status, "status", false, "say what is delegated")
-	cmd.Flags().BoolVar(&revoke, "revoke", false, "end the delegation")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
+	cmd.Flags().StringVar(&scope, "scope", state.ScopeMaintenance, "maintenance or housekeeping")
+	cmd.Flags().StringVar(&session, "session", "", "existing owner session as harness:id")
+	cmd.Flags().StringVar(&ttl, "ttl", "1h", "earlier expiry, from 5m to 8h")
+	cmd.Flags().BoolVar(&status, "status", false, "show authority")
+	cmd.Flags().BoolVar(&revoke, "revoke", false, "end authority")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	return cmd
+}
+
+// housekeepingHere resolves authority by recorded identity, wherever the command runs.
+func housekeepingHere(command string, args []string) bool {
+	w, err := app.Open(context.Background(), app.Options{Mode: app.Read, Version: frameworkVersion(), Lenient: true})
+	if err != nil {
+		return false
+	}
+	defer w.Close()
+	ids, err := sessions.IssuedBy(os.Getenv)
+	if err != nil || len(ids) != 1 || w.Store == nil {
+		return false
+	}
+	rec, _, err := sessions.Lookup(w.Store.DB(), os.Getenv, ids[0].Harness, ids[0].ID)
+	if err != nil {
+		return false
+	}
+	if _, ok := sessions.CurrentGrant(w.Store.DB(), w.WS.Owner, rec); !ok {
+		return false
+	}
+	retries := map[int]string{}
+	entries, err := state.OpenJournal(w.Store.DB())
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		retries[e.ID] = e.Kind
+	}
+	return policy.HousekeepingOperation(command, args, retries)
+}
+
+func currentHousekeeping(w *app.App) *sessions.Grant {
+	ids, _ := sessions.IssuedBy(os.Getenv)
+	if len(ids) != 1 {
+		return nil
+	}
+	rec, _, err := sessions.Lookup(w.Store.DB(), os.Getenv, ids[0].Harness, ids[0].ID)
+	if err != nil {
+		return nil
+	}
+	g, ok := sessions.CurrentGrant(w.Store.DB(), w.WS.Owner, rec)
+	if !ok {
+		return nil
+	}
+	return &g
 }
 
 // run2 adapts a command that takes no arguments.
@@ -249,8 +393,9 @@ workspace.toml. This is outward-facing, so the publication policy applies.`,
 
 // delegationJSON is what aw delegate --status --json prints.
 type delegationJSON struct {
-	Delegated  bool             `json:"delegated"`
-	Delegation state.Delegation `json:"delegation"`
+	Delegated    bool             `json:"delegated"`
+	Delegation   state.Delegation `json:"delegation"`
+	Housekeeping *sessions.Grant  `json:"housekeeping,omitempty"`
 }
 
 // changesetJSON is what aw changeset --json prints.

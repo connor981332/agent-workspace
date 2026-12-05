@@ -34,7 +34,8 @@ type whoamiInfo struct {
 	LaneRoot *string `json:"lane_root"`
 	Session  *string `json:"session"`
 	// Pair is whether this session is a pair session in the owner checkout.
-	Pair bool `json:"pair"`
+	Pair         bool            `json:"pair"`
+	Housekeeping *sessions.Grant `json:"housekeeping,omitempty"`
 	// Attached is the lane the environment's session is attached to, when that is certain.
 	Attached *attachedInfo `json:"attached"`
 	// Seats are what this lane holds, with its URLs and tokens.
@@ -176,6 +177,17 @@ session, and the aw version. It only reads, and it works before setup.`,
 			}
 			if dir, err := ws.StateDir(); err == nil {
 				info.Attached, info.Pair, info.Warnings = findAttachment(dir, c.Lanes.Max)
+				if store, e := state.Open(dir, state.ReadOnly); e == nil {
+					ids, _ := sessions.IssuedBy(os.Getenv)
+					if len(ids) == 1 {
+						if rec, _, e := sessions.Lookup(store.DB(), os.Getenv, ids[0].Harness, ids[0].ID); e == nil {
+							if g, ok := sessions.CurrentGrant(store.DB(), ws.Owner, rec); ok {
+								info.Housekeeping = &g
+							}
+						}
+					}
+					store.Close()
+				}
 			}
 			info.Seats = []served{}
 			if ws.LaneRoot != "" {
@@ -212,6 +224,9 @@ session, and the aw version. It only reads, and it works before setup.`,
 				if info.Pair {
 					out.Println("role       pair session, granted by the human")
 				}
+			}
+			if info.Housekeeping != nil {
+				out.Println("authority  housekeeping (aw delegate --scope housekeeping --status --json shows expiry)")
 			}
 			if info.Session != nil {
 				out.Printf("session    %s\n", *info.Session)

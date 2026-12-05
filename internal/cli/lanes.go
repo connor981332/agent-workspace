@@ -76,7 +76,7 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 			// What --apply does, lane by lane, and a check or step that is slow, go to stderr as
 			// they happen, as aw discard's do: a long sweep never looks like a hang (#125).
 			app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: ")
-			rep, err := m.Sweep(cmd.Context(), lanes.SweepOptions{Apply: apply, Caller: m.CallerLane(), Retry: retry, Only: only, Pushed: pushed})
+			rep, err := m.Sweep(cmd.Context(), lanes.SweepOptions{Apply: apply, Caller: m.CallerLane(), Retry: retry, Only: only, Pushed: pushed, SkipArchivePruning: housekeepingHere("sweep", os.Args[2:])})
 			if err != nil {
 				return err
 			}
@@ -139,6 +139,9 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 							}
 						}
 					}
+				}
+				if rep.ArchivePruningSkipped {
+					out.Println("Tip archives retained: housekeeping does not cover permanent archive pruning.")
 				}
 				if n := len(rep.PrunedArchives); n > 0 {
 					out.Printf("Removed %d archived tip%s older than [lanes] archive_retention.\n", n, ui.Plural(n))

@@ -100,14 +100,16 @@ type SweepReport struct {
 	Closed []int `json:"closed,omitempty"`
 	// PrunedArchives are the archived tips --apply removed for being older than
 	// [lanes] archive_retention, as "<repository> <ref>".
-	PrunedArchives []string `json:"pruned_archives,omitempty"`
+	PrunedArchives        []string `json:"pruned_archives,omitempty"`
+	ArchivePruningSkipped bool     `json:"archive_pruning_skipped,omitempty"`
 }
 
 // SweepOptions configure a sweep.
 type SweepOptions struct {
-	Apply  bool
-	Caller int // the lane the command runs in, which is never swept
-	Retry  int // a journal entry to retry
+	SkipArchivePruning bool // session housekeeping never permanently prunes tip archives
+	Apply              bool
+	Caller             int // the lane the command runs in, which is never swept
+	Retry              int // a journal entry to retry
 	// Only, when set, are the lanes to report and act on; the rest are left alone.
 	Only []int
 	Now  time.Time
@@ -134,7 +136,7 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 	if err != nil {
 		return nil, err
 	}
-	rep := &SweepReport{Applied: o.Apply, Open: open}
+	rep := &SweepReport{Applied: o.Apply, Open: open, ArchivePruningSkipped: o.Apply && o.SkipArchivePruning}
 	if rep.Open == nil {
 		rep.Open = []state.JournalEntry{}
 	}
@@ -254,7 +256,7 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 			d.Result, d.Error = "failed", err.Error()
 		}
 	}
-	if len(o.Only) == 0 && o.Retry == 0 {
+	if len(o.Only) == 0 && o.Retry == 0 && !o.SkipArchivePruning {
 		rep.PrunedArchives = m.pruneArchives(ctx, o.Now)
 	}
 	rep.Open, _ = state.OpenJournal(m.Store.DB())

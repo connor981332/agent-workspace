@@ -427,6 +427,9 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 	if sub == "rehearse" && s.LaneRoot != "" && (len(rest) == 0 || len(rest) == 1 && rest[0].Known && ownLaneRef(s, rest[0].Text)) {
 		return allow() // on a throwaway copy of its own lane; aw checks the lane again when it runs
 	}
+	if s.Housekeeping && HousekeepingOperation(sub, wordTexts(rest), s.HousekeepingRetries) && wordTexts(rest) != nil {
+		return allow()
+	}
 	if s.Delegated && delegable(sub, rest) {
 		return allow()
 	}
@@ -1224,7 +1227,7 @@ func writeTargets(c shell.Command) []shell.Word {
 // checkout is refused with the attach and pair instructions. A command aw cannot classify goes to
 // the human, who can see what it is: a harness that cannot ask turns that into a refusal.
 func unattachedRule(s Scope, c shell.Command) Decision {
-	if s.Role != Unattached || isAW(c) || isReadOnly(c) {
+	if s.Role != Unattached || isAW(c) || isReadOnly(c) || c.Wrapped && len(c.Redirs) == 0 {
 		return allow()
 	}
 	if s.Delegated && len(c.Args) > 0 && c.Args[0].Known && slices.Contains(s.DelegatedCommands, c.Args[0].Text) {

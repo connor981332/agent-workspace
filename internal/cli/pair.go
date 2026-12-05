@@ -93,12 +93,18 @@ func refuseAgent(cmd *cobra.Command, args []string) error {
 		return nil // retrying a lane's setup: the command itself checks that it is the agent's own lane
 	}
 	if name == "delegate" {
+		if scope, _ := cmd.Flags().GetString("scope"); scope == sessions.Housekeeping {
+			return nil
+		} // the command verifies an exact hook offer or a human caller
 		if status, _ := cmd.Flags().GetBool("status"); status {
 			return nil
 		}
 		if revoke, _ := cmd.Flags().GetBool("revoke"); revoke {
 			return nil
 		}
+	}
+	if housekeepingHere(name, os.Args[2:]) {
+		return nil
 	}
 	if why := unguardedAgent(); why != "" {
 		if delegatedHere(name, args) {
@@ -116,8 +122,8 @@ func newPairCmd() *cobra.Command {
 		Use:   "pair [--harness h] [--mux] [--session harness:id] [-- harness arguments…]",
 		Short: "Invite an agent to work with you in the owner checkout",
 		Long: `Start a harness in the owner checkout as a pair session: it may edit there, and no lane is claimed.
-Destructive Git, publication beyond the policy, and changes to the workspace's own configuration
-stay refused. With --session, grant a session already running in the owner checkout instead; a
+It may edit lanes and aw configuration and run the human's aw commands. Team guards and enabled
+safeguards still apply. With --session, grant a session already running in the owner checkout instead; a
 session that is refused a write prints the exact command. Only you can grant pairing.`,
 		RunE: run(func(cmd *cobra.Command, args []string) error {
 			stderr := ui.NewOut(cmd.ErrOrStderr())
