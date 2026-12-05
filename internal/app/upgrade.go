@@ -94,7 +94,12 @@ func Regenerate(ctx context.Context, out, errOut io.Writer, owner string, c *con
 		}
 	}
 	for _, f := range eject {
-		if f != launcher.ScriptPath {
+		if slices.Contains(compose.SkillPaths(), f) {
+			if err := compose.EjectSkill(owner, f); err != nil {
+				return nil, err
+			}
+			fmt.Fprintf(out, "%s is yours now: aw will not manage it\n", f)
+		} else if f != launcher.ScriptPath {
 			if _, err := modules.Eject(owner, c.Workspace.Namespace, c.Workspace.Name, f); err != nil {
 				return nil, err
 			}

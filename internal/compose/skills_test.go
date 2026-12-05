@@ -67,3 +67,50 @@ func TestApplySkillsTrustsShippedVersions(t *testing.T) {
 		t.Errorf("the up-to-date file's hash was not recorded")
 	}
 }
+
+// An ejected skill is the team's: it is neither replaced nor listed as edited, whether it was edited
+// or not, until a --take hands it back.
+func TestApplySkillsLeavesEjectedSkills(t *testing.T) {
+	owner := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(owner, ".aw"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ApplySkills(owner); err != nil {
+		t.Fatal(err)
+	}
+	editedSkill := ".claude/skills/aw-workspace-audit/SKILL.md"
+	untouched := ".agents/skills/aw-readiness-audit/SKILL.md"
+	mine := []byte("the team's own audit\n")
+	if err := os.WriteFile(filepath.Join(owner, filepath.FromSlash(editedSkill)), mine, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{editedSkill, untouched} {
+		if err := EjectSkill(owner, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changed, edited, err := ApplySkills(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 0 || len(edited) != 0 {
+		t.Errorf("changed %v, edited %v: want neither for ejected skills", changed, edited)
+	}
+	for _, f := range []string{editedSkill, untouched} {
+		if recordedHash(owner, f) != ejected {
+			t.Errorf("%s is recorded as %q, want it still ejected", f, recordedHash(owner, f))
+		}
+	}
+	if have, _ := os.ReadFile(filepath.Join(owner, filepath.FromSlash(editedSkill))); string(have) != string(mine) {
+		t.Errorf("the ejected skill was overwritten")
+	}
+
+	changed, _, err = ApplySkills(owner, editedSkill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := skillFiles.ReadFile("skills/workspace-audit.md")
+	if !slices.Equal(changed, []string{editedSkill}) || recordedHash(owner, editedSkill) != hashOf(want) {
+		t.Errorf("--take did not hand the ejected skill back: changed %v", changed)
+	}
+}

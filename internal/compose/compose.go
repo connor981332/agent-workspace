@@ -379,10 +379,19 @@ func shipped(name, hash string) bool {
 // Skills are the framework's onboarding skills, by name.
 var Skills = []string{"workspace-design", "readiness-audit", "workspace-audit"}
 
+// ejected marks a skill the team ejected, in place of its hash in .aw/managed. A skill needs the mark:
+// one with no record at all may be one whose record was lost, which is still aw's.
+const ejected = "ejected"
+
+// EjectSkill stops aw managing a skill file (aw upgrade --eject), until a --take hands it back.
+func EjectSkill(owner, target string) error {
+	return recordHash(owner, target, ejected)
+}
+
 // ApplySkills composes the skills into each harness's own format. Grok reads Claude Code's. A file
-// edited by hand is left alone, and listed.
+// edited by hand is left alone, and listed. An ejected file is the team's, and left alone silently.
 // take lists files to replace even though they differ from aw's record (aw upgrade --take), whether
-// they were edited or never recorded.
+// they were edited, ejected or never recorded.
 func ApplySkills(owner string, take ...string) (changed []string, edited []string, err error) {
 	for _, name := range Skills {
 		data, err := skillFiles.ReadFile("skills/" + name + ".md")
@@ -390,6 +399,9 @@ func ApplySkills(owner string, take ...string) (changed []string, edited []strin
 			return nil, nil, err
 		}
 		for _, target := range skillTargets(name) {
+			if recordedHash(owner, target) == ejected && !slices.Contains(take, target) {
+				continue
+			}
 			path := filepath.Join(owner, filepath.FromSlash(target))
 			sum := sha256.Sum256(data)
 			hash := hex.EncodeToString(sum[:])
