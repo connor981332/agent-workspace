@@ -1,5 +1,6 @@
 # aw setup composes the framework and team layers into one block in AGENTS.md, changing nothing
-# around it. A change to the team's text updates it; a hand edit is detected and left alone.
+# around it. A change to the team's text updates it; a hand edit is detected and left alone. A team's
+# CLAUDE.md is the team's: aw does not edit it, and doctor says when it hides AGENTS.md.
 # req: R52
 # source: C1 ScaffoldTests.test_instructions_replace_only_their_block
 # milestone: M3
@@ -12,8 +13,19 @@ exec aw setup
 stdout 'AGENTS.md: wrote the instructions'
 grep '^# Mine$' AGENTS.md
 grep 'bin/aw attach' AGENTS.md
-grep '^@AGENTS.md$' CLAUDE.md
-grep '^# Claude notes$' CLAUDE.md
+cmp CLAUDE.md $WORK/claude
+exec aw doctor --json
+stdout 'CLAUDE.md hides AGENTS.md from Claude Code'
+stdout 'bin/aw audit, which offers to move it into AGENTS.md'
+
+# An import an earlier aw added stays where it is: without it, the file would hide AGENTS.md.
+exec sh -c 'echo @AGENTS.md >> CLAUDE.md'
+cp CLAUDE.md $WORK/imported
+exec aw setup
+cmp CLAUDE.md $WORK/imported
+exec aw doctor --json
+stdout 'CLAUDE.md imports AGENTS.md'
+! stdout 'hides AGENTS.md'
 
 exec sh -c 'echo After. >> AGENTS.md'
 cp AGENTS.md $WORK/once
@@ -22,8 +34,7 @@ json stdout .instructions[0].changed false
 cmp AGENTS.md $WORK/once
 exec grep -c 'aw:begin' AGENTS.md
 stdout '^1$'
-exec grep -c '^@AGENTS.md$' CLAUDE.md
-stdout '^1$'
+cmp CLAUDE.md $WORK/imported
 exec aw doctor --json
 stdout 'generated block in AGENTS.md is current'
 

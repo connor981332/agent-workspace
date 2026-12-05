@@ -34,6 +34,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/runners"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/state"
+	"github.com/connor981332/agent-workspace/internal/subprocess"
 	"github.com/connor981332/agent-workspace/internal/timing"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -196,6 +197,8 @@ func RunWith(ctx context.Context, dir, version string, o Options) *Report {
 	}
 	checkHooksPath(ctx, ws.Owner, c, add)
 	checkInstructions(ws.Owner, add)
+	checkHiding(ws.Owner, c, add)
+	checkClaudeVersion(ctx, add)
 	checkMachine(ws.Owner, c, add)
 	checkDevcontainers(ws.Owner, c, add)
 	if c != nil {
@@ -659,6 +662,53 @@ func checkInstructions(owner string, add func(Check)) {
 		add(Check{Name: "instructions", Status: Warn, Message: "the generated block in AGENTS.md was edited by hand", Fix: "move the change to .aw/instructions.md, delete the block, and run aw setup"})
 	default:
 		add(Check{Name: "instructions", Status: Warn, Message: "the generated block in AGENTS.md is " + d, Fix: "restore its marker lines, or delete the block, and run aw setup"})
+	}
+}
+
+// checkHiding reports the files at the workspace root that make Claude Code read them instead of
+// AGENTS.md (plans/agent-context.md, decision 4). aw never edits them: a team's CLAUDE.md is offered
+// to the human as a move into AGENTS.md, and a personal file as a move into the personal layer.
+func checkHiding(owner string, c *config.Config, add func(Check)) {
+	personal := "your personal instructions file"
+	if c != nil && c.Workspace.Namespace != "" {
+		personal = config.PersonalInstructions(c.Workspace.Namespace)
+	}
+	for _, h := range compose.HidingFiles(owner) {
+		team := h.Path != compose.LegacyPersonalPath
+		fix := "run bin/aw audit, which offers to move it into AGENTS.md"
+		if !team {
+			fix = "move what you wrote there into " + personal + ", which aw gives each session when it starts, and delete " + h.Path
+		}
+		if h.Imports {
+			add(Check{Name: "instructions", Status: Info, Message: h.Path + " imports AGENTS.md, so Claude Code reads both; without the file it would read AGENTS.md by itself", Fix: fix})
+			continue
+		}
+		add(Check{Name: "instructions", Status: Warn, Message: h.Path + " hides AGENTS.md from Claude Code, so its sessions here miss aw's instructions and the team's", Fix: fix})
+	}
+}
+
+// claudeNative is the first Claude Code that reads AGENTS.md by itself.
+var claudeNative = [3]int{2, 1, 277}
+
+var claudeVersionRE = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
+
+// checkClaudeVersion notes a Claude Code too old to read AGENTS.md by itself. It asks the installed
+// binary for its version, which is local and quick; a harness that is not installed is not reported.
+func checkClaudeVersion(ctx context.Context, add func(Check)) {
+	if !have("claude") {
+		return
+	}
+	cmd := subprocess.New("claude", "--version")
+	cmd.Timeout = 2 * time.Second
+	out, err := cmd.Output(ctx)
+	m := claudeVersionRE.FindStringSubmatch(strings.TrimSpace(out))
+	if err != nil || m == nil {
+		return
+	}
+	v := [3]int{atoi(m[1]), atoi(m[2]), atoi(m[3])}
+	if less(v, claudeNative) {
+		add(Check{Name: "Claude Code", Status: Info, Message: fmt.Sprintf("Claude Code %d.%d.%d reads AGENTS.md only through a CLAUDE.md that imports it; %d.%d.%d and later read it by themselves", v[0], v[1], v[2], claudeNative[0], claudeNative[1], claudeNative[2]),
+			Fix: "run claude update"})
 	}
 }
 

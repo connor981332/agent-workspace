@@ -163,10 +163,10 @@ milestone = "M6"
 [req.R51] # Named team commands
 milestone = "M4"
 
-[req.R52] # Composed `AGENTS.md`, edit detection
+[req.R52] # Composed `AGENTS.md`, edit detection, no harness instruction files
 milestone = "M3"
 
-[req.R53] # Personal content never dirties the team repository
+[req.R53] # Personal content at session start, never in the team repository
 milestone = "M3"
 
 [req.R54] # Team guards and hooks with requirements

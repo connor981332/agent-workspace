@@ -36,12 +36,10 @@ type Descriptor struct {
 	Settings []string
 	// Skill is where aw writes a skill for the harness, with %s for the skill's name, or "".
 	Skill string
-	// Instructions is the harness's own instructions file, which must import AGENTS.md when it
-	// exists, or "" when the harness reads AGENTS.md itself.
+	// Instructions is the harness's own instructions file, which it reads instead of AGENTS.md when
+	// the file exists, or "". aw never creates it: every harness gets the personal layer at session
+	// start (R53).
 	Instructions string
-	// Personal is the harness's own personal instructions file, which Git does not see, or "" when
-	// aw gives it the personal layer at session start instead.
-	Personal string
 }
 
 // all is every harness aw supports, in the order aw suggests them.
@@ -57,7 +55,6 @@ var all = []Descriptor{
 		Settings:     []string{".claude/"},
 		Skill:        ".claude/skills/aw-%s/SKILL.md",
 		Instructions: "CLAUDE.md",
-		Personal:     "CLAUDE.local.md",
 	},
 	{
 		Name:        "codex",

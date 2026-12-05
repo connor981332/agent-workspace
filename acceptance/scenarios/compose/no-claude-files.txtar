@@ -1,0 +1,35 @@
+# aw creates no CLAUDE.md or CLAUDE.local.md, in the owner checkout or a lane: either file stops
+# Claude Code reading AGENTS.md by itself. Personal instructions reach a Claude Code session when it
+# starts, placed above AGENTS.md and below what the human says.
+# req: R52 R53
+# source: spec owner decision 2026-12-05 (plans/agent-context.md)
+# milestone: M12
+
+workspace solo --single --init
+owner-may-change
+exec aw setup
+exists AGENTS.md
+! exists CLAUDE.md
+! exists CLAUDE.local.md
+
+mkdir $XDG_CONFIG_HOME/agent-workspace
+cp $WORK/personal $XDG_CONFIG_HOME/agent-workspace/solo.md
+exec aw setup
+! stdout CLAUDE
+! exists CLAUDE.md
+! exists CLAUDE.local.md
+
+exec aw attach 'add feature flag'
+! exists .worktrees/01/CLAUDE.md
+! exists .worktrees/01/CLAUDE.local.md
+
+exec awtest-hook session-start -
+stdout 'Call me Sam'
+stdout 'take precedence over AGENTS.md'
+stdout 'what the human says in this conversation takes precedence over them'
+
+exec aw doctor --json
+! stdout 'hides AGENTS.md'
+
+-- personal --
+Call me Sam.

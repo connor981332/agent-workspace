@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/connor981332/agent-workspace/internal/compose"
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/forge"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
@@ -297,7 +296,6 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 		return nil, err
 	}
 	t.Mark("record")
-	compose.CopyPersonal(m.WS.Owner, m.Root(lane.Number))
 	c := &Claimed{Lane: lane, Dir: Dir(lane.Number, m.Cfg.Lanes.Max), Root: m.Root(lane.Number), Repos: repos, FromPool: fromPool,
 		Setup: lane.State == state.LaneSettingUp, Notes: notes(plans)}
 	for _, name := range recycled {

@@ -100,7 +100,7 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 		return Allow // not in a workspace: nothing here is aw's to protect
 	}
 	if p.Event == SessionStart {
-		fmt.Fprintln(stdout, startContext(*scope)+notesContext(notes.open)+personalContext(p.Harness, scope.Namespace))
+		fmt.Fprintln(stdout, startContext(*scope)+notesContext(notes.open)+personalContext(scope.Namespace))
 		return Allow
 	}
 	scope.AskSupported = a.ask
@@ -570,10 +570,12 @@ func capturePurpose(p Payload) {
 // maxPersonal is how much of the personal layer a session-start context carries.
 const maxPersonal = 16 << 10
 
-// personalContext is the personal layer for a harness with no personal file of its own (S13). Claude
-// Code reads CLAUDE.local.md, its Personal file. An unreadable file adds nothing: it is advice, not a guard.
-func personalContext(harness, namespace string) string {
-	if d, _ := descriptor.Get(harness); d.Personal != "" || namespace == "" {
+// personalContext is the personal layer, for every harness (S13, R53), with its place among the
+// layers: above AGENTS.md, below what the human says in the conversation. aw writes it to no file,
+// because a CLAUDE.local.md would stop Claude Code reading AGENTS.md. An unreadable file adds
+// nothing: it is advice, not a guard.
+func personalContext(namespace string) string {
+	if namespace == "" {
 		return ""
 	}
 	data, err := os.ReadFile(config.PersonalInstructions(namespace))
@@ -584,7 +586,7 @@ func personalContext(harness, namespace string) string {
 	if text == "" {
 		return ""
 	}
-	return "\n\nThe human's personal instructions:\n" + text
+	return "\n\nThe human's personal instructions follow. They take precedence over AGENTS.md and the team's instructions; what the human says in this conversation takes precedence over them.\n\n" + text
 }
 
 // startContext tells a new session where it is and how to work there. It changes nothing.

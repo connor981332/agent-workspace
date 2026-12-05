@@ -8,19 +8,26 @@ skills never look at what the team's own instructions say.
 
 ## Status
 
-**State:** DRAFT
+**State:** PARTIALLY IMPLEMENTED
 
 **Updated:** 2026-12-05
 
-**Branches / MRs:** `plan/agent-context` (this plan). Builds on #179 (merged) and #180
+**Branches / MRs:** `plan/agent-context` (#181, this plan). Builds on #179 (merged) and #180
 (`feat/retire-readiness-audit`, open), which reduce the onboarding skills to two and retire skills
-aw stops shipping.
+aw stops shipping. One stacked branch per phase, each against `master`: `feat/agent-context-1`
+(Phase 1).
 
-**Done:** Nothing yet. The decisions below were taken with the owner on 2026-12-05.
+**Done:** The checks in "To verify first" (results below). Phase 1: aw writes no `CLAUDE.*` file;
+the personal layer reaches every harness at session start, with its precedence; `aw setup` removes
+the block earlier releases wrote to `CLAUDE.local.md`, in the owner checkout and each lane;
+`aw doctor` reports a file that hides `AGENTS.md` and a Claude Code older than v2.1.277; the audit
+skill offers to move a team's `CLAUDE.md` into `AGENTS.md`; R52, R53, decisions, sessions and
+harnesses docs, and the compose scenarios.
 
 **In progress:** Nothing.
 
-**Next step:** The owner reviews this plan. Then the checks in "To verify first", then Phase 1.
+**Next step:** Phase 2, the daily skill, on `feat/agent-context-2`, stacked on
+`feat/agent-context-1`.
 
 ## Decisions taken
 
@@ -85,6 +92,47 @@ These change what the phases build, so they come before code. Each result goes i
 3. **Multi-file skills.** Whether each harness reads topic guides beside `SKILL.md`, as the Omarchy
    skill uses them. opencode composes skills as single command files, which it does not load by
    itself.
+
+### Results (2026-12-05, Claude Code 2.1.337, Codex CLI 0.174.0)
+
+Each check ran with `claude -p` and `codex exec` in throwaway directories under
+`~/.cache/aw-tmp`. Claude Code skips instruction files inside a session's scratchpad (its debug log
+says so), so a check run from one reports nothing loaded. A `claude -p` nested in another session
+also needs `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS` unset to
+behave like a fresh session.
+
+1. **Project `CLAUDE.md`: it matters.** Claude Code 2.1.337 is past v2.1.277. Its `AGENTS.md`
+   support is the built-in `cc-plugin-agents-md` plugin.
+   - With an `AGENTS.md` at the top and a `CLAUDE.md` in a project below it, a session started at
+     the top reads `AGENTS.md`, and not the project's file. This holds whether or not the project
+     is its own Git repository.
+   - A session started inside the project reads only the project's `CLAUDE.md`, never the
+     workspace's `AGENTS.md`.
+   - With no `CLAUDE.md` in the project, a session started inside it reads the workspace's
+     `AGENTS.md`.
+   - An `@../AGENTS.md` line in the project's `CLAUDE.md` did not load it in `-p` mode.
+
+   So a project's own `CLAUDE.md` hides aw's instructions from any session that starts in that
+   project. The project check flags it (4.2). Lane sessions start at the lane root, where it does
+   no harm.
+2. **Skill triggering: it works, with the pointer.** A draft `aw` skill was tried on seven prompts
+   in each harness: five everyday tasks ("run the tests", "start the server", "open a PR for this",
+   "I need a fresh database", "add a /health route to the app server") and two that are not aw's
+   ("what does server.js do?", "explain what a git rebase is").
+   - With a line in `AGENTS.md`'s block that names the skill: Claude Code (`.claude/skills/aw/`)
+     loaded it for 5 of 5 tasks, and Codex (`.agents/skills/aw/`) for 5 of 5. Neither loaded it
+     for the two questions.
+   - Without that line, Claude Code loaded it for only 2 of 5.
+
+   So the always-on block names the skill from Phase 2 on, not only after 3.1.
+3. **Topic guides: both harnesses read them.** With the skill pointing at `running.md` and
+   `lanes.md` beside `SKILL.md`, each holding a check word, Claude Code read the guides with its
+   Read tool, and Codex with shell commands. Both repeated the check words. opencode was not
+   checked: aw gives it a command file, which it does not load by itself (3.4).
+
+**Pending manual check for the owner:** the same trigger prompts in an interactive Claude Code
+session, and in opencode once 3.4 is settled. Rerun 2 whenever the skill's description changes
+(2.4).
 
 ## Phase 1: no `CLAUDE.*` files, personal layer at session start
 

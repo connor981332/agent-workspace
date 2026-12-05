@@ -34,7 +34,7 @@ func AfterModules(ctx context.Context, ws *workspace.Workspace, c *config.Config
 	if err != nil {
 		return err
 	}
-	if _, err := compose.Apply(ctx, ws.Owner, c.Workspace.Name, c.Workspace.Namespace); err != nil {
+	if _, err := compose.Apply(ctx, ws.Owner, c.Workspace.Name); err != nil {
 		return err
 	}
 	return nil

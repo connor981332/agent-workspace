@@ -139,13 +139,17 @@ expected but can follow.
 
 - **R51.** Teams define named commands (test, lint, migrate and so on) that run in the right project,
   runner and lane, with the right resources held.
-- **R52.** Agent instructions are composed from all three layers into one canonical `AGENTS.md`
-  block. Each harness's own file imports it. Hand edits to generated blocks are detected.
-  The block committed in `AGENTS.md` holds the framework and team layers. The personal layer goes to
-  a file Git ignores, under R53.
-- **R53.** Composed personal content never dirties the team repository. Each adapter declares a
-  gitignored personal file its harness reads (`CLAUDE.local.md`), which `aw` composes and adds to
-  `.git/info/exclude`. A harness without one gets it in its session-start context.
+- **R52.** Agent instructions are composed from all three layers. The block committed in the
+  canonical `AGENTS.md` holds the framework and team layers, and hand edits to it are detected. The
+  personal layer reaches each session at its start, under R53. aw never creates a harness's own
+  instructions file (`CLAUDE.md`, `CLAUDE.local.md`), because one makes its harness stop reading
+  `AGENTS.md`, and it does not edit a team's. *Amended 2026-12-05 (plans/agent-context.md):* aw no
+  longer adds an `@AGENTS.md` import to a harness's file.
+- **R53.** Composed personal content never dirties the team repository. Every harness gets the
+  personal layer in its session-start context, which states its precedence: above `AGENTS.md`, below
+  what the human says in the conversation. aw writes it to no file. *Amended 2026-12-05
+  (plans/agent-context.md):* it was written to `CLAUDE.local.md` for Claude Code, which then stopped
+  reading `AGENTS.md` by itself; `aw setup` removes that block.
 - **R54.** Teams can add guards and hooks that declare their requirements. A guard is declarative:
   command patterns over the parsed command and file patterns, decided in-process (`[guards.<name>]`,
   in the [configuration reference](../reference/config.md)). A guard's `requires` names files that

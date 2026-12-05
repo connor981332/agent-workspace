@@ -201,6 +201,3 @@ func ApplySkills(owner string, take ...string) ([]string, []string, error) {
 
 // RetiredSkill says whether path is a file of a skill aw no longer ships.
 func RetiredSkill(path string) bool { return compose.RetiredSkill(path) }
-
-// PersonalPath is the harness's personal instructions file, which Git does not see.
-var PersonalPath = compose.PersonalPath

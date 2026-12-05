@@ -144,7 +144,7 @@ func Regenerate(ctx context.Context, out, errOut io.Writer, owner string, c *con
 	if _, err := InstallHarnessConfig(owner); err != nil {
 		return nil, err
 	}
-	instructions, err := compose.Apply(ctx, owner, c.Workspace.Name, c.Workspace.Namespace)
+	instructions, err := compose.Apply(ctx, owner, c.Workspace.Name)
 	if err != nil {
 		return nil, err
 	}
