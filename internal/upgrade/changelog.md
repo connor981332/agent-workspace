@@ -2,6 +2,11 @@
 
 Newest first. A line starting with **Breaking:** is called out by `aw upgrade`.
 
+## 0.8.1
+
+- `aw setup <lane>` runs the lane's `prepare` steps again before retrying the rest, so a tool installed after `prepare` left it out of the lane's env file reaches the lane. Data is not provisioned again, and a project's first use by `aw run`, `aw serve` or `aw use` does not rerun `prepare`.
+- A failed setup step's error ends with the last lines `prepare` printed when it wrote the lane's environment, such as a tool it could not find.
+
 ## 0.8.0
 
 - An owner session can be given the cleanup the human asks for: `aw delegate --scope housekeeping --session <harness>:<id>` grants one existing session proof-based `aw sweep --apply`, `aw sweep --refresh`, ignored-file cleanup and restore, `park` and `unpark`. It lasts as long as that session's verified process, or until `--ttl`, at most 8 hours, when there is no such process. It never covers raw deletion, product edits, `--pushed`, discard, setup, upgrade, generated declarations or grants. `aw delegate --status` and `--revoke` work with broken configuration. When the hook asks for approval, the exact command is recorded as an offer, so it is not asked again.
