@@ -18,7 +18,7 @@ func hashOf(b []byte) string {
 // TestShippedSkills keeps skills/shipped.txt complete: a changed skill must list its new hash, so
 // that the release after it can tell the shipped version from a hand edit.
 func TestShippedSkills(t *testing.T) {
-	for _, name := range Skills {
+	for _, name := range units() {
 		data, err := skillFiles.ReadFile("skills/" + name + ".md")
 		if err != nil {
 			t.Fatal(err)
@@ -198,5 +198,65 @@ func TestApplySkillsRetiresSkills(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(owner, editedFile)); !errors.Is(err, os.ErrNotExist) || recordedHash(owner, editedFile) != "" {
 		t.Errorf("--take did not delete the retired skill and its record")
+	}
+}
+
+// The daily skill is a folder: Claude Code and Codex get its SKILL.md and guides in their skill
+// folders, and Grok and OpenCode read Claude Code's, so no harness gets a command file for it.
+func TestDailySkillIsAFolder(t *testing.T) {
+	owner := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(owner, ".aw"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ApplySkills(owner); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{".claude/skills/aw/SKILL.md", ".claude/skills/aw/lanes.md", ".agents/skills/aw/SKILL.md", ".agents/skills/aw/refusals.md"} {
+		if _, err := os.Stat(filepath.Join(owner, f)); err != nil {
+			t.Errorf("%s was not written: %v", f, err)
+		}
+	}
+	for _, f := range []string{".opencode/commands/aw.md", ".opencode/commands/aw-aw.md", ".claude/skills/aw-aw"} {
+		if _, err := os.Stat(filepath.Join(owner, f)); err == nil {
+			t.Errorf("%s was written", f)
+		}
+	}
+	if !slices.Contains(SkillPaths(), ".agents/skills/aw/running.md") {
+		t.Errorf("SkillPaths leaves out a guide, so --take and --eject would refuse it")
+	}
+}
+
+// A guide aw no longer ships is retired like a skill, and the skill's folder stays while files
+// remain in it.
+func TestRetiredGuideLeavesTheSkillFolder(t *testing.T) {
+	owner := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(owner, ".aw"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ApplySkills(owner); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(owner, ".claude/skills/aw/old.md")
+	if err := os.WriteFile(old, []byte("old guide\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordHash(owner, ".claude/skills/aw/old.md", hashOf([]byte("old guide\n"))); err != nil {
+		t.Fatal(err)
+	}
+	saved := shippedSkills
+	shippedSkills += hashOf([]byte("old guide\n")) + "  aw/old\n"
+	t.Cleanup(func() { shippedSkills = saved })
+	removed, _, err := ApplySkills(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(removed, ".claude/skills/aw/old.md") {
+		t.Errorf("removed %v", removed)
+	}
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the retired guide is still there")
+	}
+	if _, err := os.Stat(filepath.Join(owner, ".claude/skills/aw/SKILL.md")); err != nil {
+		t.Errorf("the skill's folder went with the retired guide: %v", err)
 	}
 }

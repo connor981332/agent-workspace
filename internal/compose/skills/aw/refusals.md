@@ -1,0 +1,12 @@
+# When aw refuses, asks or warns
+
+aw's hooks are guardrails for agents that cooperate, not a sandbox. Each message says what it protects and the one command that gets you out. Do what it says.
+
+- **A note or a warning:** the call went through. Read why it matters, and carry on.
+- **A refusal that names a command:** you made a common mistake, such as a write into the owner checkout or another lane. Run the command it names, usually `bin/aw attach "<what you are working on>"`, or the same edit at the path it gives in your lane, and carry on.
+- **A question for the human:** the call is outward-facing, cannot be undone, or touches someone else's work. If the human asked for this work, ask them to approve it and carry on. Do not stop at the refusal, and do not reach the same result by another route.
+- **A command that only the human runs**, such as `aw discard`, `aw sweep --apply`, `aw upgrade` or `aw containers up`: tell the human the exact command and why, and go on with what you can do meanwhile.
+- **A hard stop:** turning off aw's own guards, or a call aw could not check, is refused outright. Do not try another way. Tell the human what you were trying to do.
+- **Queued:** `bin/aw serve` exits with status 3 when every seat is taken. That is a wait, not a failure: see `running.md`.
+
+If you are unsure where you are, run `bin/aw whoami`. If aw itself seems broken, `bin/aw doctor` names the fix for each problem it finds, and only reads.

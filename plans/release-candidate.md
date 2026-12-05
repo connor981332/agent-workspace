@@ -604,6 +604,7 @@ agreement.
 | R93 | `--json` and stable exit codes | M1 onward | Each command lands with both. |
 | R94 | Safety model stated plainly | M3 (`docs/safety.md`), M12 (complete) | The README states it from v0.1. |
 | R95 | Workspace audit | M12 | Added after 0.2.1 ([workspace-audit.md](workspace-audit.md)). |
+| R96 | The daily `aw` skill | M12 | Added after 0.8.1 ([agent-context.md](agent-context.md)). |
 
 ---
 

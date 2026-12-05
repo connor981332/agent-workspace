@@ -1,0 +1,29 @@
+# aw setup writes the daily aw skill as a folder, its SKILL.md and topic guides, where Claude Code
+# and Codex find skills, and AGENTS.md's block names it. Each guide is a managed file of its own.
+# req: R96
+# source: spec owner decision 2026-12-05 (plans/agent-context.md)
+# milestone: M12
+
+owner-may-change
+workspace solo --single --init
+exec aw setup
+exists .claude/skills/aw/SKILL.md
+exists .claude/skills/aw/lanes.md
+exists .claude/skills/aw/running.md
+exists .claude/skills/aw/data.md
+exists .claude/skills/aw/publishing.md
+exists .claude/skills/aw/refusals.md
+exists .agents/skills/aw/SKILL.md
+exists .agents/skills/aw/refusals.md
+! exists .opencode/commands/aw.md
+! exists .opencode/commands/aw-aw.md
+grep '^name: aw$' .claude/skills/aw/SKILL.md
+grep 'REQUIRED for any change in an aw workspace' .claude/skills/aw/SKILL.md
+grep 'use the `aw` skill' AGENTS.md
+grep '\.claude/skills/aw/lanes\.md' .aw/managed
+
+# A guide edited by hand is left alone and named, like any managed file.
+exec sh -c 'echo "# ours" >> .claude/skills/aw/lanes.md'
+exec aw setup
+stderr '.claude/skills/aw/lanes.md was edited by hand'
+grep '# ours' .claude/skills/aw/lanes.md

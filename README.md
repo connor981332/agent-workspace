@@ -153,6 +153,8 @@ If you already started an agent in the owner checkout, it can claim a lane for i
 
 ### What agents do inside a lane
 
+`aw setup` gives agents a skill, `aw`, that covers these commands, and `AGENTS.md` tells them to use it.
+
 | Command | What it does |
 | --- | --- |
 | `aw run <project> [cmd…]` | Run a command in the lane's worktree of a project, with the lane's environment (`AW_LANE`, `AW_PROJECT_PATH` and so on). With no command it runs the project's `run`. |
