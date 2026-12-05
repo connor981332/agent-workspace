@@ -181,7 +181,10 @@ expected but can follow.
 - **R63.** Changes to the workspace's own instructions, hooks, guards and configuration need human
   approval: a merge request from a lane, or a pair session the human started.
 - **R64.** The owner can grant an expiring, scoped delegation (for example routine maintenance for one
-  hour). Agents cannot grant or edit delegations.
+  hour). Agents cannot grant or edit delegations. *Amended 2026-12-04 (plans/owner-housekeeping.md):*
+  a housekeeping delegation may instead last as long as one named owner session whose running
+  process aw verified, ending with that process, its self-revocation or the human's revocation; any
+  other grant still needs an expiry of at most 8 hours.
 - **R65.** The team can define roles, such as owner, implementer (never pushes or merges) and
   infrastructure agent, each with its own permissions and instructions.
 

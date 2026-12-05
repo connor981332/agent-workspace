@@ -74,8 +74,11 @@ type Decision struct {
 	// KeptProtected. Action stays "keep", so scripts that read it are unchanged.
 	Kept string `json:"kept,omitempty"`
 	// Holders are the sessions that hold the lane, when sessions are what keeps it.
-	Holders []Holder         `json:"holders,omitempty"`
-	Next    []string         `json:"next,omitempty"`   // for a kept lane, what would let it be recycled
+	Holders []Holder `json:"holders,omitempty"`
+	Next    []string `json:"next,omitempty"` // for a kept lane, what would let it be recycled
+	// Actions are Next as structured steps: target, command, the authority it needs, and what it
+	// protects. Every reason a lane is kept has at least one.
+	Actions []NextAction     `json:"actions,omitempty"`
 	Result  string           `json:"result,omitempty"` // after --apply: done, skipped, failed
 	Error   string           `json:"error,omitempty"`
 	lane    state.Lane       `json:"-"`
@@ -98,6 +101,8 @@ type SweepReport struct {
 	Stale []int `json:"stale,omitempty"`
 	// Closed are the stale entries this --apply closed, by id.
 	Closed []int `json:"closed,omitempty"`
+	// FetchProblems are the bases --refresh could not fetch; their proof is as old as before.
+	FetchProblems []string `json:"fetch_problems,omitempty"`
 	// ClosedFileArchives are unfinished ignored-file archives this --apply closed because the lane
 	// generation they cleaned is gone. Their payloads stay listed by aw archives --files.
 	ClosedFileArchives []int `json:"closed_file_archives,omitempty"`
@@ -119,6 +124,9 @@ type SweepOptions struct {
 	// Pushed also removes the lanes whose unmerged work is in an open change on the forge at exactly
 	// their heads (ActionReclaim). Without it, those lanes are reported and left alone.
 	Pushed bool
+	// Refresh fetches the lanes' remote-tracking bases and asks the forge, recording its answers,
+	// without changing any lane. A report without it, or Apply, stays offline (R2).
+	Refresh bool
 }
 
 // Sweep decides, for every lane, whether it is kept, recycled or destroyed. With Apply, it carries
@@ -210,6 +218,17 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 	}
 
 	m.forges, m.forgeDeadline, m.unrecognized = map[string]*forge.Client{}, o.Now.Add(30*time.Second), nil
+	m.forgeLive, m.forgeCache, m.now = o.Apply || o.Refresh, nil, o.Now
+	if !m.forgeLive {
+		m.forgeCache = m.readForgeCache()
+	}
+	if o.Refresh {
+		refresh := lanes
+		if len(o.Only) > 0 {
+			refresh = slices.DeleteFunc(slices.Clone(lanes), func(l state.Lane) bool { return !slices.Contains(o.Only, l.Number) })
+		}
+		rep.FetchProblems = m.refreshBases(ctx, refresh)
+	}
 	pooled := 0
 	for _, l := range lanes {
 		d := &Decision{Number: l.Number, Dir: Dir(l.Number, m.Cfg.Lanes.Max), Name: l.Name, State: l.State, lane: l}
@@ -231,7 +250,12 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 		// is safe to recycle.
 		if e, ok := failedLanes[l.Number]; ok && o.Retry != e.ID {
 			d.Action, d.Reason = ActionKeep, fmt.Sprintf("an earlier %s failed (%s) → fix the cause, then aw sweep --apply%s --retry %d", e.Kind, e.Detail, pushedFlag(e.Kind), e.ID)
-			d.Kept, d.Holders, d.Next = KeptStuck, nil, nil
+			d.Kept, d.Holders, d.Next, d.Actions = KeptStuck, nil, nil, nil
+			auth := AuthHousekeeping
+			if e.Kind == ActionReclaim {
+				auth = AuthHuman
+			}
+			d.act("failed-cleanup", "lane "+d.Dir, fmt.Sprintf("aw sweep --apply%s --retry %d", pushedFlag(e.Kind), e.ID), auth, "what the failed cleanup has not finished; the retry rechecks before acting")
 		}
 	}
 
@@ -350,10 +374,21 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 		d.Action, d.Reason, d.Kept = ActionKeep, fmt.Sprintf(format, args...), kind
 		if held != "" {
 			d.Reason, d.Next, d.Kept = held, nil, KeptHeld
+			d.Actions = nil
 			if len(holders) > 0 {
 				d.Holders = describeHolders(ctx, holders, d.lanePaths(m))
 				d.Next = endSteps(d.Holders)
 				d.Reason = attachedLine(d.Holders)
+				for _, h := range d.Holders {
+					id := h.Harness + ":" + h.Session
+					if h.PID == 0 {
+						d.act("held", "session "+id, fmt.Sprintf("aw detach --session %s --lane %d", shell.Quote(id), d.Number), AuthAnyone, "a live session's hold: the command refuses one whose process is alive")
+					} else {
+						d.act("held", "session "+id, "", AuthHuman, "session "+id+"'s work in the lane, until it ends or detaches")
+					}
+				}
+			} else {
+				heldActions(d, held)
 			}
 		}
 	}
@@ -361,6 +396,7 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 	switch l.State {
 	case state.LaneClaiming, state.LaneSettingUp:
 		keep(KeptHeld, "it is being set up")
+		d.act("setting-up", "lane "+d.Dir, "", AuthAnyone, "the lane while it is created; wait for it to finish")
 		return // its worktrees may not exist yet
 	case state.LaneIncomplete:
 		held = "its setup is incomplete"
@@ -387,18 +423,22 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 	root := m.Root(l.Number)
 	if info, err := os.Lstat(root); err != nil {
 		keep(KeptProtected, "its directory %s cannot be read: %v", root, err)
+		protectedActions(d)
 		return
 	} else if info.Mode()&os.ModeSymlink != 0 {
 		keep(KeptProtected, "its directory %s is a symlink, not the lane aw made", root)
+		protectedActions(d)
 		return
 	}
 	if data, err := os.ReadFile(filepath.Join(root, ".aw", "owner")); err != nil || strings.TrimSpace(string(data)) != m.WS.Owner {
 		keep(KeptProtected, "its lane marker (.aw/owner) does not name this owner checkout")
+		protectedActions(d)
 		return
 	}
 	stored, err := state.LaneRepos(m.Store.DB(), l.Number)
 	if err != nil || len(stored) == 0 {
 		keep(KeptProtected, "its repositories cannot be read from the state")
+		protectedActions(d)
 		return
 	}
 	d.stored = stored
@@ -408,6 +448,7 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 		owner := filepath.Join(m.WS.Owner, m.relOf(r))
 		if locked, err := worktreeLocked(ctx, owner, r.Path); err != nil || locked {
 			keep(KeptProtected, "%s's worktree is locked (git worktree lock), or its lock cannot be read", repoLabel(r))
+			protectedActions(d)
 			return
 		}
 		var ev evidence.Repo
@@ -427,10 +468,12 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 			continue // kept anyway; the other repositories' proof is still worth showing
 		case ev.Unknown:
 			keep(KeptProtected, "%s: %s, so it is protected", repoLabel(r), ev.Reason)
+			protectedActions(d)
 			return
 		case !ev.Clean:
 			reasons = append(reasons, repoLabel(r)+": "+ev.Dirty)
 			d.Next = append(d.Next, cleanStep(r, ev))
+			cleanActions(d, r, ev)
 		case ev.Proof == "":
 			if note := m.fetchNote(owner, r.BaseRef, &ev); note != "" {
 				ev.Reason += note
@@ -439,11 +482,18 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 			d.Repos[len(d.Repos)-1] = ev
 			reasons = append(reasons, repoLabel(r)+": "+ev.Reason)
 			d.Next = append(d.Next, fmt.Sprintf("%s: merge its work (aw changeset opens the merge requests), or aw resume %s to keep working on it", repoLabel(r), l.Name))
+			d.act("unmerged", repoLabel(r)+" in lane "+d.Dir, "aw changeset", AuthLane, "its commits, which no merge proves done")
+			d.act("unmerged", "lane "+d.Dir, "aw resume "+shell.Quote(l.Name), AuthHuman, "its commits, which no merge proves done")
 		}
+	}
+	if slices.ContainsFunc(d.Repos, func(ev evidence.Repo) bool { return ev.NeedsForge && ev.Proof == "" }) {
+		d.Next = append([]string{fmt.Sprintf("aw sweep --refresh %d asks the forge now and records its answer; aw sweep --apply asks it again before acting", l.Number)}, d.Next...)
+		d.act("forge-proof", "lane "+d.Dir, fmt.Sprintf("aw sweep --refresh %d", l.Number), AuthHousekeeping, "its commits until the forge proves them merged")
 	}
 	if stale {
 		// The proof is only as fresh as the last fetch: work merged since is not seen until then.
-		d.Next = append([]string{"aw pull fetches origin first: work merged since the last fetch is then proven merged"}, d.Next...)
+		d.Next = append([]string{"aw sweep --refresh fetches the lanes' bases first: work merged since the last fetch is then proven merged"}, d.Next...)
+		d.act("stale-proof", "lane "+d.Dir, fmt.Sprintf("aw sweep --refresh %d", l.Number), AuthHousekeeping, "its commits until a fresh base proves them merged")
 	}
 	if held != "" {
 		keep(KeptHeld, "%s", held)
@@ -460,6 +510,8 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 	if pushed, ok := inReview(d.Repos, d.stored); ok && len(reasons) > 0 {
 		d.Action, d.Reason = ActionReclaim, "pushed and in review: "+strings.Join(pushed, "; ")
 		d.Next = []string{fmt.Sprintf("aw sweep --pushed --apply %s removes it: its branches are archived under %s%s first, and its lane data is dropped", l.Name, ArchivePrefix, l.Name)}
+		d.Actions = nil
+		d.act("in-review", "lane "+d.Dir, "aw sweep --pushed --apply "+shell.Quote(l.Name), AuthHuman, "its unmerged commits, archived under "+ArchivePrefix+l.Name+" first")
 		return
 	}
 	if len(reasons) > 0 {
@@ -493,7 +545,7 @@ func (m *Manager) fetchNote(owner, baseRef string, ev *evidence.Repo) string {
 	if since <= freshFetch {
 		return ""
 	}
-	return fmt.Sprintf("; %s was last fetched %s ago, so a merge since then is not seen → aw pull", strings.TrimPrefix(baseRef, "refs/remotes/"), age(since))
+	return fmt.Sprintf("; %s was last fetched %s ago, so a merge since then is not seen → aw sweep --refresh", strings.TrimPrefix(baseRef, "refs/remotes/"), age(since))
 }
 
 // allProven reports whether every repository of a lane is clean and proven merged.
@@ -740,8 +792,16 @@ func (m *Manager) forgeProof(ctx context.Context, owner string, r state.LaneRepo
 		}
 		return
 	}
+	if !m.forgeLive {
+		// A report stays offline (R2): only what a mutating sweep last recorded is shown.
+		m.cachedForgeProof(r, ev, m.forgeCache, m.now)
+		return
+	}
 	ch := c.Find(ctx, forge.Identity{Host: host, Project: project, Target: target}, r.RemoteBranch(), ev.Head)
 	ev.Forge = &ch
+	if ch.Availability == forge.Verified {
+		m.recordForgeAnswer(r, ev.Head, forgeAnswer{Kind: c.Kind(), Change: ch, Checked: time.Now().UTC().Format(time.RFC3339)})
+	}
 	if ch.Merged() {
 		ev.Proof, ev.Reason = evidence.Forge, ""
 		return
@@ -1270,4 +1330,48 @@ func (m *Manager) pruneArchives(ctx context.Context, now time.Time) []string {
 		}
 	}
 	return removed
+}
+
+// heldActions are the exits for a lane held by something other than a session.
+func heldActions(d *Decision, held string) {
+	lane := "lane " + d.Dir
+	switch {
+	case held == "parked":
+		d.act("parked", lane, fmt.Sprintf("aw unpark %d", d.Number), AuthHousekeeping, "the parked lane's work, until it is unparked")
+	case held == "its setup is incomplete":
+		d.act("setup", lane, fmt.Sprintf("aw setup %d", d.Number), AuthMaintenance, "the lane until its setup completes")
+	case held == "this command runs in it":
+		d.act("caller", lane, "", AuthAnyone, "the lane this command runs in; sweep it from elsewhere")
+	case strings.Contains(held, "open note"):
+		d.act("notes", lane, "aw note --done <n>", AuthLane, "work the lane's agent left outside it, which no merge proves done")
+	}
+}
+
+// protectedActions point at the diagnosis for something aw could not read; repairing it is a person's
+// decision, so nothing is unlocked or forced.
+func protectedActions(d *Decision) {
+	if d.Kept != KeptProtected {
+		return // held as well: the hold's exits come first, and are already listed
+	}
+	d.Actions = nil
+	d.act("unreadable", "lane "+d.Dir, "aw doctor", AuthAnyone, "everything in the lane, until what could not be read is repaired")
+}
+
+// cleanActions are the exits for a repository that is not clean: its own session or the human
+// commits or reviews changes; ignored leftovers are archived now or declared generated for later.
+func cleanActions(d *Decision, r state.LaneRepo, ev evidence.Repo) {
+	target := repoLabel(r) + " in lane " + d.Dir
+	if len(ev.Ignored) == 0 {
+		d.act("changes", target, "", AuthLane, "the uncommitted changes in "+r.Path)
+		return
+	}
+	d.act("ignored", target, fmt.Sprintf("aw sweep --clean-ignored %d", d.Number), AuthHousekeeping, "the ignored files, archived before removal and restorable with aw archives --files --restore")
+	declare := "aw config generated add --workspace"
+	if r.Project != "" {
+		declare = "aw config generated add " + shell.Quote(r.Project)
+	}
+	for _, p := range ev.Ignored {
+		declare += " " + shell.Quote(strings.TrimSuffix(p, "/"))
+	}
+	d.act("ignored", target, declare, AuthReview, "the team's generated-path policy, which a person reviews")
 }

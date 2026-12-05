@@ -17,20 +17,20 @@ forge-reply glab '^projects/acceptance%2Fsolo/merge_requests/[0-9]+$' $WORK/mr.j
 forge-reply glab '^projects/acceptance%2Fsolo$' $WORK/project.json
 
 exec sh $WORK/mr.sh opened true 1
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(gitlab: change !3 is opened\)'
 json stdout .lanes[0].repos[0].forge.draft true
 exec sh $WORK/mr.sh closed false 1
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(gitlab: change !3 is closed\)'
 exec sh $WORK/mr.sh merged false 2
 exec sh -c ': > "$STUB_LOG"'
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(gitlab: ambiguous\)'
 exec sh -c 'grep -c "glab api --hostname gitlab.example.com projects/acceptance%2Fsolo$" "$STUB_LOG"'
 stdout '^1$'
 exec sh -c 'echo "not json" > "$WORK/mrs.json"'
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(gitlab: unknown \(GitLab unavailable\)\)'
 
 -- project.json --

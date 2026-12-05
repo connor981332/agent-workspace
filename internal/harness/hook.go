@@ -615,7 +615,7 @@ func startContext(s policy.Scope) string {
 		extra = "\n\nThe human has delegated routine maintenance to sessions in this checkout, for a limited time: aw setup, park, unpark, sweep --apply and containers up. Run bin/aw delegate --status to see until when."
 	}
 	if s.Housekeeping {
-		extra += "\n\nThis session has housekeeping authority until " + s.HousekeepingExpires + ": ordinary proof-based sweep (without tip-archive pruning), park and unpark. It does not authorize product edits, raw deletion, --pushed, force or granting authority. Run aw delegate --scope housekeeping --status --json for expiry; --revoke ends it."
+		extra += "\n\nThis session has housekeeping authority until " + s.HousekeepingExpires + ": ordinary proof-based sweep (without tip-archive pruning), aw sweep --refresh, aw sweep --clean-ignored <lane> and the apply command it prints (it archives first), aw archives --files --restore, park and unpark. It does not authorize product edits, raw deletion, --pushed, force, generated declarations or granting authority. Run aw delegate --scope housekeeping --status --json for expiry; --revoke ends it."
 	}
 	return startText(s) + extra
 }
@@ -632,5 +632,5 @@ func startText(s policy.Scope) string {
 	if s.Session != "" {
 		pair = "aw pair --session " + shell.Quote(s.Session)
 	}
-	return `You are in the owner checkout, which belongs to the human. Read-only work needs no attach. Before changing anything, run bin/aw attach "<what you are working on>", then work in the lane root it prints. If the human wants you here instead, they can run ` + pair + `.`
+	return `You are in the owner checkout, which belongs to the human. Read-only work needs no attach. Before changing anything, run bin/aw attach "<what you are working on>", then work in the lane root it prints. To find out why a lane is kept, run bin/aw sweep <lane>: it is offline, and each reason comes with the command that clears it and who may run it. If the human wants you here instead, they can run ` + pair + `.`
 }

@@ -77,7 +77,8 @@ func refuseAgent(cmd *cobra.Command, args []string) error {
 	if name == "sweep" {
 		apply, _ := cmd.Flags().GetBool("apply")
 		retry, _ := cmd.Flags().GetInt("retry")
-		sweeping = apply || retry > 0
+		refresh, _ := cmd.Flags().GetBool("refresh")
+		sweeping = apply || retry > 0 || refresh // --refresh fetches and asks the forge
 	}
 	if name == "archives" {
 		restore, _ := cmd.Flags().GetString("restore")

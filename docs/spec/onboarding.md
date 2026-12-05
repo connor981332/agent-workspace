@@ -101,7 +101,8 @@ Proposals are checked before anyone reviews them:
    repository's own post-checkout hook took, since every lane runs it.
 3. It recycles one lane as the warm pool would (resetting its branches, `aw sweep --apply`, a new
    claim that sets it up again). A lane sweep would keep, such as one whose setup leaves a file
-   nothing declares `generated`, is reported: real lanes like it would never be recycled.
+   nothing declares `generated`, is reported: real lanes like it would never be recycled. The
+   report names the `aw config generated add` command that declares it, for review.
 4. It tears both lanes down and confirms nothing is left: no worktrees, branches, databases,
    processes or containers.
 

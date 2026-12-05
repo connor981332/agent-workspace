@@ -279,7 +279,19 @@ func decideFiles(s Scope, c Call, cwd shell.Dir) Decision {
 				return d
 			}
 		} else {
+			// A secret is still somewhere: an unattached session may not write the owner's copy,
+			// and team guards still apply, whether or not the secrets safeguard is on.
+			if c.Tool == Write {
+				if d := s.unattachedWrite(abs); d.Verdict != Allow {
+					return d
+				}
+			}
 			if !s.safeguard("secrets") && (c.Tool == Read || s.Role != Lane) {
+				if c.Tool == Write {
+					if d := s.guardsOnPath(abs); d.Verdict != Allow {
+						return d
+					}
+				}
 				continue
 			}
 			if c.Tool == Write {
@@ -426,8 +438,15 @@ func (s Scope) attachHint() string {
 
 // unattachedWrite is the owner checkout's rule, so a file elsewhere on the machine is not its concern.
 func (s Scope) unattachedWrite(abs string) Decision {
-	if s.Role != Unattached || !within(abs, s.Owner) {
+	if s.Role != Unattached {
 		return allow()
 	}
-	return deny("attach", problem.New("this session is not attached to a lane, and the owner checkout belongs to the human", s.attachHint()).Protecting("the owner checkout, which belongs to the human"))
+	d, in := s.destinationOf(abs)
+	if !in {
+		return allow()
+	}
+	if d.kind == "owner" {
+		return deny("attach", problem.New("this session is not attached to a lane, and the owner checkout belongs to the human", s.attachHint()).Protecting("the owner checkout, which belongs to the human"))
+	}
+	return s.unattachedRefusal("this write", abs, d)
 }

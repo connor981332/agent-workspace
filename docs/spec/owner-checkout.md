@@ -99,6 +99,32 @@ pairing, delegating, upgrading, or recreating or removing containers. Lanes neve
 human can grant it. A record that has expired, names another scope or claims more than 8 hours counts
 as none. (Decided by the spec owner, 2026-11-09.)
 
+`aw delegate --scope housekeeping --session <harness>:<id>` covers one existing owner session for
+the cleanup the human asks it to do, and nothing else (decided by the owner, 2026-12-04; see
+plans/owner-housekeeping.md):
+
+- **Covered:** proof-based `aw sweep --apply` (not `--pushed`, not permanent archive pruning),
+  `aw sweep --refresh`, `aw sweep --clean-ignored <lane> --apply --check <id>`,
+  `aw archives --files --restore`, `park` and `unpark`. Diagnosis (`aw sweep`, `aw sweep
+  --clean-ignored <lane>` previews, named `aw detach --session` of a dead hold) needs no grant.
+- **Never covered:** raw deletion, product edits, discard, setup, upgrade, grants, and
+  `aw config generated add --apply`: a one-off cleanup is not approval of a standing policy.
+- **Lifetime:** while the session's verified process runs, or until `--ttl`, whichever ends first;
+  without a verified process `--ttl` is required. `aw delegate --status` and `--revoke` work with
+  broken configuration.
+- **Still refused:** team guards and enabled safeguards apply to every destination, including each
+  path an ignored-file archive restores to.
+
+A refusal names what a write would change: the owner's files, a lane it does not hold, aw's state,
+or shared Git metadata, never "the owner checkout" for another lane's file, and never `attach` for
+a lane attach cannot take. It names the exact covering grant, and a harness that cannot ask in place
+(Codex, OpenCode) gets the one command the human runs.
+
+Reports stay offline (R2): `aw sweep` shows forge answers a mutating sweep recorded, with their age,
+and names `aw sweep --refresh`, which fetches each lane's recorded base and asks the forge. Every
+reason a lane is kept carries a structured action in `--json` (`blocker`, `target`, `command`,
+`authority`, `protects`), and the human output ends with what needs the person.
+
 ## Roles
 
 A lane can work under a team role (`aw new --role`, `aw attach --role`):

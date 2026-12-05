@@ -69,8 +69,9 @@ func newDelegateCmd() *cobra.Command {
 		Short: "Grant maintenance or session-bound housekeeping authority",
 		Long: `Maintenance covers owner sessions for 1h (5m to 8h), including setup, park, unpark,
 sweep --apply and containers up. Housekeeping covers one existing owner session: ordinary
-proof-based sweep without archive pruning, park and unpark. It never covers raw deletion,
-product edits, --pushed, discard, setup, upgrade or grants. A verified running process may hold
+proof-based sweep without archive pruning, sweep --refresh, sweep --clean-ignored apply (which
+archives first), archives --files --restore, park and unpark. It never covers raw deletion,
+product edits, --pushed, discard, setup, upgrade, generated declarations or grants. A verified running process may hold
 housekeeping for its session lifetime; otherwise --ttl is required. Only the human grants it.
 Team guards and enabled safeguards still apply. Status and self-revocation work with broken config.`,
 		Args: cobra.NoArgs,

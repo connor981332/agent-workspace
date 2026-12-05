@@ -11,7 +11,7 @@ chosen guards.
 
 **Updated:** 2026-12-04
 
-**Branches / MRs:** Plan PR #171; phase 1: #172 (`feat/housekeeping-phase-1`); phase 2: #173 (`feat/housekeeping-phase-2`); phase 3: `feat/housekeeping-phase-3`.
+**Branches / MRs:** Plan PR #171; phase 1: #172 (`feat/housekeeping-phase-1`); phase 2: #173 (`feat/housekeeping-phase-2`); phase 3: `feat/housekeeping-phase-3`; phase 4: `feat/housekeeping-phase-4` (stacked on phase 3).
 
 **Done:** Read issues #164 and #166 in full, including comments; checked #167's merged resolution;
 traced every prompt-producing policy branch; ran seven existing acceptance scenarios and a
@@ -37,8 +37,22 @@ bench against v0.7.0 first reported ref-hook 6.04 vs 4.54 ms, on a path phase 3 
 an immediate rerun at scale 0.5 passed with ref-hook 5.37 vs 5.38 ms and hook 5.23 vs 5.21 ms, so
 the baseline itself had moved. whoami stays about 18 % above v0.7.0, within its budget.
 
-**Next step:** Merge #173 when every CI check is green, then open and merge the phase 3 PR the same
-way, then implement phase 4. Afterwards close #164/#166 with PR links and prepare the requested
+Phase 4 is implemented and verified locally on `feat/housekeeping-phase-4`: unattached refusals
+name the destination (owner files, lane NN, aw state, shared Git metadata) with exits that reach
+it and the exact grant, never attach for another lane; a secret in the owner checkout is refused to
+an unattached session even with the secrets safeguard off; `aw sweep` reports are offline and use
+recorded forge answers with their age, and `aw sweep --refresh` (housekeeping) fetches recorded
+bases and asks the forge; every kept reason carries a structured action (`blocker`, `target`,
+`command`, `authority`, `protects`) and human output ends with "Needs you". The end-to-end
+scenario `owner/housekeeping-end-to-end` covers the done-when workflow. R64 is amended for
+session-lifetime delegation; the delegation spec, delegate help, owner session context and
+onboarding rehearsal finding are updated. All 407 acceptance scenarios, the unit suite, race
+tests, architecture checks and vet pass; a relative bench against v0.7.0 passes all ten
+operations (hook p50 5.27 vs 5.21 ms; ref-hook 4.48 vs 4.51 ms).
+
+**Next step:** Merge #173 when every CI check is green (all 15 are green; the merge itself was
+refused by the agent's permission classifier and waits on the human), then open and merge the
+phase 3 and phase 4 PRs the same way. Afterwards close #164/#166 with PR links and prepare the requested
 v0.8.0 notes. Issue #170 is also open; the owner has been asked whether to fix it in a separate PR
 after the plan or leave release readiness blocked, with no answer yet. No release notes, tags or
 releases have been created.
@@ -436,3 +450,19 @@ do not reopen their placeholder lifecycle design or use `AW_SESSION` impersonati
   secret, a local file, or (for `--workspace`) a project's directory are refused with a fix. The
   target file follows recorded identity, not the agent's directory: a lane session's own lane, a
   pair session's owner checkout. The human chooses by where they run it.
+
+### Phase 4
+
+- **Reports went offline (R2).** Before phase 4, a report-only `aw sweep` asked the forge live.
+  Reports now read `.git/aw/forge-proofs.json`, which `--apply` and `--refresh` write, keyed by lane
+  repository, base and exact head, so a changed head is never proven by an old answer. `--refresh`
+  replaces the old advice to `aw pull`, which changed the owner's checkout; it fetches only each
+  lane's recorded remote-tracking base into that ref.
+- **Secrets are still destinations.** The end-to-end test found that an unattached file-tool write
+  to the owner's configured secret was allowed when the secrets safeguard was off, because the
+  secret branch skipped the unattached check. The destination and team-guard checks now run first.
+- **Actions, not just prose.** `Next` stays for people; `Actions` gives agents the command and the
+  authority it needs (`anyone`, `housekeeping`, `maintenance`, `lane`, `review`, `human`). Nothing
+  is unlocked, marked done or force-removed automatically: unreadable state points at `aw doctor`,
+  and a live session's hold is the human's decision.
+

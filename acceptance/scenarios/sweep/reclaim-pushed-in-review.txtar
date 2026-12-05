@@ -15,15 +15,15 @@ forge-reply glab '^projects/acceptance%2Fsolo$' $WORK/project.json
 
 # Open at the lane's head: reclaimable.
 exec sh $WORK/mr.sh opened HEAD
-exec aw sweep --json
+exec aw sweep --refresh --json
 json stdout .lanes[0].action reclaim
 stdout '"reason": "pushed and in review: solo: change !3 is open at [0-9a-f]{12}"'
-exec aw sweep
+exec aw sweep --refresh
 stdout '^01  feature-flag  reclaim  pushed and in review: solo: change !3 is open at '
 stdout '^To reclaim a lane whose work is in review:$'
 stdout '^   aw sweep --pushed --apply feature-flag removes it: its branches are archived under refs/aw/archive/feature-flag first, and its lane data is dropped$'
 ! stdout 'Nothing was changed'
-exec aw sweep --pushed
+exec aw sweep --pushed --refresh
 stdout 'run aw sweep --pushed --apply to recycle or remove 1 lane'
 
 # Plain --apply leaves it alone.
@@ -35,11 +35,11 @@ stdout '^aw/feature-flag$'
 
 # The merge request has an older head: the lane's last commit is only here, so it is kept.
 exec sh $WORK/mr.sh opened HEAD~1
-exec aw sweep --json
+exec aw sweep --refresh --json
 json stdout .lanes[0].action keep
 # Closed at its head: kept.
 exec sh $WORK/mr.sh closed HEAD
-exec aw sweep --json
+exec aw sweep --refresh --json
 json stdout .lanes[0].action keep
 stdout '\(gitlab: change !3 is closed\)'
 # Uncommitted work: kept, though the merge request is open at its head.
@@ -58,7 +58,7 @@ json stdout .lanes[0].result done
 ! exists .worktrees/01
 ! exec git rev-parse --verify --quiet refs/heads/aw/feature-flag
 exec sh -c 'git for-each-ref --format="%(objectname)" refs/aw/archive/feature-flag/ | cmp - "$WORK/head"'
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '"lanes": \[\]'
 
 -- project.json --

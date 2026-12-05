@@ -17,16 +17,16 @@ forge-reply gh '^repos/acceptance/solo/pulls\?state=all&head=acceptance%3Aaw%2Ff
 
 # Open at exactly its head, it is safe on the forge but not merged: reclaimable, never recycled.
 exec sh $WORK/pull.sh open null
-exec aw sweep --json
+exec aw sweep --refresh --json
 json stdout .lanes[0].action reclaim
 stdout 'pushed and in review: solo: change !7 is open at '
 
 exec sh $WORK/pull.sh closed null
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(github: change !7 is closed\)'
 
 exec sh $WORK/pull.sh closed '"2026-11-08T00:00:00Z"'
-exec aw sweep --json
+exec aw sweep --refresh --json
 json stdout .lanes[0].action recycle
 json stdout .lanes[0].repos[0].proof forge
 json stdout .lanes[0].repos[0].forge.iid 7
