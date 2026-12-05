@@ -314,7 +314,7 @@ func decideShell(s Scope, src string, cwd shell.Dir) Decision {
 	var asks []Decision
 	var notes []string
 	rules := []func(Scope, shell.Command) Decision{
-		computedRule, pathsRule, archiveTargetsRule, ownerOnlyRule, gitRule, containerRule, killRule, serverRule, secretRule, muxRule, unattachedRule, publicationRule, teamGuardRule, unpreparedRule,
+		computedRule, pathsRule, archiveTargetsRule, generatedConfigRule, ownerOnlyRule, gitRule, containerRule, killRule, serverRule, secretRule, muxRule, unattachedRule, publicationRule, teamGuardRule, unpreparedRule,
 	}
 	if s.Role == Pair {
 		rules = pairRules
@@ -347,7 +347,7 @@ func decideShell(s Scope, src string, cwd shell.Dir) Decision {
 // only through their safeguards outside a lane, and computedRule only while a rule in force needs
 // to read the command.
 var pairRules = []func(Scope, shell.Command) Decision{
-	computedRule, archiveTargetsRule, housekeepingGrantRule, gitRule, containerRule, killRule, secretRule, publicationRule, teamGuardRule,
+	computedRule, archiveTargetsRule, generatedConfigRule, housekeepingGrantRule, gitRule, containerRule, killRule, secretRule, publicationRule, teamGuardRule,
 }
 
 // fromOutsideLane reports whether a lane session is working from elsewhere in the owner's

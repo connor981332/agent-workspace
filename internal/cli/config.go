@@ -68,7 +68,7 @@ lanes.max or projects.web.runner. The reference is docs/reference/config.md.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error { return cmd.Help() }),
 	}
-	cmd.AddCommand(newConfigGetCmd(), newConfigExplainCmd(), newConfigValidateCmd())
+	cmd.AddCommand(newConfigGetCmd(), newConfigExplainCmd(), newConfigValidateCmd(), newConfigGeneratedCmd())
 	return cmd
 }
 

@@ -11,4 +11,4 @@ exec aw attach 'add feature flag'
 exec sh -c 'echo important > web/.worktrees/01/debug.log'
 exec aw sweep --json
 json stdout .lanes[0].action keep
-stdout 'web: 1 ignored files that are not declared generated \(debug\.log\)'
+stdout 'web: 1 ignored path \(a file\) that is not declared generated \(debug\.log\)'

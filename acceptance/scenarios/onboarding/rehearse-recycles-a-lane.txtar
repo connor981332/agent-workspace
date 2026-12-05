@@ -21,7 +21,7 @@ exec git for-each-ref refs/aw/archive
 # Setup makes a file nothing declares: no lane like this would ever be recycled.
 cp $WORK/undeclared.toml workspace.toml
 ! exec aw rehearse
-stderr 'collision: a lane like rehearse-(first|second) would never be recycled: web: .*ignored files that are not declared generated \(cache.db\)'
+stderr 'collision: a lane like rehearse-(first|second) would never be recycled: web: .*ignored path \(a file\) that is not declared generated \(cache.db\)'
 
 -- hook.sh --
 printf '*.db\n' > web/.gitignore

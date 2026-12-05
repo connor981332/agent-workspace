@@ -676,7 +676,9 @@ func pushedFlag(action string) string {
 
 func short(sha string) string { return sha[:min(len(sha), 12)] }
 
-// cleanStep says how to make a repository clean enough to recycle.
+// cleanStep says how to make a repository clean enough to recycle. For ignored leftovers it names
+// both exits: declaring build output generated (a reviewed change that also covers later lanes),
+// and archiving what is there now, which is reversible and does not wait for that review.
 func cleanStep(r state.LaneRepo, ev evidence.Repo) string {
 	if len(ev.Ignored) == 0 {
 		return fmt.Sprintf("%s: commit or discard the changes in %s", repoLabel(r), r.Path)
@@ -685,16 +687,23 @@ func cleanStep(r state.LaneRepo, ev evidence.Repo) string {
 	if len(shown) > 3 {
 		shown = append(slices.Clone(shown[:3]), "…")
 	}
-	section := "[workspace]"
+	declare := "aw config generated add --workspace"
 	if r.Project != "" {
-		section = fmt.Sprintf("[projects.%s]", r.Project)
+		declare = "aw config generated add " + shell.Quote(r.Project)
+	}
+	if len(ev.Ignored) <= 5 {
+		for _, p := range ev.Ignored {
+			declare += " " + shell.Quote(strings.TrimSuffix(p, "/"))
+		}
+	} else {
+		declare += " <path>…"
 	}
 	it := "it"
 	if len(ev.Ignored) > 1 {
 		it = "them"
 	}
-	return fmt.Sprintf("%s: if builds make %s, add %s to generated under %s in workspace.toml; if not, delete %s from %s",
-		repoLabel(r), strings.Join(shown, ", "), it, section, it, r.Path)
+	return fmt.Sprintf("%s: if builds make %s, declare %s with %s (a reviewed change to workspace.toml); to clear %s now, aw sweep --clean-ignored %d archives %s first",
+		repoLabel(r), strings.Join(shown, ", "), it, declare, it, r.Lane, it)
 }
 
 // forgeProof asks the repository's forge whether exactly this head was merged (lifecycle.md, merge

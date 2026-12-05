@@ -132,7 +132,8 @@ var schema = table("",
 		"forge", str("Where merge requests live: auto (from each remote's host), github, gitlab or none.").
 			oneOf("auto", "github", "gitlab", "none").withDefault("auto"),
 		"generated", strList("Ignored paths (Git pathspecs) in the workspace repository itself that builds create and that do "+
-			"not block recycling a lane, such as *.pyc or tools/cache. Each project declares its own under [projects.<name>]."),
+			"not block recycling a lane, such as *.pyc or tools/cache. Each project declares its own under [projects.<name>]. "+
+			"aw config generated add --workspace <path>… proposes the edit."),
 		"audited_with", str("The aw version that last designed or audited this configuration, such as \"0.2.1\". The workspace-design "+
 			"and workspace-audit skills set it. aw changelog starts from it, and aw doctor notes when it is missing or a minor version behind.").teamOnly().
 			checked(func(v any) (string, string) {
@@ -236,7 +237,7 @@ var schema = table("",
 				"{namespace} are filled in, as in lane_env, so a value such as \"lane-{lane}\" differs per lane.", envRE, envFix, str("")),
 			"generated", strList("Ignored paths (Git pathspecs) that builds create and that do not block recycling a lane, "+
 				"such as node_modules or tmp; a glob such as *.log or **/rspec.xml matches a name at any depth. Other ignored files "+
-				"may be someone's work, so they keep the lane."),
+				"may be someone's work, so they keep the lane. aw config generated add <project> <path>… proposes the edit."),
 			"lane_guards", mapOf("Checks a branch must pass before a lane is created on it (R28). The key names the guard.",
 				nameRE, nameFix, table("",
 					"file", str("A file in the branch, relative to the project."),

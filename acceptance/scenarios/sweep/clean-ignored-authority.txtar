@@ -17,7 +17,7 @@ env CLAUDE_CODE_SESSION_ID=owner
 exec awtest-hook -session owner bash 'aw sweep --clean-ignored 01'
 ! stdout 'permissionDecision'
 exec aw sweep --clean-ignored 01
-stdout '1 files, 4 bytes'
+stdout '1 file, 4 bytes'
 stdout 'Apply: aw sweep --clean-ignored 1 --apply --check [0-9a-f]{32}'
 exec sh $WORK/hook.sh 1
 stdout '"permissionDecision":"ask"'

@@ -8,7 +8,7 @@ exec sh -c 'printf "cypress/\n" >> .gitignore && git add .gitignore && git commi
 exec aw attach 'guarded cleanup'
 exec sh -c 'mkdir -p .worktrees/01/cypress/screenshots; printf keep > .worktrees/01/cypress/screenshots/one'
 exec aw sweep --clean-ignored 01 --project solo --path cypress/screenshots
-stdout '1 ignored paths; 1 files, 4 bytes'
+stdout '1 ignored path; 1 file, 4 bytes'
 exec awtest-hook -session owner session-start ''
 exec aw delegate --scope housekeeping --session claude:owner --ttl 1h
 exec sh -c 'printf "\n[guards.output]\npaths = [\"cypress/**\"]\naction = \"deny\"\nmessage = \"Keep reviewed output\"\n" >> workspace.toml'
