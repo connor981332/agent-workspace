@@ -415,6 +415,21 @@ func (s Scope) housekeepingOffer() string {
 	return "; for repeated housekeeping in this session, the human can grant it once with aw delegate --scope housekeeping --session " + s.Session
 }
 
+// grantOffer names the narrowest standing grant that would cover this owner command, so the human
+// can approve once rather than on every repeat: housekeeping for this session, else maintenance.
+func (s Scope) grantOffer(sub string, rest []shell.Word) string {
+	if s.Role != Unattached {
+		return ""
+	}
+	if words := wordTexts(rest); words != nil && s.Session != "" && HousekeepingOperation(sub, words, s.HousekeepingRetries) {
+		return s.housekeepingOffer()
+	}
+	if delegable(sub, rest) {
+		return "; the human can cover such maintenance for a while with aw delegate"
+	}
+	return ""
+}
+
 // ownerOnlyRule refuses the human's aw commands to agents, wherever they appear: in a pipe, a
 // substitution or a wrapper (R60, R64).
 func ownerOnlyRule(s Scope, c shell.Command) Decision {
@@ -467,7 +482,7 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 		}
 	}
 	if why, ok := ownerOnly[sub]; ok {
-		return ask("owner-only", problem.Errorf("aw %s %s, which only the human does%s", sub, why, where).WithFix("approve it if you asked for this").Protecting("the human's decisions about lanes and branches"))
+		return ask("owner-only", problem.Errorf("aw %s %s, which only the human does%s", sub, why, where).WithFix("approve it if you asked for this"+s.grantOffer(sub, rest)).Protecting("the human's decisions about lanes and branches"))
 	}
 	if sub == "archives" && hasArg(rest, "--files") && hasArg(rest, "--restore") {
 		return ask("owner-only", problem.Errorf("aw archives --files --restore writes archived ignored files back into a lane or a directory, which only the human does%s", where).WithFix("approve it if you asked for this"+s.housekeepingOffer()).Protecting("the human's decisions about lanes and their files"))
@@ -478,9 +493,12 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 	if sub == "archives" && hasArg(rest, "--restore") {
 		return ask("owner-only", problem.Errorf("aw archives --restore makes branches in the owner's repositories, which only the human does%s", where).WithFix("approve it if you asked for this; aw archives, without --restore, lists them").Protecting("the human's decisions about lanes and branches"))
 	}
+	if sub == "sweep" && hasArg(rest, "--refresh") && !hasArg(rest, "--apply") && !hasArg(rest, "--retry") {
+		return ask("owner-only", problem.Errorf("aw sweep --refresh fetches the lanes' bases and asks the forge, which only the human starts%s", where).WithFix("approve it if you asked for this; aw sweep, without it, reports offline from what was last recorded"+s.grantOffer(sub, rest)).Protecting("the human's decisions about network access and lanes"))
+	}
 	if sub == "sweep" && (hasArg(rest, "--apply") || hasArg(rest, "--retry")) {
 		// A maintenance delegation was allowed above; --pushed removes unmerged work, which none covers.
-		return ask("owner-only", problem.Errorf("aw sweep --apply removes lanes, which only the human does%s", where).WithFix("approve it if you asked for this; aw sweep, without --apply, shows what it would do").Protecting("the human's decisions about lanes and branches"))
+		return ask("owner-only", problem.Errorf("aw sweep --apply removes lanes, which only the human does%s", where).WithFix("approve it if you asked for this; aw sweep, without --apply, shows what it would do"+s.grantOffer(sub, rest)).Protecting("the human's decisions about lanes and branches"))
 	}
 	return allow()
 }
@@ -1262,12 +1280,20 @@ func unattachedRule(s Scope, c shell.Command) Decision {
 			switch {
 			case !ok:
 				unclear = true
-			case within(abs, s.Owner):
-				return deny("attach", problem.Errorf("%s changes %s, and this session is not attached to a lane: the owner checkout belongs to the human", what, shell.Quote(t.Text)).WithFix(s.attachHint()).Protecting("the owner checkout, which belongs to the human"))
+			default:
+				if d, in := s.destinationOf(abs); in {
+					return s.unattachedRefusal(what, t.Text, d)
+				}
 			}
 		}
 		if !unclear {
 			return allow()
+		}
+	}
+	if c.Dir.Known {
+		if d, in := s.destinationOf(c.Dir.Physical); in && d.kind == "lane" && d.lane != "" {
+			// It runs in another lane: attach cannot reach that lane, so name what can.
+			return ask("attach", problem.Errorf("%s may change files in lane %s, where it runs, and this session does not hold that lane, so the human decides", what, d.lane).WithFix("approve it if it only reads; otherwise "+s.laneHint(d.lane)).Protecting("lane "+d.lane+"'s work"))
 		}
 	}
 	return ask("attach", problem.Errorf("%s may change files, and this session is not attached to a lane, so the human decides", what).WithFix(fmt.Sprintf("approve it if it only reads; otherwise %s", s.attachHint())).Protecting("the owner checkout, which belongs to the human"))

@@ -47,7 +47,7 @@ func HousekeepingOperation(command string, args []string, retries map[int]string
 		for i := 0; i < len(args); i++ {
 			a := args[i]
 			switch {
-			case a == "--apply" || a == "--apply=true" || a == "--json" || a == "--json=true":
+			case a == "--apply" || a == "--apply=true" || a == "--json" || a == "--json=true" || a == "--refresh" || a == "--refresh=true":
 			case a == "--clean-ignored" || a == "--check" || a == "--project" || a == "--path":
 				i++
 				if i >= len(args) || strings.HasPrefix(args[i], "-") {

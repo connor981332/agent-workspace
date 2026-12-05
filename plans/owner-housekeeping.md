@@ -7,11 +7,11 @@ chosen guards.
 
 ## Status
 
-**State:** PARTIALLY IMPLEMENTED
+**State:** FULLY IMPLEMENTED
 
-**Updated:** 2026-12-04
+**Updated:** 2026-12-05
 
-**Branches / MRs:** Plan PR #171; phase 1: #172 (`feat/housekeeping-phase-1`); phase 2: #173 (`feat/housekeeping-phase-2`); phase 3: `feat/housekeeping-phase-3`.
+**Branches / MRs:** Plan PR #171; phase 1: #172 (`feat/housekeeping-phase-1`); phase 2: #173 (`feat/housekeeping-phase-2`); phase 3: #174 (`feat/housekeeping-phase-3`); phase 4: #175 (`feat/housekeeping-phase-4`).
 
 **Done:** Read issues #164 and #166 in full, including comments; checked #167's merged resolution;
 traced every prompt-producing policy branch; ran seven existing acceptance scenarios and a
@@ -24,24 +24,21 @@ v0.7.0 passes all ten operations (hook p50 5.18 vs 5.17 ms; ref-hook 4.48 vs 4.5
 The final flag-handling commit also passes full acceptance and a relative comparison at scale 0.3
 (hook p50 5.21 vs 5.22 ms; ref-hook 4.77 vs 4.77 ms).
 
-**In progress:** Phase 2 is PR #173 (see Implementation decisions for its review fixes and the
-macOS raw-name test fix). Phase 3 is implemented on `feat/housekeeping-phase-3`, stacked on it:
-`aw config generated add (<project> | --workspace) <path>… [--apply]` drafts a minimal,
-comment-preserving edit validated against the effective configuration with sweep's own matching;
-applying is limited to the human, a pair session (owner checkout) or a lane session (its own copy,
-by recorded identity), with team guards on the destination; housekeeping and unattached sessions
-are refused with the pair/review route. Sweep's next step now names both the declaration command
-and `aw sweep --clean-ignored`, and blockers read "2 ignored paths (directories)". All 406
-acceptance scenarios, the full unit suite, race tests and architecture checks pass. A relative
-bench against v0.7.0 first reported ref-hook 6.04 vs 4.54 ms, on a path phase 3 does not touch;
-an immediate rerun at scale 0.5 passed with ref-hook 5.37 vs 5.38 ms and hook 5.23 vs 5.21 ms, so
-the baseline itself had moved. whoami stays about 18 % above v0.7.0, within its budget.
+Phase 2 (#173) adds byte-preserving, restorable archives of undeclared ignored
+blockers (`aw sweep --clean-ignored`, `aw archives --files --restore`) under per-lane mutation locks,
+with team guards evaluated on every destination. Phase 3 (#174) adds reviewed generated
+declarations (`aw config generated add`). Phase 4 (#175) adds destination-based refusals with exact
+grants, a secret-write fix for unattached sessions, offline sweep reports with recorded forge
+answers and `aw sweep --refresh`, and structured next actions for every kept reason; R64 is amended
+for session-lifetime delegation. Each phase passed the full acceptance suite (407 scenarios at the
+end), the unit suite, race tests, architecture checks, vet, the relative bench against v0.7.0, and
+four-platform CI before merge (phase 4 bench: hook p50 5.27 vs 5.21 ms; ref-hook 4.48 vs 4.51 ms).
 
-**Next step:** Merge #173 when every CI check is green, then open and merge the phase 3 PR the same
-way, then implement phase 4. Afterwards close #164/#166 with PR links and prepare the requested
-v0.8.0 notes. Issue #170 is also open; the owner has been asked whether to fix it in a separate PR
-after the plan or leave release readiness blocked, with no answer yet. No release notes, tags or
-releases have been created.
+**In progress:** Nothing.
+
+**Next step:** None for this plan. Issues #164 and #166 are closed with links to these PRs once
+#175 merges. Issue #170 (aw setup does not rerun prepare) is outside this plan and awaits the
+owner's decision.
 
 ## Owner's decision
 
@@ -436,3 +433,19 @@ do not reopen their placeholder lifecycle design or use `AW_SESSION` impersonati
   secret, a local file, or (for `--workspace`) a project's directory are refused with a fix. The
   target file follows recorded identity, not the agent's directory: a lane session's own lane, a
   pair session's owner checkout. The human chooses by where they run it.
+
+### Phase 4
+
+- **Reports went offline (R2).** Before phase 4, a report-only `aw sweep` asked the forge live.
+  Reports now read `.git/aw/forge-proofs.json`, which `--apply` and `--refresh` write, keyed by lane
+  repository, base and exact head, so a changed head is never proven by an old answer. `--refresh`
+  replaces the old advice to `aw pull`, which changed the owner's checkout; it fetches only each
+  lane's recorded remote-tracking base into that ref.
+- **Secrets are still destinations.** The end-to-end test found that an unattached file-tool write
+  to the owner's configured secret was allowed when the secrets safeguard was off, because the
+  secret branch skipped the unattached check. The destination and team-guard checks now run first.
+- **Actions, not just prose.** `Next` stays for people; `Actions` gives agents the command and the
+  authority it needs (`anyone`, `housekeeping`, `maintenance`, `lane`, `review`, `human`). Nothing
+  is unlocked, marked done or force-removed automatically: unreadable state points at `aw doctor`,
+  and a live session's hold is the human's decision.
+

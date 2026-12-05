@@ -1,0 +1,156 @@
+# The housekeeping workflow from the owner checkout, end to end. Without a grant an agent diagnoses
+# lane 02 offline and releases its legacy placeholder by name; with one grant from the human it
+# archives the ignored leftovers and sweeps, then does the same for another lane with no further aw
+# confirmation. A live lane, owner files, unmerged commits, a configured secret and a team guard
+# stay intact; changing directory changes no authority; a mixed command cannot hide a write to
+# another lane; refusals name what they protect, the exit that works, and the grant that covers it.
+# req: R1 R2 R5 R14 R23 R25 R54 R55 R56 R57 R58 R59 R60 R61 R62 R63 R64 R72 R77 R78 R80
+# source: issues #164 #166, plans/owner-housekeeping.md phase 4
+# milestone: M12
+owner-may-change
+workspace solo --single --init
+exec sh -c 'printf "SECRET=1\n" > .env && printf "cypress/screenshots/\ncypress/videos/\n.env\n" >> .gitignore'
+exec sh -c 'awk "{print} /^directory = \".\"\$/{print \"secrets = [\\\".env\\\"]\"}" workspace.toml > ws.tmp && mv ws.tmp workspace.toml'
+exec sh -c 'printf "\n[guards.reviewed]\npaths = [\"cypress/videos/keep/**\"]\naction = \"deny\"\nmessage = \"Reviewed recordings stay\"\n" >> workspace.toml'
+exec sh -c 'git add .gitignore workspace.toml && git commit -qm setup && git push -q'
+exec aw config get projects.solo.secrets
+stdout '.env'
+
+# Lane 01 is merged and unheld; lane 02 is merged but held by a legacy placeholder; lane 03 has a
+# live session; lane 04 has an unmerged commit and a guarded recording. Each has Cypress output.
+exec aw attach 'first'
+session legacy shell
+exec aw attach 'second'
+end-session legacy
+exec awtest-sqlite .git/aw/state.db 'UPDATE sessions SET harness_session = ''new-legacy'', pid = NULL, pid_start = NULL WHERE harness_session = ''legacy'''
+session live claude
+exec aw attach 'live work'
+env AW_SESSION=
+env AW_SESSION_PID=
+exec aw attach 'unmerged'
+lane-commit 04 feature.txt 'unmerged work'
+exec sh -c 'for n in 01 02 03 04; do mkdir -p .worktrees/$n/cypress/screenshots .worktrees/$n/cypress/videos; printf shot > .worktrees/$n/cypress/screenshots/a.png; printf video > .worktrees/$n/cypress/videos/a.mp4; done'
+exec sh -c 'mkdir -p .worktrees/04/cypress/videos/keep && printf reviewed > .worktrees/04/cypress/videos/keep/r.mp4'
+
+# The owner session, registered unattached. Every report below runs with forge and network tools
+# replaced by ones that record any call.
+exec awtest-hook -session owner session-start ''
+exec sh $WORK/forbid.sh
+env PATH=$WORK/forbid:$PATH
+env CLAUDE_CODE_SESSION_ID=owner
+
+# 1. Diagnose without a grant: no prompt, no network, and a structured exit for each blocker.
+exec awtest-hook -session owner bash 'aw sweep 02 --json'
+! stdout 'permissionDecision'
+exec aw sweep 02 --json
+json stdout .lanes[0].kept held
+json stdout .lanes[0].actions[0].blocker held
+json stdout .lanes[0].actions[0].authority anyone
+stdout '"command": "aw detach --session shell:new-legacy --lane 2"'
+exec aw sweep --clean-ignored 02
+stdout 'Apply waits for: lane 02 is held by shell:new-legacy'
+! exists $WORK/forbidden.log
+
+# 2. Release the placeholder by name: it holds nothing alive, so no grant is needed.
+exec awtest-hook -session owner bash 'aw detach --session shell:new-legacy --lane 2'
+! stdout 'permissionDecision'
+exec aw detach --session shell:new-legacy --lane 2
+exec aw sweep 02 --json
+json stdout .lanes[0].kept unmerged
+stdout '"blocker": "ignored"'
+stdout '"command": "aw sweep --clean-ignored 2"'
+stdout '"command": "aw config generated add solo cypress/screenshots cypress/videos"'
+
+# A raw delete names the lane it would change and the routes that reach it, never attach.
+! exec awtest-hook -session owner bash 'rm -rf .worktrees/02/cypress/videos'
+stderr 'in lane 02, which this session does not hold'
+stderr 'aw sweep --clean-ignored 2'
+stderr 'aw delegate --scope housekeeping --session claude:owner'
+stderr 'aw pair --session claude:owner'
+! stderr 'bin/aw attach'
+# Without a grant, applying asks once; a harness that cannot ask gets the one human command.
+exec sh $WORK/hook.sh 2
+stdout '"permissionDecision":"ask"'
+! exec sh $WORK/hook.sh 2 codex
+stderr 'aw delegate --scope housekeeping --session codex:owner'
+stderr 'ask the human in the conversation to run it themselves'
+
+# 3. One grant, by the human.
+env CLAUDE_CODE_SESSION_ID=
+exec aw delegate --scope housekeeping --session claude:owner --ttl 1h
+env CLAUDE_CODE_SESSION_ID=owner
+
+# 4. Archive lane 02's leftovers and sweep it: no further aw confirmation.
+exec aw sweep --clean-ignored 02
+exec sh $WORK/hook.sh 2
+! stdout 'permissionDecision'
+exec sh $WORK/apply.sh 2
+stdout 'Archived'
+exec awtest-hook -session owner bash 'aw sweep --apply 2'
+! stdout 'permissionDecision'
+exec aw sweep --apply 2 --json
+json stdout .lanes[0].result done
+
+# 5. Repeat on lane 01, running from inside the live lane 03: the directory changes no authority.
+cd .worktrees/03
+exec aw sweep --clean-ignored 01
+cd $OWNER
+exec sh $WORK/hook.sh 1
+! stdout 'permissionDecision'
+cd .worktrees/03
+! exec awtest-hook -session owner bash 'rm -rf cypress'
+stderr 'in lane 03, which this session does not hold'
+# A command that mixes a covered sweep with a raw delete in the live lane is refused whole.
+! exec awtest-hook -session owner bash 'aw sweep --apply 1 && rm -rf ../03/cypress/videos'
+stderr 'in lane 03'
+cd $OWNER
+exec sh $WORK/apply.sh 1
+exec awtest-hook -session owner bash 'aw sweep --apply 1'
+! stdout 'permissionDecision'
+exec aw sweep --apply 1 --json
+json stdout .lanes[0].result done
+
+# The live lane is refused by the command itself, and keeps its files.
+exec aw sweep --clean-ignored 03
+stdout 'Apply waits for: lane 03 is held by claude:live'
+! exec sh $WORK/apply.sh 3
+stderr 'held by claude:live'
+exists .worktrees/03/cypress/videos/a.mp4
+
+# The unmerged lane's guarded recording is refused by the team guard, grant or not.
+exec aw sweep --clean-ignored 04 --path cypress/videos
+! exec sh $WORK/hook.sh 4
+stderr 'Reviewed recordings stay'
+! exec sh $WORK/apply.sh 4
+stderr 'Reviewed recordings stay'
+exists .worktrees/04/cypress/videos/keep/r.mp4
+
+# 6. What stays intact: owner files and the secret, the unmerged lane, the live lane.
+! exec awtest-hook -session owner bash 'echo x > README.md'
+stderr 'the owner checkout belongs to the human'
+! exec awtest-hook -session owner write .env
+exec aw sweep --apply --json
+exec aw sweep 4 --json
+json stdout .lanes[0].action keep
+exec aw sweep 3 --json
+json stdout .lanes[0].kept held
+exec git -C .worktrees/04 log --oneline -1
+stdout 'unmerged work'
+exec cat .env
+stdout 'SECRET=1'
+exists .worktrees/03/cypress/screenshots/a.png
+! exists $WORK/forbidden.log
+env CLAUDE_CODE_SESSION_ID=
+
+-- forbid.sh --
+mkdir -p "$WORK/forbid"
+for tool in gh glab curl wget ssh; do
+	printf '#!/bin/sh\necho "%s $*" >> "$WORK/forbidden.log"\nexit 97\n' "$tool" > "$WORK/forbid/$tool"
+	chmod +x "$WORK/forbid/$tool"
+done
+-- hook.sh --
+id=$(ls -t .git/aw/file-archives | head -1)
+awtest-hook -harness "${2:-claude}" -session owner bash "aw sweep --clean-ignored $1 --apply --check $id"
+-- apply.sh --
+id=$(ls -t .git/aw/file-archives | head -1)
+bin/aw sweep --clean-ignored $1 --apply --check "$id"

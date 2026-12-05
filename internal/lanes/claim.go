@@ -43,6 +43,9 @@ type Manager struct {
 	forges        map[string]*forge.Client // by host, for one sweep
 	forgeDeadline time.Time
 	unrecognized  []string // hosts forge = "auto" did not recognize, in one sweep
+	forgeLive     bool     // this sweep may ask the forge: --apply or --refresh, never a report (R2)
+	forgeCache    map[string]forgeAnswer
+	now           time.Time
 
 	archiveRename func(string, string) error                                    // fault-injectable transfer; nil uses os.Rename
 	archiveCopy   func(context.Context, string, string, []state.FileNode) error // nil uses durable copy

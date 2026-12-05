@@ -15,22 +15,22 @@ stubs gh
 forge-reply gh '^repos/acceptance/solo/pulls\?' $WORK/pulls.json
 
 exec sh $WORK/pulls.sh moved
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(github: source head mismatch\)'
 exec sh $WORK/pulls.sh fork
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(github: source head mismatch\)'
 exec sh $WORK/pulls.sh deleted
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(github: source head mismatch\)'
 exec sh $WORK/pulls.sh otherbase
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(github: confirmed absent\)'
 exec sh $WORK/pulls.sh none
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(github: confirmed absent\)'
 exec sh $WORK/pulls.sh two
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(github: ambiguous\)'
 exec aw sweep --apply --json
 json stdout .lanes[0].action keep

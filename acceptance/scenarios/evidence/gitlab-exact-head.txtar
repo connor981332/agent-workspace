@@ -14,24 +14,24 @@ git-squash . aw/feature-flag
 git-revert .
 stubs glab
 
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(gitlab: unknown \(GitLab unavailable\)\)'
 
 forge-reply glab '^projects/acceptance%2Fsolo/merge_requests\?' $WORK/mrs.json
 forge-reply glab '^projects/acceptance%2Fsolo/merge_requests/3$' $WORK/mr3.json
 forge-reply glab '^projects/acceptance%2Fsolo$' $WORK/project.json
 exec sh $WORK/mr.sh exact
-exec aw sweep --json
+exec aw sweep --refresh --json
 json stdout .lanes[0].action recycle
 json stdout .lanes[0].repos[0].proof forge
 exec sh $WORK/mr.sh head
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(gitlab: source head mismatch\)'
 exec sh $WORK/mr.sh target
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(gitlab: confirmed absent\)'
 exec sh $WORK/mr.sh source
-exec aw sweep --json
+exec aw sweep --refresh --json
 stdout '\(gitlab: source head mismatch\)'
 
 -- project.json --

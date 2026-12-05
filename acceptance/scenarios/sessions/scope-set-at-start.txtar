@@ -12,7 +12,10 @@ exec aw attach 'add feature flag'
 exec awtest-hook -session owner-1 session-start -
 cd .worktrees/01
 ! exec awtest-hook -session owner-1 write web/new.txt
-stderr 'bin/aw attach'
+# changed: the refusal names the lane it would change, and the exits that reach it; attach cannot.
+stderr 'in lane 01, which this session does not hold'
+stderr 'aw pair --session claude:owner-1'
+! stderr 'bin/aw attach'
 
 # Started in the lane: the lane's, wherever it goes.
 exec awtest-hook -session lane-1 session-start -

@@ -546,6 +546,7 @@ func (r *rehearsal) recycle(ctx context.Context, ws *workspace.Workspace, l lane
 	var rep struct {
 		Lanes []struct {
 			Action, Reason, Result, Error string
+			Actions                       []lanes.NextAction
 		} `json:"lanes"`
 	}
 	if jerr := json.Unmarshal([]byte(text), &rep); jerr != nil || len(rep.Lanes) != 1 {
@@ -557,7 +558,13 @@ func (r *rehearsal) recycle(ctx context.Context, ws *workspace.Workspace, l lane
 	d := rep.Lanes[0]
 	switch {
 	case d.Action != lanes.ActionRecycle && d.Action != lanes.ActionDestroy:
-		r.collide("a lane like %s would never be recycled: %s", l.name, d.Reason)
+		fix := ""
+		for _, a := range d.Actions {
+			if a.Blocker == "ignored" && a.Authority == lanes.AuthReview {
+				fix = "; declare its build output with " + a.Command + ", reviewed like any team configuration"
+			}
+		}
+		r.collide("a lane like %s would never be recycled: %s%s", l.name, d.Reason, fix)
 		return l, nil
 	case d.Result != "done":
 		r.collide("recycling lane %s failed: %s", l.name, d.Error)

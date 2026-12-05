@@ -31,7 +31,7 @@ func laneArg(m *lanes.Manager, args []string) (state.Lane, error) {
 }
 
 func newSweepCmd() *cobra.Command {
-	var apply, asJSON, pushed bool
+	var apply, asJSON, pushed, refresh bool
 	var cleanIgnored, check, project string
 	var paths []string
 	var retry int
@@ -65,7 +65,7 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 			defer w.Close()
 			m := w.Lanes()
 			if cleanIgnored != "" || check != "" || project != "" || len(paths) > 0 {
-				if cleanIgnored == "" || len(args) > 0 || pushed || retry > 0 {
+				if cleanIgnored == "" || len(args) > 0 || pushed || retry > 0 || refresh {
 					return &usageError{fmt.Errorf("--clean-ignored requires one named lane and cannot be combined with ordinary sweep flags")}
 				}
 				if apply != (check != "") {
@@ -90,7 +90,7 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 			// What --apply does, lane by lane, and a check or step that is slow, go to stderr as
 			// they happen, as aw discard's do: a long sweep never looks like a hang (#125).
 			app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: ")
-			rep, err := m.Sweep(cmd.Context(), lanes.SweepOptions{Apply: apply, Caller: m.CallerLane(), Retry: retry, Only: only, Pushed: pushed, SkipArchivePruning: housekeepingHere("sweep", os.Args[2:])})
+			rep, err := m.Sweep(cmd.Context(), lanes.SweepOptions{Apply: apply, Refresh: refresh, Caller: m.CallerLane(), Retry: retry, Only: only, Pushed: pushed, SkipArchivePruning: housekeepingHere("sweep", os.Args[2:])})
 			if err != nil {
 				return err
 			}
@@ -154,11 +154,37 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 						}
 					}
 				}
+				// What waits on the person comes last, so it is what they read first when it ends.
+				var needs []string
+				for _, d := range rep.Lanes {
+					if d.Result != "" {
+						continue
+					}
+					for _, a := range d.Actions {
+						if a.Authority != lanes.AuthHuman && a.Authority != lanes.AuthReview {
+							continue
+						}
+						step := a.Command
+						if step == "" {
+							step = "your decision: it protects " + a.Protects
+						}
+						needs = append(needs, fmt.Sprintf("%s: %s", a.Target, step))
+					}
+				}
+				if len(needs) > 0 {
+					out.Println("\nNeeds you (or a reviewed change):")
+					for _, n := range slices.Compact(needs) {
+						out.Printf("   %s\n", ui.Clean(n))
+					}
+				}
 				if rep.ArchivePruningSkipped {
 					out.Println("Tip archives retained: housekeeping does not cover permanent archive pruning.")
 				}
 				if n := len(rep.PrunedArchives); n > 0 {
 					out.Printf("Removed %d archived tip%s older than [lanes] archive_retention.\n", n, ui.Plural(n))
+				}
+				for _, f := range rep.FetchProblems {
+					out.Printf("Not refreshed: %s; that base's proof is as old as before.\n", ui.Clean(f))
 				}
 				if len(rep.UnrecognizedForges) > 0 {
 					out.Printf("\nforge = \"auto\" recognizes no forge at %s, so a squash-merged lane there cannot be proven merged → set [workspace] forge = \"gitlab\" or \"github\" in workspace.toml\n", ui.Clean(strings.Join(rep.UnrecognizedForges, ", ")))
@@ -211,6 +237,7 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 	cmd.Flags().StringVar(&check, "check", "", "apply this preview manifest, with --clean-ignored and --apply")
 	cmd.Flags().StringVar(&project, "project", "", "select one recorded project for ignored cleanup")
 	cmd.Flags().StringArrayVar(&paths, "path", nil, "select a literal ignored blocker; repeat for several")
+	cmd.Flags().BoolVar(&refresh, "refresh", false, "fetch the lanes' bases and ask the forge, recording its answers; a report alone stays offline")
 	cmd.Flags().BoolVar(&apply, "apply", false, "recycle and remove the lanes the preview lists")
 	cmd.Flags().IntVar(&retry, "retry", 0, "retry the cleanup that failed with this journal id")
 	cmd.Flags().BoolVar(&pushed, "pushed", false, "also remove the lanes whose work is in an open merge request at exactly their head, archiving their branches first")
