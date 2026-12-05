@@ -1,0 +1,46 @@
+# --eject keeps a hand-edited skill and stops aw managing it: later upgrades and aw setup leave it
+# alone and do not report it again. --take hands it back to aw.
+# req: R18
+# source: skill eject never stuck, found reviewing compose.ApplySkills
+# milestone: M12
+
+owner-may-change
+workspace solo --single --init
+exec aw setup
+exec sh -c 'echo "# my note" >> .claude/skills/aw-workspace-audit/SKILL.md'
+env AW_MIRROR=$AW_NEW_MIRROR
+! exec aw upgrade --to $AW_NEW_VERSION
+stderr '.claude/skills/aw-workspace-audit/SKILL.md was edited by hand'
+
+exec aw upgrade --to $AW_NEW_VERSION --eject .claude/skills/aw-workspace-audit/SKILL.md
+stdout '.claude/skills/aw-workspace-audit/SKILL.md is yours now'
+stdout 'Next: commit this'
+! stderr 'edited by hand'
+grep '# my note' .claude/skills/aw-workspace-audit/SKILL.md
+
+# It stays ejected: neither a later upgrade nor aw setup reports it or takes it back.
+exec aw upgrade --to $AW_NEW_VERSION
+stdout 'Next: commit this'
+! stderr 'edited by hand'
+exec aw setup
+! stderr 'edited by hand'
+grep '# my note' .claude/skills/aw-workspace-audit/SKILL.md
+
+# The same skill for another harness is still aw's.
+exec sh -c 'echo "# other" >> .agents/skills/aw-workspace-audit/SKILL.md'
+exec aw setup
+stderr '.agents/skills/aw-workspace-audit/SKILL.md was edited by hand'
+
+# An unedited skill ejected stays ejected too, rather than being recorded again.
+exec aw upgrade --to $AW_NEW_VERSION --eject .claude/skills/aw-readiness-audit/SKILL.md --take .agents/skills/aw-workspace-audit/SKILL.md
+stdout 'Next: commit this'
+exec sh -c 'echo "# later" >> .claude/skills/aw-readiness-audit/SKILL.md'
+exec aw upgrade --to $AW_NEW_VERSION
+! stderr 'edited by hand'
+
+# --take hands an ejected skill back to aw.
+exec aw upgrade --to $AW_NEW_VERSION --take .claude/skills/aw-workspace-audit/SKILL.md
+! grep '# my note' .claude/skills/aw-workspace-audit/SKILL.md
+exec sh -c 'echo "# again" >> .claude/skills/aw-workspace-audit/SKILL.md'
+exec aw setup
+stderr '.claude/skills/aw-workspace-audit/SKILL.md was edited by hand'
