@@ -78,6 +78,14 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 	}
 	t.Mark("payload")
 
+	if p.Event == SessionEnd && p.Session != "" {
+		if ws, e := workspace.Find(p.Cwd); e == nil {
+			if dir, e := ws.StateDir(); e == nil {
+				_ = state.EndHousekeeping(dir, p.Harness, p.Session)
+			}
+		}
+		return Allow
+	}
 	if p.Event == UserPrompt {
 		capturePurpose(p) // advice for the dashboard: whatever happens here, the prompt goes through
 		return Allow
@@ -99,6 +107,26 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 	scope.AskSupported = a.ask
 	d := policy.Decide(*scope, p.Call)
 	t.Mark("decide")
+	if d.Verdict == policy.Ask && a.ask && d.Rule == "owner-only" && p.Session != "" {
+		if parsed, err := shell.Parse(p.Call.Command, shell.Dir{Logical: p.Cwd, Physical: shell.Resolve(p.Cwd), Known: true}, nil); err == nil {
+			for _, c := range parsed.Commands {
+				if c.Name() != "aw" && c.Name() != "bin/aw" {
+					continue
+				}
+				words := []string{}
+				for _, w := range c.Args[1:] {
+					if !w.Known {
+						words = nil
+						break
+					}
+					words = append(words, w.Text)
+				}
+				if len(words) > 0 && words[0] == "delegate" {
+					_ = state.RecordGrantOffer(notes.stateDir, p.Harness+":"+p.Session, words[1:])
+				}
+			}
+		}
+	}
 	code := a.reply(p, d, stdout, stderr)
 	// A question for the human shows as waiting on you until the session's next call (best effort).
 	switch {
@@ -255,6 +283,23 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 			return nil, pendingNotes{}, err
 		}
 		own.session, own.waiting = at.id, at.waiting
+		grant, active := sessions.CurrentGrant(s.DB(), ws.Owner, at.rec)
+		scope.Housekeeping = active
+		if active {
+			scope.HousekeepingExpires = "session end or process death"
+			if grant.Expires != nil {
+				scope.HousekeepingExpires = grant.Expires.Format(time.RFC3339)
+			}
+		}
+		scope.HousekeepingRetries = map[int]string{}
+		if scope.Housekeeping && strings.Contains(p.Call.Command, "--retry") {
+			entries, e := state.OpenJournal(s.DB())
+			if e == nil {
+				for _, entry := range entries {
+					scope.HousekeepingRetries[entry.ID] = entry.Kind
+				}
+			}
+		}
 		if ws.LaneRoot == "" && state.DelegationActive(s.DB()) {
 			scope.Delegated, scope.DelegatedCommands = true, cfg.Delegation.Maintenance
 		}
@@ -280,7 +325,7 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 			if record {
 				recordStart(stateDir, p, state.Session{Home: state.HomeUnattached})
 			}
-			return scope, pendingNotes{}, nil
+			return scope, own, nil
 		}
 		if n, err = strconv.Atoi(filepath.Base(ws.LaneRoot)); err != nil || s == nil {
 			return nil, pendingNotes{}, fmt.Errorf("%s is a lane root with no record in the state → run aw doctor", ws.LaneRoot)
@@ -307,6 +352,7 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 	scope.LaneDirs = []string{shell.Resolve(root), shell.Resolve(filepath.Join(stateDir, "lanes", dirName))}
 	// A lane's own work: a delegation is the owner checkout's.
 	scope.Delegated, scope.DelegatedCommands = false, nil
+	scope.Housekeeping = false
 	for _, r := range repos {
 		dir := shell.Resolve(r.Path)
 		scope.LaneDirs = append(scope.LaneDirs, dir)
@@ -387,6 +433,7 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 // has since moved on, or been recycled or destroyed (architecture.md, step 2: a stale session cannot
 // act on it). previous is the purpose of a lane it released, which it may attach to again.
 type attached struct {
+	rec      state.Session
 	lane     int
 	pair     bool
 	stale    bool
@@ -441,7 +488,7 @@ func attachment(s *state.Store, stateDir string, p Payload) (attached, error) {
 	if err != nil {
 		return attached{}, err
 	}
-	current := attached{known: true, pair: rec.Pair, id: rec.ID, waiting: rec.Waiting}
+	current := attached{rec: rec, known: true, pair: rec.Pair, id: rec.ID, waiting: rec.Waiting}
 	if !rec.Pair && (rec.Lane > 0 || rec.LaneGeneration > 0) {
 		// A lane, or one recycled or destroyed since (its number is cleared, its generation kept).
 		l, err := state.LaneByNumber(s.DB(), rec.Lane)
@@ -570,6 +617,9 @@ func startContext(s policy.Scope) string {
 	}
 	if s.Delegated {
 		extra = "\n\nThe human has delegated routine maintenance to sessions in this checkout, for a limited time: aw setup, park, unpark, sweep --apply and containers up. Run bin/aw delegate --status to see until when."
+	}
+	if s.Housekeeping {
+		extra += "\n\nThis session has housekeeping authority until " + s.HousekeepingExpires + ": ordinary proof-based sweep (without tip-archive pruning), park and unpark. It does not authorize product edits, raw deletion, --pushed, force or granting authority. Run aw delegate --scope housekeeping --status --json for expiry; --revoke ends it."
 	}
 	return startText(s) + extra
 }

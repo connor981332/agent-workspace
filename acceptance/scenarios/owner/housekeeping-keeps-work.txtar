@@ -1,0 +1,36 @@
+# A housekeeping grant supplies authority, never merge proof or a release of another session.
+# req: R23 R25 R64 R77 R80
+# source: plans/owner-housekeeping.md phase 1
+# milestone: M9
+workspace solo --single --init
+owner-may-change
+exec aw setup --harness claude
+session worker claude
+exec aw attach 'held work'
+env AW_SESSION=
+env AW_SESSION_PID=
+exec awtest-hook -session owner session-start ''
+exec aw delegate --scope housekeeping --session claude:owner --ttl 1h
+env CLAUDE_CODE_SESSION_ID=owner
+exec aw sweep --apply --json
+json stdout .lanes[0].action keep
+json stdout .lanes[0].kept held
+# Retry classification is the journal operation, not a promise in the flags.
+exec awtest-sqlite .git/aw/state.db 'INSERT INTO journal(kind,lane,step,status,started) VALUES(''recycle'',1,''start'',''failed'',''2026-12-04T00:00:00Z'')' 'INSERT INTO journal(kind,lane,step,status,started) VALUES(''discard'',1,''start'',''failed'',''2026-12-04T00:00:00Z'')'
+exec awtest-hook -session owner bash 'aw sweep --apply --retry=1'
+! stdout .
+exec awtest-hook -session owner bash 'aw sweep --apply --retry=2'
+stdout '"permissionDecision":"ask"'
+# Neither an unknown option nor a compound foreign write can borrow the grant.
+exec awtest-hook -session owner bash 'aw sweep --apply --force'
+stdout '"permissionDecision":"ask"'
+! exec awtest-hook -session owner bash 'aw sweep --apply; rm .worktrees/01/README.md'
+# A lane's identity cannot receive housekeeping, including after cd to the owner checkout.
+! exec aw delegate --scope housekeeping --session claude:worker --ttl 1h
+stderr 'existing running owner session'
+env CLAUDE_CODE_SESSION_ID=
+end-session worker
+# Expired records do not authorize another command.
+exec awtest-sqlite .git/aw/state.db 'UPDATE meta SET value=json_set(value,''$.expires'',''2020-01-01T00:00:00Z'') WHERE key LIKE ''housekeeping:%'''
+exec awtest-hook -session owner bash 'aw sweep --apply'
+stdout '"permissionDecision":"ask"'

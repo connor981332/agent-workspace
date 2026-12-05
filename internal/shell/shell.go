@@ -26,6 +26,7 @@ type Word struct {
 // A command is one simple command as the shell would run it, after unwrapping wrappers such as
 // env, sudo, xargs and bash -c.
 type Command struct {
+	Wrapped bool // a known wrapper whose effects are represented by its parsed inner command
 	Args    []Word
 	Assigns []Word // NAME=value prefixes, as "NAME=value"
 	Redirs  []Redirect
@@ -642,6 +643,7 @@ func forgetArithm(w *walker, n syntax.Node) {
 
 // record appends a command, or its unwrapped form, and applies a cd to d.
 func (w *walker) record(cmd Command, d *Dir) error {
+	index := len(w.p.Commands)
 	w.p.Commands = append(w.p.Commands, cmd)
 	if len(cmd.Args) == 0 {
 		return nil
@@ -681,6 +683,7 @@ func (w *walker) record(cmd Command, d *Dir) error {
 				if i+1 >= len(args) || !args[i+1].Known {
 					return fmt.Errorf("%s -c runs a script aw cannot read", name)
 				}
+				w.p.Commands[index].Wrapped = true
 				sub := *d
 				return w.p.parseInto(args[i+1].Text, sub, w.env, w.depth+1, cmd.Nested, nil)
 			}
@@ -693,10 +696,12 @@ func (w *walker) record(cmd Command, d *Dir) error {
 			}
 			parts = append(parts, a.Text)
 		}
+		w.p.Commands[index].Wrapped = true
 		return w.p.parseInto(strings.Join(parts, " "), *d, w.env, w.depth+1, cmd.Nested, w.sc)
 	}
 	if inner, ok := unwrap(name, args); ok {
-		next := Command{Args: inner, Dir: cmd.Dir, Nested: cmd.Nested}
+		w.p.Commands[index].Wrapped = true
+		next := Command{Args: inner, Redirs: cmd.Redirs, Dir: cmd.Dir, Nested: cmd.Nested}
 		if name == "env" {
 			for len(next.Args) > 0 && next.Args[0].Known && strings.Contains(next.Args[0].Text, "=") && !strings.HasPrefix(next.Args[0].Text, "-") {
 				next.Assigns = append(next.Assigns, next.Args[0])

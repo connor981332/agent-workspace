@@ -7,21 +7,24 @@ chosen guards.
 
 ## Status
 
-**State:** PLANNED
+**State:** PARTIALLY IMPLEMENTED
 
 **Updated:** 2026-12-04
 
-**Branches / MRs:** `docs/owner-housekeeping`; audited local HEAD `36d41c4` (the merged #167 fix).
+**Branches / MRs:** Plan PR #171; phase 1: `feat/housekeeping-phase-1` (isolated worktree).
 
 **Done:** Read issues #164 and #166 in full, including comments; checked #167's merged resolution;
 traced every prompt-producing policy branch; ran seven existing acceptance scenarios and a
 temporary reproduction of #166. The owner approved the design and phased acceptance criteria
-on 2026-12-04.
+on 2026-12-04. Phase 1 implements session/process-bound housekeeping, bounded fallback grants, exact
+hook approval offers, self-revocation/status recovery, shared retry classification, retained tip
+archives, accurate pair help and authority context. All 402 acceptance scenarios, the full unit
+suite, architecture checks, targeted race tests and vet pass. Full-sample relative bench against
+v0.7.0 passes all ten operations (hook p50 5.18 vs 5.17 ms; ref-hook 4.48 vs 4.50 ms).
 
-**In progress:** Nothing; all four implementation phases are future work.
+**In progress:** Phase 1 final relative comparison and PR CI; implementation is complete.
 
-**Next step:** Implement phase 1 in a later work session. This design session commits and merges
-only this plan and its required README index row, then stops.
+**Next step:** Merge phase 1 when CI is green, then implement phase 2.
 
 ## Owner's decision
 
@@ -367,3 +370,10 @@ Close them only after implementation and verification, explaining #164's chosen 
 hook removal. [#167](https://github.com/connor981332/agent-workspace/issues/167) and
 [#169](https://github.com/connor981332/agent-workspace/pull/169) are the completed foundation;
 do not reopen their placeholder lifecycle design or use `AW_SESSION` impersonation for recovery.
+
+## Implementation decisions
+
+- Phase 1: installed hook files do not prove approval of a new housekeeping grant. An Ask-capable
+  hook records a short-lived offer bound to the exact grant arguments and requesting session. The
+  command consumes it on execution (the cooperative harness executes after human approval). A
+  missing offer refuses with the human command; no natural-language authorization is inferred.

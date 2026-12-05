@@ -91,8 +91,11 @@ type Scope struct {
 	PublishedBranches []string
 	// Delegated is whether a maintenance delegation applies to this owner-checkout session, and
 	// DelegatedCommands the team's commands it covers (R64).
-	Delegated         bool
-	DelegatedCommands []string
+	Housekeeping        bool
+	HousekeepingExpires string
+	HousekeepingRetries map[int]string
+	Delegated           bool
+	DelegatedCommands   []string
 	// Safeguards are the optional rule groups the team turned on. Without them aw regulates only what
 	// aw creates: lanes, seats, the owner checkout's lazy claiming and its own state.
 	Safeguards []string
@@ -343,7 +346,7 @@ func decideShell(s Scope, src string, cwd shell.Dir) Decision {
 // only through their safeguards outside a lane, and computedRule only while a rule in force needs
 // to read the command.
 var pairRules = []func(Scope, shell.Command) Decision{
-	computedRule, gitRule, containerRule, killRule, secretRule, publicationRule, teamGuardRule,
+	computedRule, housekeepingGrantRule, gitRule, containerRule, killRule, secretRule, publicationRule, teamGuardRule,
 }
 
 // fromOutsideLane reports whether a lane session is working from elsewhere in the owner's
