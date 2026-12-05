@@ -1,0 +1,44 @@
+# Team path guards see resolved internal cleanup paths, even with housekeeping or pair authority.
+# req: R54 R55 R56 R59 R64 R72
+# source: plans/owner-housekeeping.md phase 2
+# milestone: M9
+workspace solo --single --init
+owner-may-change
+exec sh -c 'printf "cypress/\n" >> .gitignore && git add .gitignore && git commit -qm ignore && git push -q'
+exec aw attach 'guarded cleanup'
+exec sh -c 'mkdir -p .worktrees/01/cypress/screenshots; printf keep > .worktrees/01/cypress/screenshots/one'
+exec aw sweep --clean-ignored 01 --project solo --path cypress/screenshots
+stdout '1 ignored paths; 1 files, 4 bytes'
+exec awtest-hook -session owner session-start ''
+exec aw delegate --scope housekeeping --session claude:owner --ttl 1h
+exec sh -c 'printf "\n[guards.output]\npaths = [\"cypress/**\"]\naction = \"deny\"\nmessage = \"Keep reviewed output\"\n" >> workspace.toml'
+env CLAUDE_CODE_SESSION_ID=owner
+! exec sh $WORK/hook.sh
+stderr 'Keep reviewed output'
+! exec sh $WORK/apply.sh
+stderr 'Keep reviewed output'
+exists .worktrees/01/cypress/screenshots/one
+# An ask is still a separate team decision. No approved offer means command-side refusal.
+exec sh -c 'sed "s/action = \"deny\"/action = \"ask\"/" workspace.toml > "$WORK/ask.toml"'
+cp $WORK/ask.toml workspace.toml
+! exec sh $WORK/apply.sh
+stderr 'Keep reviewed output'
+exec sh $WORK/hook.sh
+stdout '"permissionDecision":"ask"'
+exec sh $WORK/apply.sh
+stdout 'Archived'
+! exists .worktrees/01/cypress/screenshots
+# File archives remain and restoration is subject to the same path guard.
+! exec sh $WORK/restore.sh
+stderr 'Keep reviewed output'
+env CLAUDE_CODE_SESSION_ID=
+
+-- hook.sh --
+for d in .git/aw/file-archives/*; do id=${d##*/}; done
+awtest-hook -session owner bash "aw sweep --clean-ignored=01 --apply=true --check=$id"
+-- apply.sh --
+for d in .git/aw/file-archives/*; do id=${d##*/}; done
+bin/aw sweep --clean-ignored=01 --apply=true --check="$id"
+-- restore.sh --
+for d in .git/aw/file-archives/*; do id=${d##*/}; done
+bin/aw archives --files --restore "$id"

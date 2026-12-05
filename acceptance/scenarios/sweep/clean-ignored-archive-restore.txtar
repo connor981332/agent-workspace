@@ -1,0 +1,61 @@
+# Ignored Cypress output is preserved before cleanup; housekeeping is reusable, and bytes survive recycling.
+# req: R23 R25 R54 R55 R56 R57 R58 R59 R64 R67 R68 R72
+# source: issues #164 #166, plans/owner-housekeeping.md phase 2
+# milestone: M9
+workspace solo --single --init
+exec sh -c 'printf "cypress/screenshots/\ncypress/videos/\n" >> .gitignore && git add .gitignore && git commit -qm ignore && git push -q'
+owner-snapshot
+exec sh -c 'printf alpha > "$WORK/alpha"; printf gamma > "$WORK/gamma"'
+exec aw attach 'Cypress leftovers'
+exec sh -c 'mkdir -p .worktrees/01/cypress/screenshots .worktrees/01/cypress/videos; printf alpha > .worktrees/01/cypress/screenshots/one; printf beta > .worktrees/01/cypress/screenshots/two; printf gamma > .worktrees/01/cypress/videos/one'
+exec aw sweep 01 --json
+json stdout .lanes[0].action keep
+exec aw sweep --clean-ignored 01 --json
+json stdout .entries[0].files 2
+json stdout .entries[0].bytes 9
+json stdout .entries[1].files 1
+json stdout .entries[1].bytes 5
+json stdout .complete false
+exists .worktrees/01/cypress/screenshots/one
+exec awtest-hook -session owner session-start ''
+exec aw delegate --scope housekeeping --session claude:owner --ttl 1h
+env CLAUDE_CODE_SESSION_ID=owner
+exec sh $WORK/apply.sh
+! stdout 'permissionDecision'
+json stdout .complete true
+! exists .worktrees/01/cypress/screenshots
+! exists .worktrees/01/cypress/videos
+exec aw archives --files --json
+json stdout .archives[0].complete true
+exec aw sweep 01 --apply --json
+json stdout .lanes[0].result done
+# The original generation is gone; restoration is explicit and cannot overwrite a new lane.
+! exec sh $WORK/restore-original.sh
+stderr 'original lane is not safely restorable'
+env CLAUDE_CODE_SESSION_ID=
+exec sh $WORK/restore.sh
+exists $WORK/recovered/solo/cypress/screenshots/one
+cmp $WORK/recovered/solo/cypress/screenshots/one $WORK/alpha
+cmp $WORK/recovered/solo/cypress/videos/one $WORK/gamma
+# Repeating an identical restore is done already; anything else at the destination is refused.
+exec sh $WORK/restore.sh
+exec sh -c 'printf other > "$WORK/recovered/solo/cypress/videos/one"'
+! exec sh $WORK/restore.sh
+stderr 'already exists'
+exec aw archives --files --json
+json stdout .archives[0].complete true
+
+-- apply.sh --
+for d in .git/aw/file-archives/*; do id=${d##*/}; done
+awtest-hook -session owner bash "aw sweep --clean-ignored 01 --apply --check $id --json" || exit
+bin/aw sweep --clean-ignored 01 --apply --check "$id" --json
+-- restore.sh --
+for d in .git/aw/file-archives/*; do id=${d##*/}; done
+bin/aw archives --files --restore "$id" --to "$WORK/recovered"
+-- restore-original.sh --
+for d in .git/aw/file-archives/*; do id=${d##*/}; done
+bin/aw archives --files --restore "$id"
+-- alpha --
+alpha
+-- gamma --
+gamma

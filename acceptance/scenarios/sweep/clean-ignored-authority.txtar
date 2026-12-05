@@ -1,0 +1,73 @@
+# Previewing ignored leftovers needs no grant. Applying asks once without authority; with one
+# housekeeping grant, repeated applies on other lanes prompt no further. A failed cleanup names its
+# own manifest command, never keeps the lane by itself, and a later successful cleanup supersedes it.
+# req: R23 R25 R54 R55 R56 R64 R67 R68
+# source: issues #164 #166, plans/owner-housekeeping.md phase 2
+# milestone: M9
+workspace solo --single --init
+exec sh -c 'printf "cypress/\n" >> .gitignore && git add .gitignore && git commit -qm ignore && git push -q'
+owner-snapshot
+exec aw attach 'one'
+exec aw attach 'two'
+exec sh -c 'for n in 01 02; do mkdir -p .worktrees/$n/cypress/screenshots; printf shot > .worktrees/$n/cypress/screenshots/a; done'
+exec awtest-hook -session owner session-start ''
+env CLAUDE_CODE_SESSION_ID=owner
+
+# Without a grant: the preview is a read; the apply asks once.
+exec awtest-hook -session owner bash 'aw sweep --clean-ignored 01'
+! stdout 'permissionDecision'
+exec aw sweep --clean-ignored 01
+stdout '1 files, 4 bytes'
+stdout 'Apply: aw sweep --clean-ignored 1 --apply --check [0-9a-f]{32}'
+exec sh $WORK/hook.sh 1
+stdout '"permissionDecision":"ask"'
+stdout 'archives and removes ignored files from a lane'
+stdout 'aw delegate --scope housekeeping --session claude:owner'
+
+# One grant covers every later valid apply, on this lane and the next.
+env CLAUDE_CODE_SESSION_ID=
+exec aw delegate --scope housekeeping --session claude:owner --ttl 1h
+env CLAUDE_CODE_SESSION_ID=owner
+exec sh $WORK/hook.sh 1
+! stdout 'permissionDecision'
+exec sh $WORK/apply.sh 1
+stdout 'Archived'
+! exists .worktrees/01/cypress/screenshots
+
+# A cleanup that fails journals the manifest command as its retry, and does not keep the lane.
+exec aw sweep --clean-ignored 02
+exec sh -c 'printf changed > .worktrees/02/cypress/screenshots/a'
+exec sh $WORK/hook.sh 2
+! stdout 'permissionDecision'
+! exec sh $WORK/apply.sh 2
+stderr 'selected paths changed since preview'
+exists .worktrees/02/cypress/screenshots/a
+exec aw sweep 02 --json
+json stdout .unfinished[0].kind clean-ignored
+stdout '"next": "aw sweep --clean-ignored 2 --apply --check [0-9a-f]{32}"'
+! stdout 'an earlier clean-ignored failed'
+env CLAUDE_CODE_SESSION_ID=
+! exec aw sweep --apply --retry 2
+stderr 'archives ignored files, not a lane removal'
+stderr 'aw sweep --clean-ignored 2 --apply --check'
+env CLAUDE_CODE_SESSION_ID=owner
+
+# A fresh preview and apply clear the lane and supersede the failed attempt, with no prompt.
+exec aw sweep --clean-ignored 02
+exec sh $WORK/hook.sh 2
+! stdout 'permissionDecision'
+exec sh $WORK/apply.sh 2
+stdout 'Archived'
+exec aw sweep --json
+json stdout .unfinished []
+exec aw archives --files --json
+stdout '"complete": false'
+stdout '"complete": true'
+env CLAUDE_CODE_SESSION_ID=
+
+-- hook.sh --
+id=$(ls -t .git/aw/file-archives | head -1)
+awtest-hook -session owner bash "aw sweep --clean-ignored $1 --apply --check $id"
+-- apply.sh --
+id=$(ls -t .git/aw/file-archives | head -1)
+bin/aw sweep --clean-ignored $1 --apply --check "$id"

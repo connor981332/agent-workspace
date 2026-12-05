@@ -32,6 +32,8 @@ func laneArg(m *lanes.Manager, args []string) (state.Lane, error) {
 
 func newSweepCmd() *cobra.Command {
 	var apply, asJSON, pushed bool
+	var cleanIgnored, check, project string
+	var paths []string
 	var retry int
 	cmd := &cobra.Command{
 		Use:   "sweep [lane…]",
@@ -62,6 +64,18 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 			}
 			defer w.Close()
 			m := w.Lanes()
+			if cleanIgnored != "" || check != "" || project != "" || len(paths) > 0 {
+				if cleanIgnored == "" || len(args) > 0 || pushed || retry > 0 {
+					return &usageError{fmt.Errorf("--clean-ignored requires one named lane and cannot be combined with ordinary sweep flags")}
+				}
+				if apply != (check != "") {
+					return &usageError{fmt.Errorf("preview without --apply; apply the exact preview with --apply --check <id>")}
+				}
+				if apply && (project != "" || len(paths) > 0) {
+					return &usageError{fmt.Errorf("the manifest already selects paths; apply without --project or --path")}
+				}
+				return cleanIgnoredCommand(cmd, w, cleanIgnored, check, project, paths, apply, asJSON)
+			}
 			if retry > 0 {
 				apply = true
 			}
@@ -152,13 +166,20 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 				for _, id := range rep.Closed {
 					out.Printf("Closed unfinished cleanup %d: its lane no longer exists and no repository has a worktree for it. Its branches and archived tips are untouched (aw archives lists the tips).\n", id)
 				}
+				for _, id := range rep.ClosedFileArchives {
+					out.Printf("Closed unfinished ignored-file cleanup %d: the lane generation it cleaned is gone. Its archive is retained (aw archives --files).\n", id)
+				}
 				for _, e := range rep.Open {
 					detail := ui.Clean(journalSummary(e.Detail))
+					if slices.Contains(rep.Stale, e.ID) && e.Kind == state.KindCleanIgnored {
+						out.Printf("Unfinished: %s of lane %02d failed (%s); the lane generation it cleaned is gone. Next: aw sweep --apply closes it; aw archives --files keeps its archive\n", e.Kind, e.Lane, detail)
+						continue
+					}
 					if slices.Contains(rep.Stale, e.ID) {
 						out.Printf("Unfinished: %s of lane %02d failed (%s); the lane no longer exists → aw sweep --apply closes it\n", e.Kind, e.Lane, detail)
 						continue
 					}
-					out.Printf("Unfinished: %s of lane %02d failed (%s) → fix the cause, then aw sweep --apply --retry %d\n", e.Kind, e.Lane, detail, e.ID)
+					out.Printf("Unfinished: %s of lane %02d failed (%s) → fix the cause, then %s\n", e.Kind, e.Lane, detail, e.Next)
 				}
 				if !apply {
 					n, r := 0, 0
@@ -186,6 +207,10 @@ branches under refs/aw/archive/<name>/<time>, as aw discard does, then removes i
 			return nil
 		}),
 	}
+	cmd.Flags().StringVar(&cleanIgnored, "clean-ignored", "", "preview undeclared ignored blockers in one named lane")
+	cmd.Flags().StringVar(&check, "check", "", "apply this preview manifest, with --clean-ignored and --apply")
+	cmd.Flags().StringVar(&project, "project", "", "select one recorded project for ignored cleanup")
+	cmd.Flags().StringArrayVar(&paths, "path", nil, "select a literal ignored blocker; repeat for several")
 	cmd.Flags().BoolVar(&apply, "apply", false, "recycle and remove the lanes the preview lists")
 	cmd.Flags().IntVar(&retry, "retry", 0, "retry the cleanup that failed with this journal id")
 	cmd.Flags().BoolVar(&pushed, "pushed", false, "also remove the lanes whose work is in an open merge request at exactly their head, archiving their branches first")

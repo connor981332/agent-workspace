@@ -244,7 +244,7 @@ var ratchets = []ratchet{
 		find: stringLiterals(func(s string) bool { return strings.Contains(s, " → ") }),
 		table: map[string]int{
 			"internal/cli": 92, "internal/lanes": 91, "internal/runners": 35,
-			"internal/providers": 19, "internal/harness": 15, "internal/app": 9,
+			"internal/providers": 19, "internal/harness": 14, "internal/app": 9,
 			"internal/mux": 7, "internal/launcher": 6, "internal/broker": 5,
 			"internal/workspace": 4, "internal/modules": 3, "internal/config": 2,
 			"internal/compose": 3, "internal/upgrade": 2, "internal/procs": 2, "internal/inspect": 2, "internal/problem": 1,

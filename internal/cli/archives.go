@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -10,7 +11,8 @@ import (
 )
 
 func newArchivesCmd() *cobra.Command {
-	var asJSON bool
+	var asJSON, files bool
+	var to string
 	var restore, branch string
 	cmd := &cobra.Command{
 		Use:   "archives [--restore <name>[/<time>] [--branch b]]",
@@ -29,6 +31,15 @@ with aw new "<purpose>" --branch <branch>. Restoring is the human's.`,
 			}
 			defer w.Close()
 			m := w.Lanes()
+			if files {
+				if branch != "" {
+					return &usageError{fmt.Errorf("--branch restores tips; file archives use --to")}
+				}
+				return fileArchivesCommand(cmd, w, restore, to, asJSON)
+			}
+			if to != "" {
+				return &usageError{fmt.Errorf("--to requires --files --restore")}
+			}
 			out := ui.NewOut(cmd.OutOrStdout())
 			if restore != "" {
 				a, err := m.RestoreArchive(cmd.Context(), restore, branch)
@@ -74,6 +85,8 @@ with aw new "<purpose>" --branch <branch>. Restoring is the human's.`,
 			return nil
 		}),
 	}
+	cmd.Flags().BoolVar(&files, "files", false, "list or restore preserved ignored material (no automatic expiry)")
+	cmd.Flags().StringVar(&to, "to", "", "recover file bytes under this directory after the original lane is gone")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	cmd.Flags().StringVar(&restore, "restore", "", "make a branch from this archive: <name> or <name>/<time>")
 	cmd.Flags().StringVar(&branch, "branch", "", "the branch --restore makes (default restored/<name>)")

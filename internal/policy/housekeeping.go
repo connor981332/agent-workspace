@@ -22,11 +22,41 @@ func HousekeepingOperation(command string, args []string, retries map[int]string
 			targets++
 		}
 		return targets <= 1
+	case "archives":
+		files, restore := false, false
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			switch {
+			case a == "--files" || a == "--files=true":
+				files = true
+			case a == "--json" || a == "--json=true":
+			case a == "--restore":
+				i++
+				if i >= len(args) {
+					return false
+				}
+				restore = args[i] != ""
+			case strings.HasPrefix(a, "--restore="):
+				restore = strings.TrimPrefix(a, "--restore=") != ""
+			default:
+				return false
+			}
+		}
+		return files && restore
 	case "sweep":
 		for i := 0; i < len(args); i++ {
 			a := args[i]
 			switch {
 			case a == "--apply" || a == "--apply=true" || a == "--json" || a == "--json=true":
+			case a == "--clean-ignored" || a == "--check" || a == "--project" || a == "--path":
+				i++
+				if i >= len(args) || strings.HasPrefix(args[i], "-") {
+					return false
+				}
+			case strings.HasPrefix(a, "--clean-ignored=") || strings.HasPrefix(a, "--check=") || strings.HasPrefix(a, "--project=") || strings.HasPrefix(a, "--path="):
+				if strings.HasSuffix(a, "=") {
+					return false
+				}
 			case a == "--retry" || strings.HasPrefix(a, "--retry="):
 				val := strings.TrimPrefix(a, "--retry=")
 				if a == "--retry" {

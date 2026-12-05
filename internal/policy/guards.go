@@ -16,6 +16,7 @@ import (
 // on the hot path.
 type TeamGuard struct {
 	Name string
+	Fix  string // structured recovery for built-in guards; team messages may retain their own fix
 	// Commands are command patterns, as words. * matches any one word, and a word may hold wildcards.
 	Commands [][]string
 	// Paths are patterns of files agents may not write, from the workspace root. ** matches any
@@ -187,5 +188,8 @@ func (s Scope) unknownGuardedWrite(t shell.Word) Decision {
 func (g TeamGuard) problem() *problem.Problem {
 	p := problem.Parse(fmt.Sprintf("%s (team guard %s)", g.Message, g.Name), nil)
 	p.Protects = "the files team guard " + g.Name + " covers"
+	if g.Fix != "" {
+		p.Fix = g.Fix
+	}
 	return &p
 }

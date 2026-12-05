@@ -11,7 +11,7 @@ chosen guards.
 
 **Updated:** 2026-12-04
 
-**Branches / MRs:** Plan PR #171; phase 1: `feat/housekeeping-phase-1` (isolated worktree).
+**Branches / MRs:** Plan PR #171; phase 1: #172 (`feat/housekeeping-phase-1`); phase 2: `feat/housekeeping-phase-2`.
 
 **Done:** Read issues #164 and #166 in full, including comments; checked #167's merged resolution;
 traced every prompt-producing policy branch; ran seven existing acceptance scenarios and a
@@ -21,10 +21,23 @@ hook approval offers, self-revocation/status recovery, shared retry classificati
 archives, accurate pair help and authority context. All 402 acceptance scenarios, the full unit
 suite, architecture checks, targeted race tests and vet pass. Full-sample relative bench against
 v0.7.0 passes all ten operations (hook p50 5.18 vs 5.17 ms; ref-hook 4.48 vs 4.50 ms).
+The final flag-handling commit also passes full acceptance and a relative comparison at scale 0.3
+(hook p50 5.21 vs 5.22 ms; ref-hook 4.77 vs 4.77 ms).
 
-**In progress:** Phase 1 final relative comparison and PR CI; implementation is complete.
+**In progress:** Phase 2 is implemented and verified locally on `feat/housekeeping-phase-2`
+(continued by Claude from the handoff worktree `/tmp/aw-owner-housekeeping`): shared
+ignored-blocker discovery, byte-preserving manifests, durable archive/copy/retry and restore,
+CLI integration, manifest destination guards and stable lane locks, plus the review fixes listed
+under Implementation decisions. All 405 acceptance scenarios, the full unit suite, race tests for
+lanes/policy/harness/archtest/state/evidence/app/cli, `go vet ./...` and darwin builds pass. The
+full-sample relative bench against v0.7.0 passes all ten operations (hook p50 5.20 vs 5.19 ms;
+ref-hook 4.52 vs 4.50 ms; whoami 4.83 vs 4.08 ms, within its 25 % budget and on a path phase 2
+does not touch). Its PR and CI are next.
 
-**Next step:** Merge phase 1 when CI is green, then implement phase 2.
+**Next step:** Open and merge the single phase 2 PR when every CI check is green. Then implement
+phases 3 and 4, close #164/#166 with PR links, and prepare the requested v0.8.0 notes. Issue #170
+is also open; the owner has been asked whether to fix it in a separate PR after the plan or leave
+release readiness blocked, with no answer yet. No release notes, tags or releases have been created.
 
 ## Owner's decision
 
@@ -377,3 +390,37 @@ do not reopen their placeholder lifecycle design or use `AW_SESSION` impersonati
   hook records a short-lived offer bound to the exact grant arguments and requesting session. The
   command consumes it on execution (the cooperative harness executes after human approval). A
   missing offer refuses with the human command; no natural-language authorization is inferred.
+
+- Phase 2 correction: there is no common filesystem mutation lock today. `useLock` serializes lazy
+  checkout only; sweep revalidates before mutation but does not hold that lock. Extend a stable
+  per-lane lock outside recyclable lane state to checkout, sweep, discard and file archive mutation.
+  Hold a state write transaction for final holder/generation validation and file transfer/removal;
+  new cooperative holds cannot appear inside that interval. Slow copy work stays outside the state
+  transaction and is revalidated before removal. This adds the missing serialization rather than
+  assuming the existing `useLock` already protects cleanup. External uncooperative writers remain
+  outside the guarantee. Phase 2 preparation may overlap phase 1 CI; its PR follows phase 1 merge.
+
+- Phase 2 review (2026-12-04), before its PR:
+  - Preview is the read-only diagnostic the authority table describes. It lists a held or dirty
+    lane's leftovers, recording why apply will wait (`blocked`, with the exact named-detach exit for
+    a stale hold), instead of failing. Apply keeps every strict check.
+  - A `clean-ignored` journal entry is not a lane removal. It never keeps a lane by itself (the
+    archive is verified before any original is removed), its structured `next` is the manifest's
+    own apply command, and `aw sweep --retry <id>` refuses it with that command. A later
+    successful cleanup of the lane supersedes older failed ones, and `--apply` closes entries
+    whose lane generation is gone. Their archives stay listed by `aw archives --files`.
+  - Restore copies each entry beside its destination under a private name, verifies it and renames
+    it into place, so an interrupted restore can be retried; an identical earlier restore counts as
+    done, and any other collision is refused before anything is copied. Entries whose originals
+    were never removed have nothing to restore, so a partly applied archive is still recoverable.
+  - Git rechecks run just before, not inside, the state transaction: holding it cannot stop Git,
+    and with `busy_timeout(0)` a long transaction would make hooks wait. The transaction keeps the
+    holder/generation check, parents, inventory recheck and the transfer or removal.
+  - If a write slips in between the last check and an atomic rename, the archive records what the
+    rename actually moved rather than stranding the only copy.
+  - Guards judge a symlink entry at its own path (only parents are resolved): cleanup removes or
+    recreates the link and never writes through it. The hook skips reading the manifest when no
+    path guard or secrets safeguard could match, keeping the hot path unchanged.
+  - The no-grant Ask for `--clean-ignored --apply` and `archives --files --restore` now says what
+    the command does and names the housekeeping grant for this session, rather than "removes lanes"
+    or "makes branches".
