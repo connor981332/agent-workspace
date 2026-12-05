@@ -44,8 +44,10 @@ type Manager struct {
 	forgeDeadline time.Time
 	unrecognized  []string // hosts forge = "auto" did not recognize, in one sweep
 
-	refMu    sync.Mutex
-	refToken string // issued by authorizeRefs, for this Manager's Git commands
+	archiveRename func(string, string) error                                    // fault-injectable transfer; nil uses os.Rename
+	archiveCopy   func(context.Context, string, string, []state.FileNode) error // nil uses durable copy
+	refMu         sync.Mutex
+	refToken      string // issued by authorizeRefs, for this Manager's Git commands
 }
 
 // Deps are what a Manager works with. Store may be nil, for the methods that only read the

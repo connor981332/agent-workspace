@@ -53,9 +53,10 @@ const (
 type Scope struct {
 	// Broken, when set, says why the workspace's configuration could not be read. Guards cannot
 	// decide without it, so only the commands that find and fix the problem are allowed.
-	Broken string
-	Role   Role
-	Owner  string // the owner checkout, absolute
+	Broken         string
+	Role           Role
+	ArchiveTargets func(id, to string) ([]string, error) // bounded manifest destinations supplied by the caller; never Git or directory walking
+	Owner          string                                // the owner checkout, absolute
 	// start is where a shell command starts, before any cd in it.
 	start shell.Dir
 	// Session is the session as <harness>:<id>, so a refusal can tell the human how to grant it.
@@ -313,7 +314,7 @@ func decideShell(s Scope, src string, cwd shell.Dir) Decision {
 	var asks []Decision
 	var notes []string
 	rules := []func(Scope, shell.Command) Decision{
-		computedRule, pathsRule, ownerOnlyRule, gitRule, containerRule, killRule, serverRule, secretRule, muxRule, unattachedRule, publicationRule, teamGuardRule, unpreparedRule,
+		computedRule, pathsRule, archiveTargetsRule, ownerOnlyRule, gitRule, containerRule, killRule, serverRule, secretRule, muxRule, unattachedRule, publicationRule, teamGuardRule, unpreparedRule,
 	}
 	if s.Role == Pair {
 		rules = pairRules
@@ -346,7 +347,7 @@ func decideShell(s Scope, src string, cwd shell.Dir) Decision {
 // only through their safeguards outside a lane, and computedRule only while a rule in force needs
 // to read the command.
 var pairRules = []func(Scope, shell.Command) Decision{
-	computedRule, housekeepingGrantRule, gitRule, containerRule, killRule, secretRule, publicationRule, teamGuardRule,
+	computedRule, archiveTargetsRule, housekeepingGrantRule, gitRule, containerRule, killRule, secretRule, publicationRule, teamGuardRule,
 }
 
 // fromOutsideLane reports whether a lane session is working from elsewhere in the owner's

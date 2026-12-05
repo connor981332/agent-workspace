@@ -98,6 +98,9 @@ type SweepReport struct {
 	Stale []int `json:"stale,omitempty"`
 	// Closed are the stale entries this --apply closed, by id.
 	Closed []int `json:"closed,omitempty"`
+	// ClosedFileArchives are unfinished ignored-file archives this --apply closed because the lane
+	// generation they cleaned is gone. Their payloads stay listed by aw archives --files.
+	ClosedFileArchives []int `json:"closed_file_archives,omitempty"`
 	// PrunedArchives are the archived tips --apply removed for being older than
 	// [lanes] archive_retention, as "<repository> <ref>".
 	PrunedArchives        []string `json:"pruned_archives,omitempty"`
@@ -143,34 +146,60 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 	// An entry whose lane is gone, with no worktree left in any repository, has nothing left to
 	// finish: --apply closes it, a retry included, rather than reporting it forever.
 	exists := map[int]bool{}
+	generation := map[int]int{}
 	for _, l := range lanes {
 		exists[l.Number] = true
+		generation[l.Number] = l.Generation
 	}
 	for _, e := range open {
-		if e.Lane == 0 || exists[e.Lane] || m.hasWorktrees(e.Lane) {
+		why := "closed by aw sweep --apply: the lane no longer exists and no repository has a worktree for it"
+		if e.Kind == state.KindCleanIgnored {
+			// The archive was verified before any original went, so an archive whose lane generation
+			// has gone has nothing left to finish in a lane; its payload stays with aw archives --files.
+			a, err := state.ReadFileArchive(m.archiveStateDir(), e.Step)
+			if err != nil || (exists[e.Lane] && generation[e.Lane] == a.Generation) {
+				continue
+			}
+			why = "closed by aw sweep --apply: the lane generation it cleaned is gone; aw archives --files keeps its archive"
+		} else if e.Lane == 0 || exists[e.Lane] || m.hasWorktrees(e.Lane) {
 			continue
 		}
 		rep.Stale = append(rep.Stale, e.ID)
 		if !o.Apply {
 			continue
 		}
-		why := "closed by aw sweep --apply: the lane no longer exists and no repository has a worktree for it"
 		if err := m.Store.Write(ctx, func(tx *sql.Tx) error { return state.EndJournal(tx, e.ID, state.JournalDone, e.Detail+" ("+why+")") }); err != nil {
 			return nil, err
 		}
-		rep.Closed = append(rep.Closed, e.ID)
+		if e.Kind == state.KindCleanIgnored {
+			rep.ClosedFileArchives = append(rep.ClosedFileArchives, e.ID)
+		} else {
+			rep.Closed = append(rep.Closed, e.ID)
+		}
+	}
+	if len(rep.ClosedFileArchives) > 0 {
+		open = slices.DeleteFunc(open, func(e state.JournalEntry) bool { return slices.Contains(rep.ClosedFileArchives, e.ID) })
+		rep.Open = slices.DeleteFunc(rep.Open, func(e state.JournalEntry) bool { return slices.Contains(rep.ClosedFileArchives, e.ID) })
 	}
 	if o.Apply && len(rep.Closed) > 0 {
 		open = slices.DeleteFunc(open, func(e state.JournalEntry) bool { return slices.Contains(rep.Closed, e.ID) })
 		rep.Open = slices.DeleteFunc(rep.Open, func(e state.JournalEntry) bool { return slices.Contains(rep.Closed, e.ID) })
 		if slices.Contains(rep.Closed, o.Retry) {
 			rep.Lanes = []*Decision{}
+			nextSteps(rep)
 			return rep, nil // the retried entry was stale: closing it is the whole retry
 		}
 	}
 	failedLanes := map[int]state.JournalEntry{}
 	retryLane := 0
 	for _, e := range open {
+		if e.Kind == state.KindCleanIgnored {
+			// Not a lane removal: it never keeps a lane by itself, and --retry cannot run it.
+			if e.ID == o.Retry {
+				return nil, problem.Errorf("unfinished cleanup %d archives ignored files, not a lane removal", e.ID).WithFix(cleanIgnoredNext(e))
+			}
+			continue
+		}
 		failedLanes[e.Lane] = e
 		if e.ID == o.Retry {
 			retryLane = e.Lane
@@ -242,6 +271,7 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 	}
 	rep.UnrecognizedForges = m.unrecognized
 	if !o.Apply {
+		nextSteps(rep)
 		return rep, nil
 	}
 	for _, d := range rep.Lanes {
@@ -263,7 +293,27 @@ func (m *Manager) Sweep(ctx context.Context, o SweepOptions) (*SweepReport, erro
 	if rep.Open == nil {
 		rep.Open = []state.JournalEntry{}
 	}
+	nextSteps(rep)
 	return rep, nil
+}
+
+// nextSteps names each unfinished entry's supported exit, so text and JSON readers agree.
+func nextSteps(rep *SweepReport) {
+	for i := range rep.Open {
+		e := &rep.Open[i]
+		switch {
+		case slices.Contains(rep.Stale, e.ID):
+			e.Next = "aw sweep --apply"
+		case e.Kind == state.KindCleanIgnored:
+			e.Next = cleanIgnoredNext(*e)
+		default:
+			e.Next = fmt.Sprintf("aw sweep --apply%s --retry %d", pushedFlag(e.Kind), e.ID)
+		}
+	}
+}
+
+func cleanIgnoredNext(e state.JournalEntry) string {
+	return fmt.Sprintf("aw sweep --clean-ignored %d --apply --check %s", e.Lane, e.Step)
 }
 
 // hasWorktrees reports whether lane n's root, or any project's worktree for it, is still on disk.
@@ -780,6 +830,16 @@ func laneName(l state.Lane) string {
 
 // apply carries out one decision, re-checking first, and journals it.
 func (m *Manager) apply(ctx context.Context, d *Decision, o SweepOptions) error {
+	unlock, err := m.useLock(ctx, d.Number)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if l, e := state.LaneByNumber(m.Store.DB(), d.Number); e != nil || l.Generation != d.lane.Generation || l.State != d.lane.State {
+		d.Result = "skipped"
+		return nil
+	}
+
 	if d.lane.State != state.LanePool {
 		before := d.fingerprint()
 		recheck := &Decision{lane: d.lane, Number: d.Number}
@@ -813,7 +873,7 @@ func (m *Manager) apply(ctx context.Context, d *Decision, o SweepOptions) error 
 	}); err != nil {
 		return err
 	}
-	var err error
+	err = nil
 	if d.Action == ActionRecycle {
 		err = m.recycle(ctx, d)
 	} else {

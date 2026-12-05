@@ -407,6 +407,14 @@ func OwnerOnly(command string) bool {
 	return ok
 }
 
+// housekeepingOffer names the one grant that would cover repeated housekeeping in this session.
+func (s Scope) housekeepingOffer() string {
+	if s.Role != Unattached || s.Session == "" {
+		return ""
+	}
+	return "; for repeated housekeeping in this session, the human can grant it once with aw delegate --scope housekeeping --session " + s.Session
+}
+
 // ownerOnlyRule refuses the human's aw commands to agents, wherever they appear: in a pipe, a
 // substitution or a wrapper (R60, R64).
 func ownerOnlyRule(s Scope, c shell.Command) Decision {
@@ -460,6 +468,12 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 	}
 	if why, ok := ownerOnly[sub]; ok {
 		return ask("owner-only", problem.Errorf("aw %s %s, which only the human does%s", sub, why, where).WithFix("approve it if you asked for this").Protecting("the human's decisions about lanes and branches"))
+	}
+	if sub == "archives" && hasArg(rest, "--files") && hasArg(rest, "--restore") {
+		return ask("owner-only", problem.Errorf("aw archives --files --restore writes archived ignored files back into a lane or a directory, which only the human does%s", where).WithFix("approve it if you asked for this"+s.housekeepingOffer()).Protecting("the human's decisions about lanes and their files"))
+	}
+	if sub == "sweep" && hasArg(rest, "--clean-ignored") && hasArg(rest, "--apply") {
+		return ask("owner-only", problem.Errorf("aw sweep --clean-ignored --apply archives and removes ignored files from a lane, which only the human does%s", where).WithFix("approve it if you asked for this"+s.housekeepingOffer()).Protecting("the human's decisions about lanes and their files"))
 	}
 	if sub == "archives" && hasArg(rest, "--restore") {
 		return ask("owner-only", problem.Errorf("aw archives --restore makes branches in the owner's repositories, which only the human does%s", where).WithFix("approve it if you asked for this; aw archives, without --restore, lists them").Protecting("the human's decisions about lanes and branches"))

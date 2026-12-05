@@ -100,30 +100,9 @@ func Check(ctx context.Context, path, baseRef string, o Options) Repo {
 	if status != "" {
 		r.Dirty = summarize("changed or untracked", status)
 	} else {
-		listed, err := g.Run(ctx, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
+		kept, err := IgnoredBlockers(ctx, path, o)
 		if err != nil {
-			return unknown("listing ignored files failed: %v", err)
-		}
-		var kept []string
-		for _, e := range strings.Split(strings.TrimRight(listed, "\n"), "\n") {
-			if e == "" || Declared(e, o.Generated, o.Ours) {
-				continue
-			}
-			// Git lists a wholly ignored directory as one entry. When a declared path lies inside
-			// it, what else it holds decides, so it is listed file by file.
-			if strings.HasSuffix(e, "/") && declaresInside(e, o.Generated, o.Ours) {
-				inside, err := g.Run(ctx, "ls-files", "--others", "--ignored", "--exclude-standard", "--", e)
-				if err != nil {
-					return unknown("listing ignored files failed: %v", err)
-				}
-				for _, f := range strings.Split(strings.TrimRight(inside, "\n"), "\n") {
-					if f != "" && !Declared(f, o.Generated, o.Ours) {
-						kept = append(kept, f)
-					}
-				}
-				continue
-			}
-			kept = append(kept, e)
+			return unknown("listing ignored paths failed: %v", err)
 		}
 		if len(kept) > 0 {
 			slices.Sort(kept) // listing a directory's files can name one twice
@@ -134,6 +113,48 @@ func Check(ctx context.Context, path, baseRef string, o Options) Repo {
 	}
 	r.Clean = r.Dirty == ""
 	return prove(ctx, g, r, baseRef)
+}
+
+// IgnoredBlockers is the shared discovery used by sweep and recoverable file cleanup. NUL-delimited
+// Git output preserves unusual and non-UTF8 names; a collapsed ignored parent is expanded when it
+// contains declarations, so generated output never hides undeclared material.
+func IgnoredBlockers(ctx context.Context, path string, o Options) ([]string, error) {
+	g := run.In(path)
+	listed, err := g.Run(ctx, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil {
+		return nil, err
+	}
+	// Some Git versions list an unignored parent alongside its ignored children. Only paths
+	// that check-ignore confirms may be archived; this also removes overlapping phantom parents.
+	if listed != "" {
+		filtered, e := g.RunInput(ctx, []byte(listed), "check-ignore", "-z", "--stdin")
+		var ge *run.Error
+		if e != nil && !(errors.As(e, &ge) && ge.ExitCode() == 1) {
+			return nil, e
+		}
+		listed = filtered
+	}
+	var kept []string
+	for _, e := range strings.Split(listed, "\x00") {
+		if e == "" || Declared(e, o.Generated, o.Ours) {
+			continue
+		}
+		if strings.HasSuffix(e, "/") && declaresInside(e, o.Generated, o.Ours) {
+			inside, err := g.Run(ctx, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", e)
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range strings.Split(inside, "\x00") {
+				if f != "" && !Declared(f, o.Generated, o.Ours) {
+					kept = append(kept, f)
+				}
+			}
+		} else {
+			kept = append(kept, e)
+		}
+	}
+	slices.Sort(kept)
+	return slices.Compact(kept), nil
 }
 
 // CheckRemoved examines a repository whose worktree an earlier removal of the lane already took

@@ -22,7 +22,13 @@ type JournalEntry struct {
 	Detail  string `json:"detail"`
 	Started string `json:"started"`
 	Ended   string `json:"ended,omitempty"`
+	// Next is the supported command that finishes or retries the entry, when sweep reports it.
+	Next string `json:"next,omitempty"`
 }
+
+// KindCleanIgnored journals an ignored-file archive. Its retry is the manifest's own apply
+// command, never a lane removal: the archive is verified before any original is removed.
+const KindCleanIgnored = "clean-ignored"
 
 // StartJournal records an operation's start and returns its id.
 func StartJournal(tx *sql.Tx, kind string, lane int, step string) (int, error) {

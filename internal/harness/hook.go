@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,7 +106,7 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 	scope.AskSupported = a.ask
 	d := policy.Decide(*scope, p.Call)
 	t.Mark("decide")
-	if d.Verdict == policy.Ask && a.ask && d.Rule == "owner-only" && p.Session != "" {
+	if d.Verdict == policy.Ask && a.ask && (d.Rule == "owner-only" || d.Rule == "team-guard") && p.Session != "" {
 		if parsed, err := shell.Parse(p.Call.Command, shell.Dir{Logical: p.Cwd, Physical: shell.Resolve(p.Cwd), Known: true}, nil); err == nil {
 			for _, c := range parsed.Commands {
 				if c.Name() != "aw" && c.Name() != "bin/aw" {
@@ -121,8 +120,13 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 					}
 					words = append(words, w.Text)
 				}
-				if len(words) > 0 && words[0] == "delegate" {
-					_ = state.RecordGrantOffer(notes.stateDir, p.Harness+":"+p.Session, words[1:])
+				if len(words) > 0 {
+					if words[0] == "delegate" {
+						_ = state.RecordGrantOffer(notes.stateDir, p.Harness+":"+p.Session, words[1:])
+					}
+					if words[0] == "sweep" || words[0] == "archives" {
+						_ = state.RecordGrantOffer(notes.stateDir, p.Harness+":"+p.Session, words)
+					}
 				}
 			}
 		}
@@ -220,6 +224,16 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 	}
 
 	scope := &policy.Scope{Broken: broken, Role: policy.Unattached, Owner: ws.Owner, Namespace: cfg.Workspace.Namespace}
+	scope.ArchiveTargets = func(id, to string) ([]string, error) {
+		a, e := state.ReadFileArchive(stateDir, id)
+		if e != nil {
+			return nil, e
+		}
+		if a.Workspace != ws.Owner {
+			return nil, fmt.Errorf("archive belongs to another workspace")
+		}
+		return state.FileArchiveTargets(a, to)
+	}
 	if p.Session != "" {
 		scope.Session = p.Harness + ":" + p.Session
 	}
@@ -238,26 +252,8 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 	if f := strings.Fields(cfg.User.Multiplexer.Command); len(f) > 0 {
 		scope.MuxProgram = filepath.Base(f[0])
 	}
-	for _, name := range slices.Sorted(maps.Keys(cfg.Guards)) {
-		g := cfg.Guards[name]
-		tg := policy.TeamGuard{Name: name, Paths: g.Paths, Ask: g.Action == "ask", Message: g.Message, Requires: g.Requires}
-		for _, c := range g.Commands {
-			tg.Commands = append(tg.Commands, strings.Fields(c))
-		}
-		scope.Guards = append(scope.Guards, tg)
-	}
+	scope.Guards = ConfigGuards(cfg)
 
-	for _, name := range slices.Sorted(maps.Keys(cfg.Projects)) {
-		pr := cfg.Projects[name]
-		if len(pr.Contracts) == 0 {
-			continue
-		}
-		tg := policy.TeamGuard{Name: "generated-contract-" + name, Message: "this file is generated from a contract, and is never edited by hand → change the contract, and regenerate it"}
-		for _, c := range pr.Contracts {
-			tg.Paths = append(tg.Paths, filepath.ToSlash(filepath.Join(pr.Directory, c)))
-		}
-		scope.Guards = append(scope.Guards, tg)
-	}
 	scope.Publication = cfg.Publication.Allow
 	scope.Safeguards = cfg.Safeguards.Enable
 
