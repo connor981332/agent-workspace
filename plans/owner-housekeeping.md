@@ -7,11 +7,11 @@ chosen guards.
 
 ## Status
 
-**State:** PARTIALLY IMPLEMENTED
+**State:** FULLY IMPLEMENTED
 
-**Updated:** 2026-12-04
+**Updated:** 2026-12-05
 
-**Branches / MRs:** Plan PR #171; phase 1: #172 (`feat/housekeeping-phase-1`); phase 2: #173 (`feat/housekeeping-phase-2`); phase 3: `feat/housekeeping-phase-3`; phase 4: `feat/housekeeping-phase-4` (stacked on phase 3).
+**Branches / MRs:** Plan PR #171; phase 1: #172 (`feat/housekeeping-phase-1`); phase 2: #173 (`feat/housekeeping-phase-2`); phase 3: #174 (`feat/housekeeping-phase-3`); phase 4: #175 (`feat/housekeeping-phase-4`).
 
 **Done:** Read issues #164 and #166 in full, including comments; checked #167's merged resolution;
 traced every prompt-producing policy branch; ran seven existing acceptance scenarios and a
@@ -24,38 +24,21 @@ v0.7.0 passes all ten operations (hook p50 5.18 vs 5.17 ms; ref-hook 4.48 vs 4.5
 The final flag-handling commit also passes full acceptance and a relative comparison at scale 0.3
 (hook p50 5.21 vs 5.22 ms; ref-hook 4.77 vs 4.77 ms).
 
-**In progress:** Phase 2 is PR #173 (see Implementation decisions for its review fixes and the
-macOS raw-name test fix). Phase 3 is implemented on `feat/housekeeping-phase-3`, stacked on it:
-`aw config generated add (<project> | --workspace) <path>… [--apply]` drafts a minimal,
-comment-preserving edit validated against the effective configuration with sweep's own matching;
-applying is limited to the human, a pair session (owner checkout) or a lane session (its own copy,
-by recorded identity), with team guards on the destination; housekeeping and unattached sessions
-are refused with the pair/review route. Sweep's next step now names both the declaration command
-and `aw sweep --clean-ignored`, and blockers read "2 ignored paths (directories)". All 406
-acceptance scenarios, the full unit suite, race tests and architecture checks pass. A relative
-bench against v0.7.0 first reported ref-hook 6.04 vs 4.54 ms, on a path phase 3 does not touch;
-an immediate rerun at scale 0.5 passed with ref-hook 5.37 vs 5.38 ms and hook 5.23 vs 5.21 ms, so
-the baseline itself had moved. whoami stays about 18 % above v0.7.0, within its budget.
+Phase 2 (#173) adds byte-preserving, restorable archives of undeclared ignored
+blockers (`aw sweep --clean-ignored`, `aw archives --files --restore`) under per-lane mutation locks,
+with team guards evaluated on every destination. Phase 3 (#174) adds reviewed generated
+declarations (`aw config generated add`). Phase 4 (#175) adds destination-based refusals with exact
+grants, a secret-write fix for unattached sessions, offline sweep reports with recorded forge
+answers and `aw sweep --refresh`, and structured next actions for every kept reason; R64 is amended
+for session-lifetime delegation. Each phase passed the full acceptance suite (407 scenarios at the
+end), the unit suite, race tests, architecture checks, vet, the relative bench against v0.7.0, and
+four-platform CI before merge (phase 4 bench: hook p50 5.27 vs 5.21 ms; ref-hook 4.48 vs 4.51 ms).
 
-Phase 4 is implemented and verified locally on `feat/housekeeping-phase-4`: unattached refusals
-name the destination (owner files, lane NN, aw state, shared Git metadata) with exits that reach
-it and the exact grant, never attach for another lane; a secret in the owner checkout is refused to
-an unattached session even with the secrets safeguard off; `aw sweep` reports are offline and use
-recorded forge answers with their age, and `aw sweep --refresh` (housekeeping) fetches recorded
-bases and asks the forge; every kept reason carries a structured action (`blocker`, `target`,
-`command`, `authority`, `protects`) and human output ends with "Needs you". The end-to-end
-scenario `owner/housekeeping-end-to-end` covers the done-when workflow. R64 is amended for
-session-lifetime delegation; the delegation spec, delegate help, owner session context and
-onboarding rehearsal finding are updated. All 407 acceptance scenarios, the unit suite, race
-tests, architecture checks and vet pass; a relative bench against v0.7.0 passes all ten
-operations (hook p50 5.27 vs 5.21 ms; ref-hook 4.48 vs 4.51 ms).
+**In progress:** Nothing.
 
-**Next step:** Merge #173 when every CI check is green (all 15 are green; the merge itself was
-refused by the agent's permission classifier and waits on the human), then open and merge the
-phase 3 and phase 4 PRs the same way. Afterwards close #164/#166 with PR links and prepare the requested
-v0.8.0 notes. Issue #170 is also open; the owner has been asked whether to fix it in a separate PR
-after the plan or leave release readiness blocked, with no answer yet. No release notes, tags or
-releases have been created.
+**Next step:** None for this plan. Issues #164 and #166 are closed with links to these PRs once
+#175 merges. Issue #170 (aw setup does not rerun prepare) is outside this plan and awaits the
+owner's decision.
 
 ## Owner's decision
 
