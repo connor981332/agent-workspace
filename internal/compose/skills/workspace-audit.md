@@ -7,7 +7,7 @@ description: Audit this workspace's existing configuration with the developer, a
 
 Agents propose, the tool verifies, a human approves. This is a conversation with the developer about a configuration that already exists. You change nothing until they agree, and then only what they agreed. Do not commit to the default branch.
 
-This audits the workspace's configuration. What the projects themselves must change to work in lanes is the readiness audit's (`aw-readiness-audit`, `bin/aw doctor --projects`). Mention it when it matters, and do not do its work here.
+This audits the workspace's configuration, and the projects where they changed: a project that is new, or whose servers, storage or setup changed, gets the project check the design skill describes (`aw-workspace-design`, the step that checks each project's own code), with `bin/aw doctor --projects`.
 
 1. Gather the facts, and reason from them instead of rediscovering them:
    - `bin/aw inspect --json`: the projects as they are, `audited_with`, aw's `suggestions`, and `changelog_since`, what changed in aw since the configuration was last designed or audited, with the configuration keys each item names;
@@ -15,7 +15,7 @@ This audits the workspace's configuration. What the projects themselves must cha
    - `workspace.toml`, the hook scripts, and `docs/workspace-design.md`, which records earlier decisions and their reasons;
    - `bin/aw config explain <key>` for any key you are about to discuss.
 2. Brief the developer. Keep it short, and rank each group by what a change would gain: lanes that start, set up or serve faster first, then fidelity and safety, then tidiness. For each item say what it gains, what it costs, and what you recommend.
-   - *The repositories changed*: a new project, server, dependency on data, or gitignored file a lane needs.
+   - *The repositories changed*: a new project, server, dependency on data, or gitignored file a lane needs, and what the project check finds in what changed.
    - *Setups that fail for want of something on the machine*: a setup step that failed on a VPN, a sign-in or a service that was not running, which a `[prerequisites.<name>]` with a check and a fix would turn into a wait on the developer; and what `bin/aw doctor` reports about the prerequisites already declared.
    - *Lanes that would not be recycled*: a remote host `forge = "auto"` does not recognize while the team squash-merges, files a lane's setup leaves that nothing declares `generated`, and slow checkout hooks, from `bin/aw doctor` and `bin/aw rehearse`.
    - *Lanes that check out more, or less, than the work needs*: since aw 0.5.0 a lane checks a project out on first use. Propose `[lanes] eager` for the projects most tasks touch, `depends_on` where one project's build reads another's files, and check that the workspace's `prepare` and data providers do not assume a project is checked out; `setup = "eager"` keeps every project at claim time, as before.

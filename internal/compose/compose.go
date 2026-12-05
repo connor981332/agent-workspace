@@ -377,7 +377,30 @@ func shipped(name, hash string) bool {
 }
 
 // Skills are the framework's onboarding skills, by name.
-var Skills = []string{"workspace-design", "readiness-audit", "workspace-audit"}
+var Skills = []string{"workspace-design", "workspace-audit"}
+
+// retired are the skills an earlier release of aw shipped and this one does not: shipped.txt lists
+// every skill aw ever shipped, so they need no list of their own.
+func retired() []string {
+	var out []string
+	for _, line := range strings.Split(shippedSkills, "\n") {
+		if f := strings.Fields(line); len(f) == 2 && !strings.HasPrefix(f[0], "#") && !slices.Contains(Skills, f[1]) && !slices.Contains(out, f[1]) {
+			out = append(out, f[1])
+		}
+	}
+	return out
+}
+
+// RetiredSkill says whether path is a file of a skill aw no longer ships, so that a hand edit to it is
+// worded as a choice between keeping and deleting it.
+func RetiredSkill(path string) bool {
+	for _, name := range retired() {
+		if slices.Contains(skillTargets(name), path) {
+			return true
+		}
+	}
+	return false
+}
 
 // ejected marks a skill the team ejected, in place of its hash in .aw/managed. A skill needs the mark:
 // one with no record at all may be one whose record was lost, which is still aw's.
@@ -436,7 +459,58 @@ func ApplySkills(owner string, take ...string) (changed []string, edited []strin
 			changed = append(changed, target)
 		}
 	}
-	return changed, edited, nil
+	gone, kept, err := retireSkills(owner, take)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(changed, gone...), append(edited, kept...), nil
+}
+
+// retireSkills removes the files of skills aw no longer ships, so that agents stop finding them. A
+// file holding what aw wrote is deleted with its record: no work is lost. An ejected one is the
+// team's, and stays. One edited by hand stays, and is listed, until --take deletes it or --eject
+// keeps it.
+func retireSkills(owner string, take []string) (removed, edited []string, err error) {
+	for _, name := range retired() {
+		for _, target := range skillTargets(name) {
+			recorded := recordedHash(owner, target)
+			taken := slices.Contains(take, target)
+			if recorded == ejected && !taken {
+				continue
+			}
+			path := filepath.Join(owner, filepath.FromSlash(target))
+			have, readErr := os.ReadFile(path)
+			if errors.Is(readErr, os.ErrNotExist) {
+				if recorded != "" {
+					if err := forgetHash(owner, target); err != nil {
+						return nil, nil, err
+					}
+				}
+				continue
+			}
+			if readErr != nil {
+				return nil, nil, readErr
+			}
+			sum := sha256.Sum256(have)
+			current := hex.EncodeToString(sum[:])
+			if current != recorded && !shipped(name, current) && !taken {
+				edited = append(edited, target)
+				continue
+			}
+			if err := os.Remove(path); err != nil {
+				return nil, nil, err
+			}
+			// The skill's own folder goes too, when nothing else is in it.
+			if dir := filepath.Dir(path); filepath.Base(dir) == "aw-"+name {
+				_ = os.Remove(dir)
+			}
+			if err := forgetHash(owner, target); err != nil {
+				return nil, nil, err
+			}
+			removed = append(removed, target)
+		}
+	}
+	return removed, edited, nil
 }
 
 func skillTargets(name string) []string {
@@ -449,10 +523,11 @@ func skillTargets(name string) []string {
 	return out
 }
 
-// SkillPaths are the files ApplySkills writes, relative to the owner checkout.
+// SkillPaths are the files ApplySkills writes or retires, relative to the owner checkout: --take and
+// --eject accept each of them.
 func SkillPaths() []string {
 	var out []string
-	for _, name := range Skills {
+	for _, name := range append(slices.Clone(Skills), retired()...) {
 		out = append(out, skillTargets(name)...)
 	}
 	return out
@@ -466,6 +541,30 @@ func recordedHash(owner, key string) string {
 		}
 	}
 	return ""
+}
+
+// forgetHash removes a key from the managed list.
+func forgetHash(owner, key string) error {
+	path := filepath.Join(owner, managedPath)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+		if f := strings.Fields(line); line == "" || len(f) == 2 && f[1] == key {
+			continue
+		}
+		out = append(out, line)
+	}
+	next := strings.Join(out, "\n") + "\n"
+	if next == string(data) {
+		return nil
+	}
+	return os.WriteFile(path, []byte(next), 0o644)
 }
 
 func recordHash(owner, key, hash string) error {

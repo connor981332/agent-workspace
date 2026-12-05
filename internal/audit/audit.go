@@ -4,7 +4,8 @@
 // only reads. The workspace audit judges and discusses; this package finds what can be found
 // mechanically.
 //
-// It is not the readiness audit, which checks the projects (aw doctor --projects, internal/inspect).
+// It does not check the projects' own code: that is the skills' project check, and aw doctor --projects
+// (internal/inspect).
 package audit
 
 import (

@@ -1,5 +1,5 @@
 // Package inspect gathers facts about a workspace's projects, deterministically and without running
-// anything but read-only Git (onboarding.md, "Facts first"), and the findings of the readiness audit
+// anything but read-only Git (onboarding.md, "Facts first"), and the findings of the project check
 // that a program can check (R89). It changes nothing.
 package inspect
 

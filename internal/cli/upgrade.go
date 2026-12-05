@@ -16,6 +16,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/doctor"
 	"github.com/connor981332/agent-workspace/internal/launcher"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/upgrade"
 	"github.com/connor981332/agent-workspace/internal/workspace"
@@ -183,6 +184,10 @@ func finishUpgrade(cmd *cobra.Command, from string, eject, take []string) error 
 	}
 	if len(edited) > 0 {
 		for _, f := range edited {
+			if app.RetiredSkill(f) {
+				errOut.Println(retiredSkillEdited(f, to))
+				continue
+			}
 			errOut.Printf("%s was edited by hand, so aw left it alone → keep the edit with aw upgrade --to %s --eject %s, or take the new version with --take %s\n", f, to, f, f)
 		}
 		return &silentError{errors.New("managed files need a decision")}
@@ -237,4 +242,12 @@ func changeCount(entries []upgrade.Entry) string {
 		return fmt.Sprintf("%d change%s", len(entries), ui.Plural(len(entries)))
 	}
 	return fmt.Sprintf("%d changes in %d releases", len(entries), len(releases))
+}
+
+// retiredSkillEdited says what to do with a hand-edited file of a skill aw no longer ships.
+func retiredSkillEdited(f, version string) string {
+	return problem.New(
+		fmt.Sprintf("%s is a skill aw no longer ships, but it was edited by hand, so aw left it alone", f),
+		fmt.Sprintf("delete it with aw upgrade --to %s --take %s, or keep it as yours with --eject %s", version, f, f),
+	).Text()
 }

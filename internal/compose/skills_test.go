@@ -3,6 +3,7 @@ package compose
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,13 +33,13 @@ func TestShippedSkills(t *testing.T) {
 // and a file that is up to date gets its missing hash back. A real edit is still left alone.
 func TestApplySkillsTrustsShippedVersions(t *testing.T) {
 	owner := t.TempDir()
-	old := ".claude/skills/aw-readiness-audit/SKILL.md"
+	old := ".claude/skills/aw-workspace-audit/SKILL.md"
 	upToDate := ".agents/skills/aw-workspace-design/SKILL.md"
-	edited := ".opencode/commands/aw-readiness-audit.md"
+	edited := ".opencode/commands/aw-workspace-audit.md"
 	// The list holds only the hashes of old versions, so stand in for one.
-	oldContent := []byte("an older readiness-audit\n")
+	oldContent := []byte("an older workspace-audit\n")
 	saved := shippedSkills
-	shippedSkills += hashOf(oldContent) + "  readiness-audit\n"
+	shippedSkills += hashOf(oldContent) + "  workspace-audit\n"
 	t.Cleanup(func() { shippedSkills = saved })
 	if err := os.MkdirAll(filepath.Join(owner, ".aw"), 0o755); err != nil {
 		t.Fatal(err)
@@ -79,7 +80,7 @@ func TestApplySkillsLeavesEjectedSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	editedSkill := ".claude/skills/aw-workspace-audit/SKILL.md"
-	untouched := ".agents/skills/aw-readiness-audit/SKILL.md"
+	untouched := ".agents/skills/aw-workspace-design/SKILL.md"
 	mine := []byte("the team's own audit\n")
 	if err := os.WriteFile(filepath.Join(owner, filepath.FromSlash(editedSkill)), mine, 0o644); err != nil {
 		t.Fatal(err)
@@ -112,5 +113,90 @@ func TestApplySkillsLeavesEjectedSkills(t *testing.T) {
 	want, _ := skillFiles.ReadFile("skills/workspace-audit.md")
 	if !slices.Equal(changed, []string{editedSkill}) || recordedHash(owner, editedSkill) != hashOf(want) {
 		t.Errorf("--take did not hand the ejected skill back: changed %v", changed)
+	}
+}
+
+// writeSkill puts body at path under owner, creating its folders.
+func writeSkill(t *testing.T, owner, path string, body []byte) {
+	t.Helper()
+	p := filepath.Join(owner, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// readiness-audit was shipped and has been retired: shipped.txt still lists it, and Skills does not.
+func TestRetiredSkillsComeFromShippedList(t *testing.T) {
+	if !slices.Equal(retired(), []string{"readiness-audit"}) {
+		t.Errorf("retired() = %v, want [readiness-audit]", retired())
+	}
+	if !RetiredSkill(".claude/skills/aw-readiness-audit/SKILL.md") || RetiredSkill(".claude/skills/aw-workspace-design/SKILL.md") {
+		t.Errorf("RetiredSkill tells a retired skill's file from a current one's wrongly")
+	}
+	if !slices.Contains(SkillPaths(), ".opencode/commands/aw-readiness-audit.md") {
+		t.Errorf("SkillPaths leaves out a retired skill's file, so --take and --eject would refuse it")
+	}
+}
+
+// A retired skill's file is deleted, with its folder and record, when it holds what aw wrote, even
+// with its record lost. An ejected or hand-edited one stays, the edited one listed, until --take.
+func TestApplySkillsRetiresSkills(t *testing.T) {
+	owner := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(owner, ".aw"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shippedContent := []byte("a readiness-audit aw shipped\n")
+	saved := shippedSkills
+	shippedSkills += hashOf(shippedContent) + "  readiness-audit\n"
+	t.Cleanup(func() { shippedSkills = saved })
+
+	recordedFile := ".claude/skills/aw-readiness-audit/SKILL.md" // aw wrote it, and recorded it
+	lostRecord := ".agents/skills/aw-readiness-audit/SKILL.md"   // aw wrote it; its record was lost
+	editedFile := ".opencode/commands/aw-readiness-audit.md"
+	writeSkill(t, owner, recordedFile, []byte("recorded\n"))
+	if err := recordHash(owner, recordedFile, hashOf([]byte("recorded\n"))); err != nil {
+		t.Fatal(err)
+	}
+	writeSkill(t, owner, lostRecord, shippedContent)
+	writeSkill(t, owner, editedFile, []byte("the team's own notes\n"))
+	if err := recordHash(owner, editedFile, hashOf(shippedContent)); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, edited, err := ApplySkills(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{recordedFile, lostRecord} {
+		if _, err := os.Stat(filepath.Join(owner, f)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was not removed", f)
+		}
+		if !slices.Contains(changed, f) || recordedHash(owner, f) != "" {
+			t.Errorf("%s: not listed as changed, or still recorded as %q", f, recordedHash(owner, f))
+		}
+	}
+	if _, err := os.Stat(filepath.Join(owner, ".claude/skills/aw-readiness-audit")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the retired skill's empty folder was left behind")
+	}
+	if !slices.Equal(edited, []string{editedFile}) {
+		t.Errorf("edited = %v, want only %s", edited, editedFile)
+	}
+
+	// An ejected one stays, silently.
+	if err := EjectSkill(owner, editedFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, edited, err = ApplySkills(owner); err != nil || len(edited) != 0 {
+		t.Errorf("an ejected retired skill was listed: %v, %v", edited, err)
+	}
+	// --take deletes it.
+	if _, _, err := ApplySkills(owner, editedFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(owner, editedFile)); !errors.Is(err, os.ErrNotExist) || recordedHash(owner, editedFile) != "" {
+		t.Errorf("--take did not delete the retired skill and its record")
 	}
 }

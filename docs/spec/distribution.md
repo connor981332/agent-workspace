@@ -86,8 +86,9 @@ Then `aw new "<purpose>"`, or start a harness directly.
 ### Adding a project later
 
 `aw add project <alias> <repo-url>` updates `workspace.toml`, `.gitignore` and the generated
-instructions, clones the repository and runs its install. Running the readiness audit on the new
-project is recommended ([onboarding.md](onboarding.md)).
+instructions, clones the repository and runs its install. Running `aw audit` afterwards is
+recommended: it checks the new project's own code for what goes wrong in lanes
+([onboarding.md](onboarding.md)).
 
 ## Upgrades
 

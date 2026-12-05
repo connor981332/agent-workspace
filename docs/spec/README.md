@@ -74,7 +74,7 @@ shows where any value came from.
 | [ux.md](ux.md) | CLI principles, commands, and the new, resume, recap and finish flows. |
 | [owner-checkout.md](owner-checkout.md) | How the human's checkout is protected, and pair sessions. |
 | [distribution.md](distribution.md) | Binaries, pins, onboarding, upgrades and state migration. |
-| [onboarding.md](onboarding.md) | Agentic onboarding skills, the readiness audit and rehearsal. |
+| [onboarding.md](onboarding.md) | Agentic onboarding skills, the project check and rehearsal. |
 | [decisions.md](decisions.md) | Each design decision, its alternative and its cost, compared with the candidates. |
 
 ## Settled questions
