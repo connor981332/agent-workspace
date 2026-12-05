@@ -46,7 +46,7 @@ The CLI is part of the design, not an afterthought. Most of the tool's value is 
 | `aw pair` / `aw move-to-lane` / `aw try` | human | Work in the owner checkout ([owner-checkout.md](owner-checkout.md)) |
 | `aw setup` / `aw doctor` / `aw inspect` / `aw rehearse` | human; an agent may rehearse its own onboarding lane | Onboarding and diagnosis |
 | `aw snapshot <name>` / `aw restore <name>` / `aw snapshots` | both | Named copies of a lane's data, shared across the workspace |
-| `aw setup <lane>` | both | Rerun a lane's setup from its first incomplete step; an agent may do this for its own lane |
+| `aw setup <lane>` | both | Rerun a lane's prepare, then its setup from the first incomplete step; an agent may do this for its own lane |
 | `aw config explain <key>` | both | Effective value and where it came from |
 | `aw add module <name>…` / `aw modules` / `aw eject <module or file>` | human | Install, list and stop managing modules |
 | `aw infra up\|ps\|logs` / `aw infra down` | both / human | The shared infrastructure |

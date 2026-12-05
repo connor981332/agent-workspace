@@ -54,8 +54,9 @@ func OwnHolder(l state.Lane) (broker.Holder, error) {
 }
 
 // RunSetup runs what is left of a lane's setup: every step when projects is nil, else the steps at
-// claim time and those projects' own (lazy setup).
-func (w *App) RunSetup(ctx context.Context, m *lanes.Manager, l state.Lane, out io.Writer, projects []string) error {
+// claim time and those projects' own (lazy setup). rerunPrepare runs the prepare steps again even
+// when they finished, for aw setup <lane>.
+func (w *App) RunSetup(ctx context.Context, m *lanes.Manager, l state.Lane, out io.Writer, projects []string, rerunPrepare bool) error {
 	dir, err := m.StateDir(l.Number)
 	if err != nil {
 		return err
@@ -88,9 +89,10 @@ func (w *App) RunSetup(ctx context.Context, m *lanes.Manager, l state.Lane, out 
 		Provision: func(ctx context.Context, data string, fromPool bool) error {
 			return m.Data().Provision(ctx, m.ProviderLane(l), data, fromPool)
 		},
-		After:    func(ctx context.Context) error { return m.Data().Discover(ctx, m.ProviderLane(l)) },
-		Projects: projects,
-		Owner:    w.WS.Owner,
+		After:        func(ctx context.Context) error { return m.Data().Discover(ctx, m.ProviderLane(l)) },
+		Projects:     projects,
+		Owner:        w.WS.Owner,
+		RerunPrepare: rerunPrepare,
 	}
 	if sd, err := w.WS.StateDir(); err == nil {
 		r.CacheDir = sd
@@ -217,7 +219,7 @@ func (w *App) AwaitSetup(ctx context.Context, m *lanes.Manager, project string, 
 		if len(named) > 0 {
 			fmt.Fprintf(stderr, "aw: setting up %s in lane %s, on its first use\n", strings.Join(named, ", "), ui.Clean(l.Name))
 		}
-		if err := w.RunSetup(ctx, m, l, stderr, named); err != nil && !errors.Is(err, lifecycle.ErrRunning) {
+		if err := w.RunSetup(ctx, m, l, stderr, named, false); err != nil && !errors.Is(err, lifecycle.ErrRunning) {
 			return err
 		}
 	}
