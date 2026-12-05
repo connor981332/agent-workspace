@@ -2,6 +2,27 @@
 
 Newest first. A line starting with **Breaking:** is called out by `aw upgrade`.
 
+## 0.8.0
+
+- An owner session can be given the cleanup the human asks for: `aw delegate --scope housekeeping --session <harness>:<id>` grants one existing session proof-based `aw sweep --apply`, `aw sweep --refresh`, ignored-file cleanup and restore, `park` and `unpark`. It lasts as long as that session's verified process, or until `--ttl`, at most 8 hours, when there is no such process. It never covers raw deletion, product edits, `--pushed`, discard, setup, upgrade, generated declarations or grants. `aw delegate --status` and `--revoke` work with broken configuration. When the hook asks for approval, the exact command is recorded as an offer, so it is not asked again.
+- `aw sweep --clean-ignored <lane>` previews the undeclared ignored files that keep a lane, and what an apply would wait for. `--apply --check <id>` archives them byte for byte, outside recyclable lanes and without expiry, before removing them. `--project` and `--path` narrow it, and team guards are checked on every destination. `aw archives --files` lists those archives, and `--restore <id> [--to <directory>]` puts the files back: an identical file already there counts as restored, and a different one is refused before anything is copied.
+- `aw config generated add (<project> | --workspace) <path>…` drafts the minimal, comment-preserving `workspace.toml` change that declares build output `generated`. `--apply` writes it, for the human, a pair session, or a lane's own copy.
+- A plain `aw sweep` no longer asks the forge: it shows saved forge answers with their age. `aw sweep --refresh [lane]` fetches each lane's recorded base, asks the forge and records the answers, and is named where the old advice was `aw pull`. Every reason a lane is kept carries a structured next action in `--json` (blocker, target, command, authority, protects), and the output for people ends with "Needs you".
+- `aw sweep` names the ignored paths that keep a lane, and both ways past them. Sweep and file cleanup take a per-lane lock, so a concurrent claim or a new holder can no longer race them.
+- An owner session's refused write names what it would change: the owner's files, a lane it does not hold, aw's state or shared Git metadata. It gives a command that works and the exact grant that would cover it, and no longer suggests `attach` for another lane's files. Codex and OpenCode get the one command the human runs.
+- A session that has not attached to a lane can no longer write the owner's configured `secrets` files when the secrets safeguard is off.
+- `aw detach --session <harness>:<id> [--lane N]` releases another session's hold, such as a legacy launch placeholder, without the `AW_SESSION` workaround and with broken configuration. A provably live process refuses, naming the lane and work it protects.
+- A harness launched through a multiplexer is adopted at its first hook, keeps its launch alias across `/clear`, and moves its process identity when its session ID changes. `aw sweep` shows a live resumed process, not an exited one.
+- `aw adopt <remote-branch> [project…]` continues an existing remote branch or open merge request in a lane: it fetches the branch, points the lane's branch at it, sets the upstream and records the push name.
+- `aw backup [<label>]` saves the lane branch's tip in every repository under `refs/aw/backup/<lane>/<label>`. `--list` lists the backups, and `--restore` moves the branch back to one after saving where it was. Backups are never pushed.
+- `aw push --force-with-lease` replaces a rewritten lane branch on the remote only while the remote is still at the last-fetched tip.
+- `aw discard --force` removes a lane that has uncommitted changes. Every branch is still archived first; only the uncommitted changes are lost.
+- Lane claims could erase each other's `info/exclude` entries. All writers now append in a single write, and checkouts that are themselves worktrees work.
+- A session is told once per project that the project is not set up yet, and a repository hook that fails there says so.
+- `aw setup <lane>` points an older lane at `aw use` for a project the workspace gained later. A blocked or taken branch reads as "nothing was checked out", not "no lane was created".
+- With the secrets safeguard on, `git log A..B` is no longer refused as a path.
+- Git hook dispatchers and tmux commands leave unneeded quotes out; they behave the same.
+
 ## 0.7.0
 
 - **Breaking:** with `[user] multiplexer` set in your individual layer, `aw new` opens the lane in a new tab or window by default and leaves this terminal free, so one shell at the workspace root can start several lanes. `aw new --here` runs it in this terminal, as before. Inside tmux or herdr with no multiplexer set, `aw new` says how to set one. `aw resume` and `aw pair` still need `--mux` to open in the multiplexer.
