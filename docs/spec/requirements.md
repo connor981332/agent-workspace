@@ -257,6 +257,10 @@ expected but can follow.
 - **R95.** The framework ships a workspace-audit skill and an `aw audit` command that compare an
   existing configuration with the repositories and with what the running aw can do, discuss changes
   with a human, and apply only the agreed changes, through review.
+- **R96.** The framework ships a daily skill, `aw`, for working in a workspace: lanes and handoff,
+  running and serving, data, publishing, and what a refusal means. It is the same in every
+  workspace, managed like the onboarding skills, and `AGENTS.md`'s block names it, so that agents
+  load it when a task needs it (plans/agent-context.md, Phase 2).
 
 ## Non-functional
 

@@ -15,19 +15,23 @@ skills never look at what the team's own instructions say.
 **Branches / MRs:** `plan/agent-context` (#181, this plan). Builds on #179 (merged) and #180
 (`feat/retire-readiness-audit`, open), which reduce the onboarding skills to two and retire skills
 aw stops shipping. One stacked branch per phase, each against `master`: `feat/agent-context-1`
-(Phase 1).
+(#182, Phase 1), `feat/agent-context-2` (Phase 2).
 
 **Done:** The checks in "To verify first" (results below). Phase 1: aw writes no `CLAUDE.*` file;
 the personal layer reaches every harness at session start, with its precedence; `aw setup` removes
 the block earlier releases wrote to `CLAUDE.local.md`, in the owner checkout and each lane;
 `aw doctor` reports a file that hides `AGENTS.md` and a Claude Code older than v2.1.277; the audit
 skill offers to move a team's `CLAUDE.md` into `AGENTS.md`; R52, R53, decisions, sessions and
-harnesses docs, and the compose scenarios.
+harnesses docs, and the compose scenarios. Phase 2: the daily skill, named `aw` (owner, 2026-12-05),
+a folder of `SKILL.md` and five guides (lanes, running, data, publishing, refusals) written to
+`.claude/skills/aw/` and `.agents/skills/aw/`, each file managed and listed in `shipped.txt` as
+`aw/<file>`; one line in the framework block that names it; R96 and the
+`onboarding/daily-skill` scenario.
 
 **In progress:** Nothing.
 
-**Next step:** Phase 2, the daily skill, on `feat/agent-context-2`, stacked on
-`feat/agent-context-1`.
+**Next step:** Phase 3, the short core and generated facts, on `feat/agent-context-3`, stacked on
+`feat/agent-context-2`. 3.4 needs the owner's answer, or the recommendation recorded there.
 
 ## Decisions taken
 
@@ -127,11 +131,15 @@ behave like a fresh session.
    So the always-on block names the skill from Phase 2 on, not only after 3.1.
 3. **Topic guides: both harnesses read them.** With the skill pointing at `running.md` and
    `lanes.md` beside `SKILL.md`, each holding a check word, Claude Code read the guides with its
-   Read tool, and Codex with shell commands. Both repeated the check words. opencode was not
-   checked: aw gives it a command file, which it does not load by itself (3.4).
+   Read tool, and Codex with shell commands. Both repeated the check words.
+4. **OpenCode loads skill folders by itself** (checked while starting Phase 2, OpenCode 2.2.6). With
+   the same scratch workspace and prompts, `opencode run` loaded the skill from `.claude/skills/aw/`
+   and `.agents/skills/aw/` through its own skill tool for 5 of 5 tasks and 0 of 2 questions, and
+   read both guides. So the daily skill needs no OpenCode command file, and every harness aw
+   supports can load it (3.4).
 
 **Pending manual check for the owner:** the same trigger prompts in an interactive Claude Code
-session, and in opencode once 3.4 is settled. Rerun 2 whenever the skill's description changes
+session, and in Grok, which was not checked. Rerun 2 whenever the skill's description changes
 (2.4).
 
 ## Phase 1: no `CLAUDE.*` files, personal layer at session start
@@ -166,10 +174,15 @@ session, and in opencode once 3.4 is settled. Rerun 2 whenever the skill's descr
 2.2 The skill is static, the same in every workspace, so its hashes can live in `shipped.txt`.
    Workspace facts stay out of it (Phase 3.3).
 
-2.3 Name: open. `aw-workspace` reads too close to `aw-workspace-design` and `aw-workspace-audit`.
+2.3 Name: `aw` (owner, 2026-12-05), in a folder of its own, `.claude/skills/aw/`, as Omarchy's skill
+   is. `aw-workspace` read too close to `aw-workspace-design` and `aw-workspace-audit`.
 
 2.4 The trigger check from "To verify first" becomes a recorded manual check, rerun when the
-   description changes.
+   description changes. Rerun on 2026-12-05 with the shipped `SKILL.md` and guides, in Claude Code
+   2.1.337 with the framework block's line naming the skill: it loaded for 5 of 5 tasks and 0 of 2
+   questions, and read the guide for each task's topic (`running.md` for tests and servers,
+   `data.md` for a fresh database, `publishing.md` for a PR, `lanes.md` for an edit). The scratch
+   `AGENTS.md` held the draft's pointer line as well as the shipped one.
 
 ## Phase 3: a short always-on core, and generated facts
 

@@ -298,3 +298,6 @@ covered_by = "docs"
 
 [req.R95] # Workspace audit
 milestone = "M12"
+
+[req.R96] # The daily `aw` skill
+milestone = "M12"

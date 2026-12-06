@@ -34,8 +34,11 @@ type Descriptor struct {
 	// Settings are paths, relative to any directory, that hold the harness's own settings: a
 	// directory ends in "/". A localhost URL in them is a setting, not a port an application uses.
 	Settings []string
-	// Skill is where aw writes a skill for the harness, with %s for the skill's name, or "".
+	// Skill is where aw writes a single-file skill for the harness, with %s for the skill's name, or "".
 	Skill string
+	// SkillDir is the folder the harness finds skill folders in, each a SKILL.md with the guides
+	// beside it, or "" when it reads another harness's: Grok and OpenCode read Claude Code's.
+	SkillDir string
 	// Instructions is the harness's own instructions file, which it reads instead of AGENTS.md when
 	// the file exists, or "". aw never creates it: every harness gets the personal layer at session
 	// start (R53).
@@ -54,6 +57,7 @@ var all = []Descriptor{
 		Dirs:         []string{".claude"},
 		Settings:     []string{".claude/"},
 		Skill:        ".claude/skills/aw-%s/SKILL.md",
+		SkillDir:     ".claude/skills",
 		Instructions: "CLAUDE.md",
 	},
 	{
@@ -64,6 +68,7 @@ var all = []Descriptor{
 		Dirs:        []string{".codex", ".agents"},
 		Settings:    []string{".codex/", ".agents/"},
 		Skill:       ".agents/skills/aw-%s/SKILL.md",
+		SkillDir:    ".agents/skills",
 	},
 	{
 		Name:       "grok",

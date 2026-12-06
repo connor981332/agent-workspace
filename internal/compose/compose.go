@@ -58,7 +58,8 @@ This workspace runs several agents in parallel, each in its own lane.
 - Once you are in a lane, paths these instructions name, such as a ` + "`scratch/`" + ` directory, mean your lane root's copy, not the owner checkout's.
 - A repository that is not a project of this workspace can be cloned into your lane, for example under its ` + "`scratch/`" + `; aw's guards and hooks do not cover it, and its own conventions apply.
 - When you stop, or hand the work off for review with merge requests still open, run ` + "`bin/aw finish`" + ` so that the next session can pick up the work. It releases the lane; ` + "`bin/aw detach`" + ` releases it without a handoff.
-- When aw refuses something, its message says what to do instead.`
+- When aw refuses something, its message says what to do instead.
+- For anything else about working here, such as running tests or servers, ports, data, branches and merge requests, finishing, or a refusal from aw, use the ` + "`aw`" + ` skill.`
 
 // publishing is added when the publication safeguard is on, and carefully is added with any safeguard:
 // without them aw has no opinion about either.
@@ -349,7 +350,7 @@ func Drift(owner string) (status string) {
 	return "stale"
 }
 
-//go:embed skills/*.md
+//go:embed skills/*.md skills/*/*.md
 var skillFiles embed.FS
 
 //go:embed skills/shipped.txt
@@ -366,15 +367,37 @@ func shipped(name, hash string) bool {
 	return false
 }
 
-// Skills are the framework's onboarding skills, by name.
-var Skills = []string{"workspace-design", "workspace-audit"}
+// Skills are the skills aw ships, by name: the daily skill and the onboarding skills. A skill is
+// one file, skills/<name>.md, which each harness gets as its aw-<name> skill or command; or a
+// folder, skills/<name>/, whose SKILL.md and guides each harness that reads skill folders gets as
+// <name>/.
+var Skills = []string{"aw", "workspace-design", "workspace-audit"}
 
-// retired are the skills an earlier release of aw shipped and this one does not: shipped.txt lists
-// every skill aw ever shipped, so they need no list of their own.
+// units are the files of the skills aw ships, by their names in shipped.txt and the embedded
+// skills/: a single-file skill's name, or <skill>/<file> for a file of a folder skill, such as
+// aw/SKILL and aw/lanes.
+func units() []string {
+	var out []string
+	for _, name := range Skills {
+		entries, err := skillFiles.ReadDir("skills/" + name)
+		if err != nil {
+			out = append(out, name)
+			continue
+		}
+		for _, e := range entries {
+			out = append(out, name+"/"+strings.TrimSuffix(e.Name(), ".md"))
+		}
+	}
+	return out
+}
+
+// retired are the skill files an earlier release of aw shipped and this one does not: shipped.txt
+// lists every one aw ever shipped, so they need no list of their own.
 func retired() []string {
+	current := units()
 	var out []string
 	for _, line := range strings.Split(shippedSkills, "\n") {
-		if f := strings.Fields(line); len(f) == 2 && !strings.HasPrefix(f[0], "#") && !slices.Contains(Skills, f[1]) && !slices.Contains(out, f[1]) {
+		if f := strings.Fields(line); len(f) == 2 && !strings.HasPrefix(f[0], "#") && !slices.Contains(current, f[1]) && !slices.Contains(out, f[1]) {
 			out = append(out, f[1])
 		}
 	}
@@ -406,7 +429,7 @@ func EjectSkill(owner, target string) error {
 // take lists files to replace even though they differ from aw's record (aw upgrade --take), whether
 // they were edited, ejected or never recorded.
 func ApplySkills(owner string, take ...string) (changed []string, edited []string, err error) {
-	for _, name := range Skills {
+	for _, name := range units() {
 		data, err := skillFiles.ReadFile("skills/" + name + ".md")
 		if err != nil {
 			return nil, nil, err
@@ -491,7 +514,7 @@ func retireSkills(owner string, take []string) (removed, edited []string, err er
 				return nil, nil, err
 			}
 			// The skill's own folder goes too, when nothing else is in it.
-			if dir := filepath.Dir(path); filepath.Base(dir) == "aw-"+name {
+			if dir := filepath.Dir(path); filepath.Base(dir) == "aw-"+name || strings.Contains(name, "/") {
 				_ = os.Remove(dir)
 			}
 			if err := forgetHash(owner, target); err != nil {
@@ -503,11 +526,19 @@ func retireSkills(owner string, take []string) (removed, edited []string, err er
 	return removed, edited, nil
 }
 
+// skillTargets are where each harness finds a skill file: a single-file skill as its own skill or
+// command, a folder skill's file in each harness's skill folder.
 func skillTargets(name string) []string {
 	var out []string
+	skill, file, folder := strings.Cut(name, "/")
 	for _, d := range descriptor.All() {
-		if p := d.SkillPath(name); p != "" {
-			out = append(out, p)
+		switch {
+		case folder && d.SkillDir != "":
+			out = append(out, d.SkillDir+"/"+skill+"/"+file+".md")
+		case !folder:
+			if p := d.SkillPath(name); p != "" {
+				out = append(out, p)
+			}
 		}
 	}
 	return out
@@ -517,7 +548,7 @@ func skillTargets(name string) []string {
 // --eject accept each of them.
 func SkillPaths() []string {
 	var out []string
-	for _, name := range append(slices.Clone(Skills), retired()...) {
+	for _, name := range append(units(), retired()...) {
 		out = append(out, skillTargets(name)...)
 	}
 	return out
