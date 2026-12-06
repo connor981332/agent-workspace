@@ -171,7 +171,12 @@ session, every finding in `findings.md`.
   needs no agent, and for retrying a lane.
 - aw creates no `CLAUDE.md`. Claude Code stops reading `AGENTS.md` by itself when a `CLAUDE.md` or
   `CLAUDE.local.md` exists, so aw still adds the import to an existing `CLAUDE.md` and to the
-  `CLAUDE.local.md` it writes.
+  `CLAUDE.local.md` it writes. *Superseded 2026-12-05 (plans/agent-context.md):* aw causes neither
+  file to exist, directly or indirectly, and edits neither. The personal layer goes into each
+  session's start context instead of `CLAUDE.local.md`. `aw doctor` warns when a file at the
+  workspace root hides `AGENTS.md`, and `aw audit` offers to move a team's `CLAUDE.md` into
+  `AGENTS.md`. An `@AGENTS.md` line an earlier aw added stays, since removing it while the file
+  exists would hide `AGENTS.md`.
 - An agent launched after a failed setup can rerun `aw setup` only if the human says yes at the prompt,
   because that is a delegation.
 

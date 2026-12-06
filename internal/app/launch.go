@@ -139,5 +139,5 @@ const RehearseCommand = sandbox.RehearseCommand
 
 // ApplyCompose writes the managed instruction files from the configuration, and returns what changed.
 func ApplyCompose(ctx context.Context, ws *workspace.Workspace, c *config.Config) ([]compose.Result, error) {
-	return compose.Apply(ctx, ws.Owner, c.Workspace.Name, c.Workspace.Namespace)
+	return compose.Apply(ctx, ws.Owner, c.Workspace.Name)
 }

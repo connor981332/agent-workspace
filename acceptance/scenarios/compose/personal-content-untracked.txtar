@@ -14,32 +14,31 @@ exec git status --porcelain
 mkdir $XDG_CONFIG_HOME/agent-workspace
 cp $WORK/personal $XDG_CONFIG_HOME/agent-workspace/solo.md
 exec aw setup
-stdout 'CLAUDE.local.md: wrote your personal instructions'
-grep 'Call me Sam' CLAUDE.local.md
 ! grep 'Call me Sam' AGENTS.md
 exec git status --porcelain
 ! stdout .
 
-# A lane has it too, and is not dirtied by it.
+# A lane is not dirtied by it either.
 exec aw attach 'add feature flag'
-grep 'Call me Sam' .worktrees/01/CLAUDE.local.md
 exec git -C .worktrees/01 status --porcelain
 ! stdout CLAUDE
 
-# A harness with no personal file gets it when the session starts; one with a file does not.
+# Every harness gets it when a session starts, in the owner checkout and in a lane.
+exec awtest-hook session-start -
+stdout 'Call me Sam'
 exec awtest-hook -harness codex session-start -
 stdout 'Call me Sam'
 exec awtest-hook -harness grok session-start -
 stdout 'Call me Sam'
-exec awtest-hook session-start -
-! stdout 'Call me Sam'
+cd .worktrees/01
+exec awtest-hook -harness codex session-start -
+stdout 'Call me Sam'
+cd ../..
 
-# With the personal file gone, its block goes, and the rest of the file stays.
-exec sh -c 'echo "my own note" >> CLAUDE.local.md'
+# With the personal file gone, sessions get nothing more.
 rm $XDG_CONFIG_HOME/agent-workspace/solo.md
-exec aw setup
-! grep 'Call me Sam' CLAUDE.local.md
-grep 'my own note' CLAUDE.local.md
+exec awtest-hook session-start -
+! stdout 'personal instructions'
 
 -- personal --
 Call me Sam.

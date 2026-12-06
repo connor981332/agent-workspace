@@ -247,7 +247,7 @@ var ratchets = []ratchet{
 			"internal/providers": 19, "internal/harness": 14, "internal/app": 9,
 			"internal/mux": 7, "internal/launcher": 6, "internal/broker": 5,
 			"internal/workspace": 4, "internal/modules": 3, "internal/config": 2,
-			"internal/compose": 3, "internal/upgrade": 2, "internal/procs": 2, "internal/inspect": 2, "internal/problem": 1,
+			"internal/compose": 2, "internal/upgrade": 2, "internal/procs": 2, "internal/inspect": 2, "internal/problem": 1,
 		},
 	},
 }

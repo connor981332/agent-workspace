@@ -150,11 +150,11 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 		switch {
 		case r.Edited:
 			stderr.Printf("warning: %s\n", r.Note)
-		case r.Changed && r.Path != app.PersonalPath:
+		case r.Changed && r.Note != "":
+			out.Printf("%s: %s\n", r.Path, r.Note)
+		case r.Changed:
 			changed = true
 			out.Printf("%s: wrote the instructions\n", r.Path)
-		case r.Changed:
-			out.Printf("%s: wrote your personal instructions (Git ignores this file)\n", r.Path)
 		}
 	}
 	for _, r := range sandboxes {

@@ -196,6 +196,11 @@ hands off; a pair session works in the owner checkout, the human reviews the dif
 `aw move-to-lane` gives a branch when one is wanted. `aw audit` and `aw onboard` start pair
 sessions by default, and `--lane` starts one in a lane.
 
+The developer's personal instructions sit between the conversation and the team's: the session
+start context carries them, for every harness, saying that they take precedence over `AGENTS.md`
+and that what the human says in the conversation takes precedence over them (R53). aw writes them
+to no file: a `CLAUDE.local.md` would stop Claude Code reading `AGENTS.md`.
+
 ## State migration
 
 State schema 14:

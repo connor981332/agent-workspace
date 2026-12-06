@@ -1,6 +1,6 @@
 // Package compose writes what harnesses read as instructions (R52, R53, S13): a generated block in
-// AGENTS.md from the framework and team layers, the import in each harness's own file, and the
-// personal layer in a file Git never sees.
+// AGENTS.md from the framework and team layers, and the skills. The personal layer reaches each
+// session at its start (harness.personalContext), so aw writes no file for it.
 package compose
 
 import (
@@ -26,7 +26,7 @@ const (
 	TeamPath = ".aw/instructions.md"
 	// AgentsPath is the canonical instructions file, which holds the generated block.
 	AgentsPath = "AGENTS.md"
-	// ClaudeImport is the line that imports AGENTS.md into ClaudePath.
+	// ClaudeImport is the line that imports AGENTS.md into a Claude Code instructions file.
 	ClaudeImport = "@AGENTS.md"
 	managedPath  = ".aw/managed"
 	managedKey   = AgentsPath + "#aw-block"
@@ -37,13 +37,13 @@ const (
 
 var claude, _ = descriptor.Get("claude")
 
-var (
-	// ClaudePath is Claude Code's own file. aw does not create it: Claude Code reads AGENTS.md itself.
-	// When the file exists, Claude Code reads it instead of AGENTS.md, so it must import AGENTS.md.
-	ClaudePath = claude.Instructions
-	// PersonalPath is Claude Code's personal file. It is excluded from Git, never committed.
-	PersonalPath = claude.Personal
-)
+// ClaudePath is Claude Code's own file. aw never creates it, nor edits a team's: Claude Code reads
+// AGENTS.md itself, but only when neither this file nor LegacyPersonalPath exists.
+var ClaudePath = claude.Instructions
+
+// LegacyPersonalPath is Claude Code's personal file, where releases of aw before the agent-context
+// plan wrote the personal layer. aw now only removes its own block from it.
+const LegacyPersonalPath = "CLAUDE.local.md"
 
 // framework is the framework layer: how to work in any workspace.
 const framework = `## Working in this workspace
@@ -196,23 +196,31 @@ func read(path string) (string, error) {
 	return string(data), err
 }
 
-// Apply composes the instructions. It is safe to rerun, and it changes only its own block.
-func Apply(ctx context.Context, owner, name, namespace string) ([]Result, error) {
+// Apply composes the instructions. It is safe to rerun, and it changes only its own block. It never
+// creates a CLAUDE.md or CLAUDE.local.md: either one stops Claude Code reading AGENTS.md by itself.
+// It removes the personal block earlier releases wrote, from the owner checkout and each lane root.
+func Apply(ctx context.Context, owner, name string) ([]Result, error) {
 	agents, err := applyAgents(owner, name)
 	if err != nil {
 		return nil, err
 	}
 	out := []Result{agents}
-	claude, err := applyImport(owner)
-	if err != nil {
-		return out, err
+	roots := []string{owner}
+	lanes, _ := filepath.Glob(filepath.Join(owner, ".worktrees", "*", LegacyPersonalPath))
+	for _, f := range lanes {
+		roots = append(roots, filepath.Dir(f))
 	}
-	out = append(out, claude)
-	personal, err := applyPersonal(ctx, owner, namespace)
-	if err != nil {
-		return out, err
+	for _, root := range roots {
+		rel, _ := filepath.Rel(owner, filepath.Join(root, LegacyPersonalPath))
+		personal, err := applyPersonal(ctx, root, filepath.ToSlash(rel))
+		if err != nil {
+			return out, err
+		}
+		if personal.Changed {
+			out = append(out, personal)
+		}
 	}
-	return append(out, personal), nil
+	return out, nil
 }
 
 func applyAgents(owner, name string) (Result, error) {
@@ -254,75 +262,67 @@ func applyAgents(owner, name string) (Result, error) {
 	return res, err
 }
 
-func applyImport(owner string) (Result, error) {
-	res := Result{Path: ClaudePath}
-	path := filepath.Join(owner, ClaudePath)
+// applyPersonal removes what earlier releases of aw wrote to Claude Code's personal file in a
+// checkout: a block that imported AGENTS.md and held the personal layer, which now reaches each
+// session at its start instead (R53). The file goes when nothing else is in it. When something
+// else is, an @AGENTS.md line takes the block's place, because the file hides AGENTS.md from
+// Claude Code without it. A file Git tracks is the team's, and stays as it is.
+func applyPersonal(ctx context.Context, root, rel string) (Result, error) {
+	res := Result{Path: rel}
+	path := filepath.Join(root, LegacyPersonalPath)
 	text, err := read(path)
-	if err != nil {
+	if err != nil || text == "" {
 		return res, err
 	}
-	if text == "" {
-		return res, nil // no file: Claude Code reads AGENTS.md directly
+	before, _, after, found, err := findBlock(text, rel)
+	if err != nil || !found {
+		return res, err
 	}
-	for _, line := range strings.Split(text, "\n") {
-		if strings.TrimSpace(line) == ClaudeImport {
-			return res, nil
-		}
+	if _, err := run.In(root).Run(ctx, "ls-files", "--error-unmatch", "--", LegacyPersonalPath); err == nil {
+		return res, nil
 	}
+	rest := strings.TrimSpace(before + after)
 	res.Changed = true
-	if text != "" && !strings.HasSuffix(text, "\n") {
-		text += "\n"
+	if rest == "" {
+		res.Note = "removed the file aw wrote: your personal instructions reach each session when it starts"
+		return res, os.Remove(path)
 	}
-	return res, workspace.WriteFile(path, []byte(text+ClaudeImport+"\n"))
+	if !Imports(rest) {
+		rest = ClaudeImport + "\n\n" + rest
+	}
+	res.Note = "removed aw's block and kept the rest: your personal instructions reach each session when it starts"
+	return res, workspace.WriteFile(path, []byte(rest+"\n"))
 }
 
-// applyPersonal keeps the personal layer in the file Claude Code reads for it, which Git is told to
-// ignore through info/exclude, so nothing about it appears in the team repository. A harness without
-// such a file gets the personal layer in its session-start context instead (S13).
-func applyPersonal(ctx context.Context, owner, namespace string) (Result, error) {
-	res := Result{Path: PersonalPath}
-	personal, err := read(config.PersonalInstructions(namespace))
-	if err != nil {
-		return res, err
-	}
-	content := strings.TrimSpace(personal)
-	path := filepath.Join(owner, PersonalPath)
-	text, err := read(path)
-	if err != nil {
-		return res, err
-	}
-	before, _, after, found, err := findBlock(text, PersonalPath)
-	if err != nil {
-		return res, err
-	}
-	if content == "" && !found {
-		return res, nil
-	}
-	if _, err := run.In(owner).Run(ctx, "ls-files", "--error-unmatch", "--", PersonalPath); err == nil {
-		return res, fmt.Errorf("%s is committed in the workspace repository, so personal instructions cannot go there without changing the team's files → remove it from Git, or ask the team to", PersonalPath)
-	}
-	if err := workspace.Exclude(owner, "/"+PersonalPath); err != nil {
-		return res, err
-	}
-	next := ""
-	switch {
-	case content != "":
-		// Claude Code stops reading AGENTS.md by itself once this file exists, so it is imported here.
-		if next, err = splice(text, ClaudeImport+"\n\n"+content, PersonalPath); err != nil {
-			return res, err
-		}
-	default: // the personal file has gone: its block goes too, and whatever else is there stays
-		next = strings.TrimSpace(before+after) + "\n"
-		if next == "\n" {
-			res.Changed = true
-			return res, os.Remove(path)
+// Imports says whether an instructions file imports AGENTS.md.
+func Imports(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		if l := strings.TrimSpace(line); l == ClaudeImport || l == "@./"+AgentsPath {
+			return true
 		}
 	}
-	if next == text {
-		return res, nil
+	return false
+}
+
+// Hiding is a file in a checkout that makes Claude Code stop reading AGENTS.md by itself.
+type Hiding struct {
+	Path string
+	// Imports says the file imports AGENTS.md, so Claude Code still reads it.
+	Imports bool
+}
+
+// HidingFiles are the files at a checkout's root that make Claude Code read them instead of
+// AGENTS.md: it reads AGENTS.md itself only when none of them exists there or above.
+func HidingFiles(dir string) []Hiding {
+	var out []Hiding
+	for _, rel := range []string{ClaudePath, ".claude/" + ClaudePath, LegacyPersonalPath} {
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			continue
+		}
+		out = append(out, Hiding{Path: rel, Imports: Imports(string(data))})
 	}
-	res.Changed = true
-	return res, workspace.WriteFile(path, []byte(next))
+	return out
 }
 
 // Drift says how AGENTS.md's block differs from what aw would write: "" when it matches.
@@ -347,16 +347,6 @@ func Drift(owner string) (status string) {
 		return "edited"
 	}
 	return "stale"
-}
-
-// CopyPersonal gives a new lane the owner's personal file: a lane is its own worktree, and the file
-// is not in Git. It is best effort, because a lane works without it.
-func CopyPersonal(owner, laneRoot string) {
-	data, err := os.ReadFile(filepath.Join(owner, PersonalPath))
-	if err != nil {
-		return
-	}
-	_ = os.WriteFile(filepath.Join(laneRoot, PersonalPath), data, 0o644)
 }
 
 //go:embed skills/*.md
