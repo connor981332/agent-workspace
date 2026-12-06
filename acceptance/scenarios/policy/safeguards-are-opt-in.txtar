@@ -43,11 +43,11 @@ cd ../..
 
 # The instructions say nothing about what is not guarded, until it is.
 exec aw setup --harness claude
-! grep 'git push -u' AGENTS.md
+! grep 'Pushing and merge requests need' AGENTS.md
 ! grep 'by another route' AGENTS.md
 safeguards
 exec aw setup --harness claude
-grep 'git push -u' AGENTS.md
+grep 'Pushing and merge requests need' AGENTS.md
 grep 'by another route' AGENTS.md
 
 -- workspace.toml --

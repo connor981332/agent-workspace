@@ -3,10 +3,13 @@ package compose
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/connor981332/agent-workspace/internal/config"
 )
 
 // An earlier release's personal file in a temporary checkout, as aw wrote it then.
@@ -92,5 +95,55 @@ func TestHidingFiles(t *testing.T) {
 	want := []Hiding{{Path: "CLAUDE.md"}, {Path: ".claude/CLAUDE.md", Imports: true}}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("HidingFiles = %v, want %v", got, want)
+	}
+}
+
+// The shop example's facts, as aw composes them into the block.
+func TestFactsFromConfiguration(t *testing.T) {
+	c := &config.Config{
+		Lanes: config.Lanes{Setup: "eager", Data: map[string]*config.Data{
+			"db":    {Provider: "postgres", Databases: []string{"shop_development", "shop_test"}, Template: "shop_template"},
+			"cache": {Provider: "redis"},
+		}},
+		Resources: map[string]*config.Resource{
+			"rails":   {Kind: "process", Capacity: 1, Servers: []string{"monolith.rails", "monolith.webpack"}},
+			"android": {Kind: "token", Tokens: []string{"emulator-5554", "emulator-5556"}},
+		},
+		Commands: map[string]*config.Command{"e2e": {Project: "web", Needs: []string{"web-stack"}}},
+	}
+	got := facts(c)
+	for _, want := range []string{
+		"### This workspace",
+		"- Team commands, which run in the right project with the resources they need: `bin/aw e2e` runs in web, holding web-stack.",
+		"`android` (2 seats); `rails` (1 seat, starts monolith.rails and monolith.webpack)",
+		"`cache` (redis); `db` (postgres: shop_development, shop_test, cloned from shop_template)",
+		"`bin/aw restore <name>`",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("facts lack %q:\n%s", want, got)
+		}
+	}
+	if facts(&config.Config{Lanes: config.Lanes{Setup: "eager"}}) != "" {
+		t.Errorf("a workspace with nothing to say gets a facts heading")
+	}
+}
+
+// A long list is cut, and says where the rest is, so that the block stays short.
+func TestFactsKeepToTheBudget(t *testing.T) {
+	c := &config.Config{Lanes: config.Lanes{Setup: "eager"}, Commands: map[string]*config.Command{}}
+	for i := range 20 {
+		c.Commands[fmt.Sprintf("cmd-%02d", i)] = &config.Command{}
+	}
+	got := facts(c)
+	if !strings.Contains(got, "`bin/aw cmd-07`; and 12 more in workspace.toml") || strings.Contains(got, "cmd-08") {
+		t.Errorf("facts = %s", got)
+	}
+}
+
+// The core stays short: it is in every session's context, whatever the task.
+func TestCoreIsShort(t *testing.T) {
+	core := framework + carefully + "\n" + publishing + "\n" + skillPointer
+	if n := len(core); n > 1600 {
+		t.Errorf("the always-on core is %d bytes; keep it within 1600 and move the rest into the aw skill", n)
 	}
 }

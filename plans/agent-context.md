@@ -15,7 +15,7 @@ skills never look at what the team's own instructions say.
 **Branches / MRs:** `plan/agent-context` (#181, this plan). Builds on #179 (merged) and #180
 (`feat/retire-readiness-audit`, open), which reduce the onboarding skills to two and retire skills
 aw stops shipping. One stacked branch per phase, each against `master`: `feat/agent-context-1`
-(#182, Phase 1), `feat/agent-context-2` (Phase 2).
+(#182, Phase 1), `feat/agent-context-2` (#183, Phase 2), `feat/agent-context-3` (Phase 3).
 
 **Done:** The checks in "To verify first" (results below). Phase 1: aw writes no `CLAUDE.*` file;
 the personal layer reaches every harness at session start, with its precedence; `aw setup` removes
@@ -26,12 +26,17 @@ harnesses docs, and the compose scenarios. Phase 2: the daily skill, named `aw` 
 a folder of `SKILL.md` and five guides (lanes, running, data, publishing, refusals) written to
 `.claude/skills/aw/` and `.agents/skills/aw/`, each file managed and listed in `shipped.txt` as
 `aw/<file>`; one line in the framework block that names it; R96 and the
-`onboarding/daily-skill` scenario.
+`onboarding/daily-skill` scenario. Phase 3: the framework block is a short core (precedence, the
+human's checkout and `bin/aw attach`, the pair session, what a refusal means) and a line naming
+the skill and its path; the rest is in the skill; a "This workspace" section of facts composed
+from `workspace.toml` (projects, team commands and what they hold, shared resources and how to
+wait, each lane's data and how to restore it), at most 8 items a list; the session start context
+names the skill, and a lane's says how to finish; the `compose/workspace-facts` scenario.
 
 **In progress:** Nothing.
 
-**Next step:** Phase 3, the short core and generated facts, on `feat/agent-context-3`, stacked on
-`feat/agent-context-2`. 3.4 needs the owner's answer, or the recommendation recorded there.
+**Next step:** Phase 4, the onboarding skills, on `feat/agent-context-4`, stacked on
+`feat/agent-context-3`.
 
 ## Decisions taken
 
@@ -192,15 +197,22 @@ session, and in Grok, which was not checked. Rerun 2 whenever the skill's descri
    Shrinking first would leave agents with less guidance than today.
 
 3.2 The session start context (`startContext`) carries the core with the session's state: in which
-   lane, with which role and open notes, or in the owner checkout.
+   lane, with which role and open notes, or in the owner checkout. Measured on 2026-12-05 from a
+   lane with a personal file, 60 calls through the suite's hook helper: 15.4 ms median, against
+   17.6 ms on the branch before Phase 1, so no slower. Both include the helper's own process.
 
 3.3 aw composes workspace facts into its `AGENTS.md` block from `workspace.toml`: team commands
    and what each needs, scarce resources and how to wait for them, how data is reset. A size budget
-   keeps the block short.
+   keeps the block short: each list names at most 8 items and says how many more `workspace.toml`
+   has, and a test keeps the core within 1,600 bytes. A lane's data returns only to a named
+   snapshot (`bin/aw restore`); providers reset it only when a lane is recycled, so the facts say
+   that.
 
-3.4 Harnesses without hooks or skills (opencode loads no skill by itself) keep a block that is
-   enough on its own. Decide whether that means a longer block for everyone or a pointer to
-   `bin/aw help`.
+3.4 Harnesses without hooks or skills keep a block that is enough on its own. Decided with the
+   owner on 2026-12-05: one short block for everyone, whose line naming the skill also gives its
+   path (`.agents/skills/aw/SKILL.md`, with the guides beside it) for an agent whose harness loads
+   no skills, and `bin/aw help`. OpenCode 2.2.6 loads the skill by itself (result 4 above), so
+   this covers older OpenCode, harnesses a team declares, and other tools that read `AGENTS.md`.
 
 ## Phase 4: the onboarding skills
 

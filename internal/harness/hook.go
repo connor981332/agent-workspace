@@ -619,13 +619,17 @@ func startContext(s policy.Scope) string {
 	if s.Housekeeping {
 		extra += "\n\nThis session has housekeeping authority until " + s.HousekeepingExpires + ": ordinary proof-based sweep (without tip-archive pruning), aw sweep --refresh, aw sweep --clean-ignored <lane> and the apply command it prints (it archives first), aw archives --files --restore, park and unpark. It does not authorize product edits, raw deletion, --pushed, force, generated declarations or granting authority. Run aw delegate --scope housekeeping --status --json for expiry; --revoke ends it."
 	}
-	return startText(s) + extra
+	return startText(s) + extra + "\n\n" + skillHint
 }
+
+// skillHint closes every start context: the core is in AGENTS.md and here, and the rest of how to
+// work in the workspace is in the aw skill (plans/agent-context.md, 3.2).
+const skillHint = "For running tests or servers, data, branches, merge requests and finishing, use the aw skill (.agents/skills/aw/SKILL.md if your harness does not load skills)."
 
 func startText(s policy.Scope) string {
 	switch s.Role {
 	case policy.Lane:
-		return fmt.Sprintf("You are working in lane %s, at %s. Change files only inside it; you may read anywhere. If your working directory is elsewhere (your original harness cwd), start every shell command with cd %s && and use absolute paths inside the lane for file tools. Run bin/aw whoami if you are unsure.",
+		return fmt.Sprintf("You are working in lane %s, at %s. Change files only inside it; you may read anywhere. If your working directory is elsewhere (your original harness cwd), start every shell command with cd %s && and use absolute paths inside the lane for file tools. Run bin/aw whoami if you are unsure. When you stop, or hand the work off for review, run bin/aw finish --summary \"<what was done, and what to check>\" so that the next session can pick it up.",
 			s.LaneName, shell.Quote(s.LaneRoot), shell.Quote(s.LaneRoot))
 	case policy.Pair:
 		return "This is a pair session in the owner checkout, granted by the human. You act for the human: you may edit here and in the lanes, change the workspace's own configuration, and run the human's aw commands, such as aw upgrade, aw discard and aw sweep --apply. The team's guards and the safeguards it turned on still apply."
