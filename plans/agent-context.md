@@ -8,14 +8,15 @@ skills never look at what the team's own instructions say.
 
 ## Status
 
-**State:** PARTIALLY IMPLEMENTED
+**State:** FULLY IMPLEMENTED
 
 **Updated:** 2026-12-05
 
 **Branches / MRs:** `plan/agent-context` (#181, this plan). Builds on #179 (merged) and #180
 (`feat/retire-readiness-audit`, open), which reduce the onboarding skills to two and retire skills
 aw stops shipping. One stacked branch per phase, each against `master`: `feat/agent-context-1`
-(#182, Phase 1), `feat/agent-context-2` (#183, Phase 2), `feat/agent-context-3` (Phase 3).
+(#182, Phase 1), `feat/agent-context-2` (#183, Phase 2), `feat/agent-context-3` (#184, Phase 3),
+`feat/agent-context-4` (Phase 4).
 
 **Done:** The checks in "To verify first" (results below). Phase 1: aw writes no `CLAUDE.*` file;
 the personal layer reaches every harness at session start, with its precedence; `aw setup` removes
@@ -32,11 +33,16 @@ the skill and its path; the rest is in the skill; a "This workspace" section of 
 from `workspace.toml` (projects, team commands and what they hold, shared resources and how to
 wait, each lane's data and how to restore it), at most 8 items a list; the session start context
 names the skill, and a lane's says how to finish; the `compose/workspace-facts` scenario.
+Phase 4: the six fixes to the onboarding skills; both skills review the instructions agents get,
+the design skill in its new step 5 and the audit through it; the project check flags a project's own
+`CLAUDE.md`; ejecting a skill records the version aw shipped (`ejected@<hash>`), and `aw doctor`
+notes an ejected skill file when this aw ships a newer one, naming the `--take` command; the
+`upgrade/ejected-skill-newer` scenario.
 
 **In progress:** Nothing.
 
-**Next step:** Phase 4, the onboarding skills, on `feat/agent-context-4`, stacked on
-`feat/agent-context-3`.
+**Next step:** The owner reviews and merges #180 to #184 in order, and runs the pending manual
+checks below ("Results" and 2.4). Then this plan moves to FULLY VERIFIED.
 
 ## Decisions taken
 
@@ -238,9 +244,15 @@ session, and in Grok, which was not checked. Rerun 2 whenever the skill's descri
    - team knowledge aw cannot generate and agents lack, which goes in `.aw/instructions.md`.
    Each is offered to the human as a change. A `CLAUDE.md` is offered as a migration into
    `AGENTS.md` (decision 4). A project's own `CLAUDE.md`, if 1 above shows it matters, is a project
-   check finding, offered as a project change.
+   check finding, offered as a project change. It does matter (result 1), and the change offered is
+   an `AGENTS.md` in the project: checked on 2026-12-05, a session started inside a project with its
+   own `AGENTS.md` reads that file and the workspace's together.
 
-4.3 `aw doctor` notes an ejected skill that aw ships a newer version of (decision 5).
+4.3 `aw doctor` notes an ejected skill that aw ships a newer version of (decision 5). To tell a newer
+   version from the team's own edits, `--eject` now records the version aw shipped when the team
+   took the file over, as `ejected@<hash>` in `.aw/managed`. A plain `ejected` record, from before,
+   is noted only while the file still holds an older version aw shipped. Ejecting it again marks
+   the new version as seen and ends the note.
 
 ## Out of scope
 

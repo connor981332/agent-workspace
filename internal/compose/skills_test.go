@@ -98,7 +98,7 @@ func TestApplySkillsLeavesEjectedSkills(t *testing.T) {
 		t.Errorf("changed %v, edited %v: want neither for ejected skills", changed, edited)
 	}
 	for _, f := range []string{editedSkill, untouched} {
-		if recordedHash(owner, f) != ejected {
+		if !isEjected(recordedHash(owner, f)) {
 			t.Errorf("%s is recorded as %q, want it still ejected", f, recordedHash(owner, f))
 		}
 	}
@@ -258,5 +258,48 @@ func TestRetiredGuideLeavesTheSkillFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(owner, ".claude/skills/aw/SKILL.md")); err != nil {
 		t.Errorf("the skill's folder went with the retired guide: %v", err)
+	}
+}
+
+// doctor learns of an ejected skill file only when aw ships a version the team has not seen.
+func TestNewerThanEjected(t *testing.T) {
+	owner := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(owner, ".aw"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ApplySkills(owner); err != nil {
+		t.Fatal(err)
+	}
+	target := ".claude/skills/aw-workspace-audit/SKILL.md"
+	path := filepath.Join(owner, filepath.FromSlash(target))
+	if err := os.WriteFile(path, []byte("ours\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := EjectSkill(owner, target); err != nil {
+		t.Fatal(err)
+	}
+	if got := NewerThanEjected(owner); len(got) != 0 {
+		t.Errorf("just ejected, yet listed: %v", got)
+	}
+	// A later release ships another version: the record names the one the team saw.
+	if err := recordHash(owner, target, ejected+"@"+hashOf([]byte("an older audit\n"))); err != nil {
+		t.Fatal(err)
+	}
+	if got := NewerThanEjected(owner); !slices.Equal(got, []string{target}) {
+		t.Errorf("NewerThanEjected = %v, want [%s]", got, target)
+	}
+	// A record from before versions were kept says nothing about an edited file.
+	if err := recordHash(owner, target, ejected); err != nil {
+		t.Fatal(err)
+	}
+	if got := NewerThanEjected(owner); len(got) != 0 {
+		t.Errorf("an edited file with no version recorded was listed: %v", got)
+	}
+	// ...but a file that still holds an older version aw shipped is behind.
+	saved := shippedSkills
+	shippedSkills += hashOf([]byte("ours\n")) + "  workspace-audit\n"
+	t.Cleanup(func() { shippedSkills = saved })
+	if got := NewerThanEjected(owner); !slices.Equal(got, []string{target}) {
+		t.Errorf("NewerThanEjected = %v, want [%s]", got, target)
 	}
 }
