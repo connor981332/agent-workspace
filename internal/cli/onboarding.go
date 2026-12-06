@@ -437,7 +437,7 @@ aw setup after the merge.`,
 			if _, err := app.ApplyCompose(cmd.Context(), ws, c2); err != nil {
 				return err
 			}
-			out.Printf("Added project %s. Next: fill in its servers and install in workspace.toml, run aw doctor --projects, and commit.\n", alias)
+			out.Printf("Added project %s. Next: fill in its servers and install in workspace.toml, run aw doctor --projects, and commit. aw audit checks the new project with you.\n", alias)
 			return nil
 		}),
 	}

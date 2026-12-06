@@ -98,6 +98,10 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 		return err
 	}
 	for _, f := range skillEdits {
+		if app.RetiredSkill(f) {
+			errOut.Println("warning: " + retiredSkillEdited(f, frameworkVersion()))
+			continue
+		}
 		errOut.Printf("warning: %s was edited by hand, so aw left it alone\n", f)
 	}
 	sandboxes, err := app.SetupSandboxes(ws, c)

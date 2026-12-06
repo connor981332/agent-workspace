@@ -52,7 +52,7 @@ The CLI is part of the design, not an afterthought. Most of the tool's value is 
 | `aw infra up\|ps\|logs` / `aw infra down` | both / human | The shared infrastructure |
 | `aw webhook <provider>` | both | Send a provider's sandbox webhooks to this lane |
 | `aw plan new\|list\|promote` / `aw check-docs` | both | Plans and their conventions |
-| `aw inspect` / `aw doctor --projects` | both | Facts about the projects, and the deterministic readiness audit |
+| `aw inspect` / `aw doctor --projects` | both | Facts about the projects, and the deterministic project check |
 | `aw onboard` | human | Agent-proposed configuration in a lane |
 | `aw audit [--focus text]` | human | A conversation with an agent about the existing configuration, against the repositories and this aw; agreed changes go in a lane (`aw onboard --review` starts it too) |
 | `aw changelog [--since v]` | both | What changed in aw, by default since `[workspace] audited_with`; `--json` names the keys each item touches |

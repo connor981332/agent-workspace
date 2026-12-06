@@ -9,9 +9,10 @@ Approval is not only the review of the finished merge request. aw adapts to the 
 are, so where a project already offers several setups (a devcontainer or the host, an in-memory
 event bus or real Kafka, opt-in Compose profiles), the design skill asks the human to choose among
 them, with the tradeoffs and a recommendation, before it writes any configuration, and records the
-choice. A project change is offered as an option with its tradeoff, never assumed: the readiness
-audit sorts each finding into what aw should handle, a real lane problem in the project, and what
-to accept with a reason, and only the second becomes a project change, if the human chooses it.
+choice. A project change is offered as an option with its tradeoff, never assumed: the design
+skill's project check sorts each finding into what aw should handle, a real lane problem in the
+project, and what to accept with a reason, and only the second becomes a project change, if the
+human chooses it.
 
 ## Skills as framework content
 
@@ -21,6 +22,12 @@ not conflict with shipping no product content (requirement R82). What they produ
 team.
 
 They can be invoked from any supported harness, or through `aw onboard`.
+
+There are two: workspace-design and workspace-audit. A skill aw stops shipping is retired: the next
+`aw setup` or `aw upgrade` deletes its files when they hold what aw wrote. A file someone edited
+stays until they choose, as for any managed file: `--take` deletes it and `--eject` keeps it as the
+team's. `skills/shipped.txt` lists every version aw ever shipped, so the retired skills need no list
+of their own. readiness-audit was retired into the design skill's project check.
 
 `aw onboard` is the single entry point. It runs `aw setup`, reports what `aw inspect` finds, and
 launches the default harness with the right skill, as a pair session in the owner checkout: the
@@ -67,9 +74,10 @@ For each project, the agent decides and explains:
 It writes `workspace.toml`, the hook scripts and `docs/workspace-design.md`, which records each
 decision and the reason, in the style of a decisions document.
 
-## The readiness-audit skill
+### Checking the projects
 
-Prompt, in spirit: *what must change in each project so it works well in lanes?*
+The design skill also checks each project's own code. Prompt, in spirit: *what goes wrong in this
+project when several copies run side by side, one per lane?*
 
 Findings, each with its fix:
 
@@ -82,8 +90,11 @@ Findings, each with its fix:
 - Secrets read in ways that break through links, or printed in logs.
 - Absolute paths that differ between host and container.
 
-The fixes are proposed as a change set: the same branch in each affected project, linked merge
-requests and a merge order. They can be handed to the implementer role.
+Each finding goes into one of three groups: a gap in aw, reported as a request for aw; a real lane
+problem in the project, offered as an option with its tradeoff; or accepted, in the project's
+`accepted_findings` with the reason. The project changes the human chooses are proposed as a change
+set: the same branch in each affected project, linked merge requests and a merge order. They can be
+handed to the implementer role.
 
 Every finding that a program can check becomes part of `aw doctor --projects`, and the most
 important ones become lane guards, so a fixed problem stays fixed and old branches that predate the
@@ -151,5 +162,5 @@ The deterministic part comes from aw, so the agent judges rather than searches:
 `aw inspect --json` carries all of these, and `aw upgrade` mentions `aw audit` when the versions it
 skipped touch keys the workspace sets, or aw has suggestions.
 
-This audits the workspace's configuration. The readiness audit above checks the projects, and the
-two are separate skills.
+This audits the workspace's configuration, and runs the design skill's project check on a project
+that is new or whose servers, storage or setup changed.

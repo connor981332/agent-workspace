@@ -241,12 +241,15 @@ expected but can follow.
 
 - **R85.** The framework ships a workspace-design skill that proposes projects, lanes, resources,
   providers and lifecycle hooks from facts gathered by `aw inspect`.
-- **R86.** The framework ships a readiness-audit skill that finds what each project must change to
-  work in lanes and proposes the changes as a change set.
+- **R86.** The workspace-design skill checks each project's own code for what goes wrong in lanes,
+  sorts each finding into what aw should handle, a project change and what to accept, and proposes
+  the project changes the human chooses as a change set. This was once a separate readiness-audit
+  skill; aw removes a retired skill's files from a workspace, keeping any a person edited until they
+  choose.
 - **R87.** `aw rehearse` creates two lanes at once, sets them up, starts their servers, checks that
   they do not collide and tears them down, leaving nothing behind.
 - **R88.** Skill output is committed only through human review.
-- **R89.** The deterministic part of the readiness audit runs as `aw doctor --projects`.
+- **R89.** The deterministic part of the project check runs as `aw doctor --projects`.
 - **R95.** The framework ships a workspace-audit skill and an `aw audit` command that compare an
   existing configuration with the repositories and with what the running aw can do, discuss changes
   with a human, and apply only the agreed changes, through review.

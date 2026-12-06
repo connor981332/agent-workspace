@@ -32,9 +32,9 @@ exec aw setup
 stderr '.agents/skills/aw-workspace-audit/SKILL.md was edited by hand'
 
 # An unedited skill ejected stays ejected too, rather than being recorded again.
-exec aw upgrade --to $AW_NEW_VERSION --eject .claude/skills/aw-readiness-audit/SKILL.md --take .agents/skills/aw-workspace-audit/SKILL.md
+exec aw upgrade --to $AW_NEW_VERSION --eject .claude/skills/aw-workspace-design/SKILL.md --take .agents/skills/aw-workspace-audit/SKILL.md
 stdout 'Next: commit this'
-exec sh -c 'echo "# later" >> .claude/skills/aw-readiness-audit/SKILL.md'
+exec sh -c 'echo "# later" >> .claude/skills/aw-workspace-design/SKILL.md'
 exec aw upgrade --to $AW_NEW_VERSION
 ! stderr 'edited by hand'
 
@@ -44,3 +44,15 @@ exec aw upgrade --to $AW_NEW_VERSION --take .claude/skills/aw-workspace-audit/SK
 exec sh -c 'echo "# again" >> .claude/skills/aw-workspace-audit/SKILL.md'
 exec aw setup
 stderr '.claude/skills/aw-workspace-audit/SKILL.md was edited by hand'
+
+# A skill whose record was lost can still be ejected, not only taken.
+exec sh -c 'grep -v "aw-workspace-audit/SKILL.md" .aw/managed > m; mv m .aw/managed'
+exec sh -c 'echo "# lost record" >> .agents/skills/aw-workspace-audit/SKILL.md'
+exec sh -c 'grep -v ".agents/skills/aw-workspace-audit/SKILL.md" .aw/managed > m; mv m .aw/managed'
+! exec aw upgrade --to $AW_NEW_VERSION
+stderr '.agents/skills/aw-workspace-audit/SKILL.md was edited by hand'
+exec aw upgrade --to $AW_NEW_VERSION --eject .agents/skills/aw-workspace-audit/SKILL.md --take .claude/skills/aw-workspace-audit/SKILL.md
+stdout '.agents/skills/aw-workspace-audit/SKILL.md is yours now'
+exec aw upgrade --to $AW_NEW_VERSION
+! stderr 'edited by hand'
+grep '# lost record' .agents/skills/aw-workspace-audit/SKILL.md

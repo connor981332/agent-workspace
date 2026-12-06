@@ -1,3 +1,47 @@
+# aw removes the files of a skill it no longer ships, readiness-audit, when they hold what aw wrote,
+# so agents stop finding it. One edited by hand stays until the human chooses: --take deletes it,
+# --eject keeps it as the team's.
+# req: R18 R86
+# source: retiring readiness-audit into workspace-design
+# milestone: M12
+
+owner-may-change
+workspace solo --single --init
+exec aw setup
+# Stand in for a workspace an earlier aw set up: the last readiness-audit it shipped, in each harness.
+mkdir .claude/skills/aw-readiness-audit .agents/skills/aw-readiness-audit
+cp $WORK/readiness-audit.md .claude/skills/aw-readiness-audit/SKILL.md
+cp $WORK/readiness-audit.md .agents/skills/aw-readiness-audit/SKILL.md
+cp $WORK/readiness-audit.md .opencode/commands/aw-readiness-audit.md
+exec sh -c 'echo "# our own step" >> .opencode/commands/aw-readiness-audit.md'
+
+exec aw setup
+! exists .claude/skills/aw-readiness-audit
+! exists .agents/skills/aw-readiness-audit
+stderr '.opencode/commands/aw-readiness-audit.md is a skill aw no longer ships, but it was edited by hand, so aw left it alone → delete it with aw upgrade --to .* --take .opencode/commands/aw-readiness-audit.md, or keep it as yours with --eject'
+grep '# our own step' .opencode/commands/aw-readiness-audit.md
+! grep 'readiness-audit' .aw/managed
+
+env AW_MIRROR=$AW_NEW_MIRROR
+! exec aw upgrade --to $AW_NEW_VERSION
+stderr 'is a skill aw no longer ships'
+stderr 'managed files need a decision'
+
+# --eject keeps it, and nothing asks again.
+exec aw upgrade --to $AW_NEW_VERSION --eject .opencode/commands/aw-readiness-audit.md
+stdout 'is yours now'
+stdout 'Next: commit this'
+exec aw setup
+! stderr 'no longer ships'
+exists .opencode/commands/aw-readiness-audit.md
+
+# --take deletes it.
+exec aw upgrade --to $AW_NEW_VERSION --take .opencode/commands/aw-readiness-audit.md
+stdout 'Next: commit this'
+! exists .opencode/commands/aw-readiness-audit.md
+! grep 'readiness-audit' .aw/managed
+
+-- readiness-audit.md --
 ---
 name: aw-readiness-audit
 description: Find what keeps each project from working well in lanes, sort each finding into what aw should handle, what the project could change, and what to accept, and offer the project changes as options.

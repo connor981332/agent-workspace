@@ -37,8 +37,8 @@ suggestions you decline in [audit] declined, so they are not raised again.
 --focus starts the conversation with your question, such as --focus "should api move to a
 devcontainer?".
 
-This audits the workspace's configuration. To find what the projects themselves must change to
-work in lanes, use aw doctor --projects and the readiness-audit skill.`,
+It also checks a project that is new or changed for what goes wrong in lanes, as aw onboard's
+design does; aw doctor --projects is the part of that check a program can make.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
 			return startConfigAgent(cmd, auditAgent(focus, harness, dropOtherHooks, inLane))

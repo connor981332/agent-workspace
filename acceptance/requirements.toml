@@ -265,7 +265,7 @@ milestone = "M10"
 [req.R85] # Workspace-design skill
 milestone = "M11"
 
-[req.R86] # Readiness-audit skill
+[req.R86] # Project check in the workspace-design skill
 milestone = "M11"
 
 [req.R87] # `aw rehearse`
