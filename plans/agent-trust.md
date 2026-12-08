@@ -1,0 +1,214 @@
+# Agent trust: sorting aw's rules into the new tiers
+
+## Status
+
+- **State:** PLANNED
+- **Updated:** 2026-12-08
+- **Branches / MRs:** `docs/agent-principles` (the principles, `docs/spec/trust.md` and this plan)
+- **Done:** principles revised; every default rule and owner-only command sorted; the owner's
+  decisions recorded (2026-12-08, "Decisions" below)
+- **In progress:** nothing
+- **Next step:** Phase 1, from a new session; each phase updates this block when it finishes
+
+The principles are in agent-workspace's `AGENTS.md` (principles 2, 3, 4 and 8) and in
+`docs/spec/trust.md`, which says what earns each tier. This plan applies them to every rule aw
+has today. It covers aw's own defaults only: the opt-in safeguards, team guards and roles keep
+the tier the team chose.
+
+## What the survey found
+
+The tier machinery is already there and mostly right. dogfood-0.3 (Phase 6) introduced the five
+tiers, and most of what aw stops today already *asks* instead of refusing. The friction comes from
+four places, and each is a default rather than the machinery:
+
+1. **The owner checkout's default.** `owner_sessions = "normal"` plus the framework core in
+   `AGENTS.md` ("Before changing anything, run `bin/aw attach`") puts every session the human
+   starts in their own checkout on the redirect tier for its first write. That is the pairing
+   story: the agent does what it is told, ends up in a lane, and the human's setup changes under
+   them. Principle 7 ("when the human is present, their review is the safeguard") already says
+   otherwise.
+2. **The bootstrap gap.** The hook asks for owner-only commands, and once a workspace has hooks
+   the CLI trusts that (`unguardedAgent`, `internal/cli/pair.go:47`). Before hooks exist, nothing
+   could have asked, so the CLI refuses `init`, `setup`, `onboard` and `add` outright. That is
+   exactly the moment onboarding needs them.
+3. **Fail closed in lanes.** A path, directory or option aw cannot determine is a hard stop in a
+   lane (`computedRule`, `pathsRule`, `gitRule`'s unknown options). The human could judge these at
+   a glance.
+4. **Harnesses that cannot ask.** Codex and OpenCode turn every ask into "ask the human to run it
+   themselves", which is the relay principle 2 now calls a bug.
+
+## Decisions
+
+The owner settled the open questions on 2026-12-08:
+
+1. **Lanes follow their work, not one branch.** An agent may split a task into several branches
+   in one lane, the way a person splits a ticket into three. A lane owns every branch it creates,
+   and aw tracks, hands off and proves merged all of them. Creating, switching and renaming
+   branches in a lane is silent. Updating a branch the lane did not create (another lane's, the
+   owner's) stays refused by the `reference-transaction` hook, because that is someone else's work.
+2. **Agents can coordinate other agents.** A session in the owner checkout can act as a foreman:
+   it starts lanes, follows their progress, winds finished ones down and hands work between them.
+   It has more authority than a lane session, and lane sessions have less: they do their own work.
+   `aw new`, `open`, `resume`, `park`, `unpark`, `finish`, proof-based `sweep --apply` and
+   discarding a lane with no live session are silent for the owner checkout's session, and a
+   warning for a lane session, which can ask the human in the conversation or go ahead when it
+   judges that right. This must work from an agent's shell (Phase 4).
+3. **The pair default applies to existing workspaces too.** `aw upgrade` moves
+   `owner_sessions = "normal"` to the new default and says so in the changelog. Anyone who wants
+   the old behavior sets `"lane"`.
+
+## The sorting
+
+These rows include the decisions above.
+
+Columns: the rule and where it lives; its tier today; the proposed tier; why. Rows marked **=**
+keep their tier.
+
+### Files and paths
+
+| Rule | Today | Proposed | Why |
+|---|---|---|---|
+| Lane writes outside itself, into the owner checkout (`boundary`) | Redirect | = | Someone else's checkout, and the fix (the lane's copy) is one path away. |
+| Lane writes into another lane (`boundary`) | Redirect | = | Someone else's work in progress. |
+| Lane session running from the owner checkout with a relative path or a search with no path (`decideFiles`) | Redirect | = | The agent meant its lane; the fix is an absolute path. |
+| Lane reads the owner's copy (`ownerCopyNote`, `pathsRule` reads) | Warn | = | |
+| Path in a project the lane has not checked out (`useRedirect`) | Redirect | = | One command (`aw use`) fixes it. Later: the hook can't check out in 8 ms, but `aw run` and `aw serve` could do it for the agent. |
+| Unattached session writes in the owner checkout (`unattachedWrite`, `unattachedRule`) | Redirect (attach) | **Silent** by default (pair) | Principle 3: the human decides where agents work. Becomes Warn only when another session is also writing there. `owner_sessions = "lane"` keeps today's redirect. Applies to existing workspaces on upgrade (decision 3). |
+| Unattached session writes in a lane it does not hold (`unattachedRefusal`) | Redirect | = | Someone else's work in progress. |
+| Unattached session writes aw's state or shared Git metadata (`unattachedRefusal`) | Redirect | = | aw keeps these consistent; its commands are the fix. |
+| Unattached command aw cannot classify (`unattachedRule`) | Guard | **Silent** under the pair default; = under `"lane"` | Same reason as the row above it. |
+| Secret link write without the `secrets` safeguard (`secretLinkWrite`) | Guard | = | The owner's secrets, shared read-only into every lane. |
+
+### What aw cannot read
+
+| Rule | Today | Proposed | Why |
+|---|---|---|---|
+| Command name computed at run time (`computedRule`) | Hard stop | **Guard** | Uncertainty costs one tier; the human sees the command. Refused only where the harness cannot ask. |
+| Path or option value aw cannot determine (`computedRule`, `pathsRule`) | Hard stop | **Guard** | As above. |
+| `cd` to an undeterminable directory in a lane (`pathsRule`) | Hard stop | **Guard** | As above. |
+| Script piped into an interpreter (`computedRule`) | Hard stop | **Guard** | As above. The message keeps its advice to save the script first. |
+| Git option aw cannot determine (`gitRule`) | Hard stop | **Guard** | As above. |
+| Unparseable shell command, rule in force (`decideShell`) | Hard stop | **Guard** | As above. |
+| Unreadable hook payload | Hard stop | = | aw does not know what the call is, so there is nothing to show the human. |
+| Invalid configuration: everything but the way back out (`decideBroken`) | Hard stop | **Guard**, and writes to `workspace.toml` and `.aw/` allowed | An agent that broke the configuration today cannot fix it, and the human relays. |
+
+### Git (defaults, without `git-safety`)
+
+| Rule | Today | Proposed | Why |
+|---|---|---|---|
+| `git -c core.hooksPath`, `core.fsmonitor`, `core.sshcommand`, aliases (lane) | Hard stop | = | Turning the guards off. |
+| New, switched or renamed branch in a lane (`gitRule`, `laneBranchChange`, the ref hook) | Redirect | **Silent** | Decision 1: the lane owns every branch it creates. |
+| Updating a branch the lane did not create (the ref hook) | Hard stop (in Git) | = | Another lane's or the owner's work. Checking one out is allowed, with a note that commits there change someone else's branch. |
+| `git worktree` other than `list`, in a lane | Redirect | = | aw manages the lane's worktrees. |
+| `git worktree` other than `list`, in the owner checkout | Redirect | **Silent** | The human's checkout. aw only has to notice worktrees it did not make, which `aw doctor` can do. |
+| `git config` and `git remote` writes, in a lane | Guard | = | Shared with the owner checkout and every lane. |
+
+### Processes, servers, multiplexers
+
+| Rule | Today | Proposed | Why |
+|---|---|---|---|
+| Starting a configured server directly, in a lane (`serverRule`) | Redirect | = | Ports and seats are shared. `aw serve` is the one right way. |
+| Starting a configured server directly, unattached (`serverRule`) | Redirect | **Silent** under the pair default | The owner's own seat, which the human uses this way. |
+| Lane runs a command in a multiplexer pane outside the lane (`muxRule`) | Hard stop | = | The guards cannot see it: turning them off. |
+
+### aw's own commands (`ownerOnlyRule` in the hook, `refuseAgent` in the CLI)
+
+Today every command in this table is Guard in the hook. In the CLI it is refused outright where no
+hooks are installed, and in harnesses that cannot ask. "Pair" means a pair session, which runs
+all of them today and keeps doing so.
+
+| Command | Today | Proposed | Why |
+|---|---|---|---|
+| `aw init` | Guard | **Silent** | Creates a workspace; refuses if there is one. Nothing to protect. |
+| `aw setup` | Guard | **Silent** before this person's setup; **Warn** after | Idempotent and safe to rerun (R12). It installs the guards rather than removing them. Its container question becomes a flag. |
+| `aw add project` / `aw add module` | Guard (owner checkout); allowed in a lane | **Silent** before setup; = after, outside a pair session | After setup it changes the team's configuration directly, which needs review (principle 9). A pair session or a lane's merge request is that review. |
+| `aw onboard` | Guard | **Silent** | From an agent, it hands that agent the design skill; the proposal still goes through review. |
+| `aw rehearse` | Guard (own lane allowed) | **Silent** | Throwaway lanes, torn down after. |
+| `aw new`, `aw open`, `aw resume` | Guard | **Silent** for the owner checkout's session, **Warn** in a lane | Decision 2: the foreman starts work. Lane limits (R46) already cap the load. |
+| `aw park`, `aw unpark` | Guard | **Silent** for the owner checkout's session, **Warn** in a lane | Reversible; changes nothing in the lane. |
+| `aw discard`, the caller's own lane, or a lane with no live session | Guard | **Silent** for the owner checkout's session, **Warn** in a lane | The branches are archived first (R27) and `aw archives --restore` brings them back. |
+| `aw discard`, a lane a live session holds | Guard | = | Someone else's work in progress. |
+| `aw sweep --apply` (proof-based) | Guard | **Silent** for the owner checkout's session, **Warn** in a lane | Removes only work proven merged (principle 1). Nothing is lost. |
+| `aw sweep --pushed --apply` | Guard | = | Removes clean lanes whose work is not merged yet, archived. |
+| `aw sweep --refresh` | Guard | **Silent** | A fetch and a forge query, asked for by name; nothing changes. |
+| `aw sweep --clean-ignored --apply` | Guard | = for another lane; **Warn** for the caller's own | Archives first, but ignored files are where local data and secrets live. |
+| `aw archives --restore`, `--files --restore` | Guard | **Warn** | Adds branches or files back; removes nothing. |
+| `aw move-to-lane` | Guard | **Silent** in a pair session (as today); = otherwise | Moves the owner's uncommitted work. With the pair default, the session moving it is the one working with the human. |
+| `aw try` | Guard | = outside a pair session | Changes what the human's editor and server are looking at, under them. |
+| `aw pull` | Guard | = outside a pair session | Updates the human's checkouts under them. |
+| `aw pair` (granting) | Guard | = | Grants authority. Under the pair default it matters only with `owner_sessions = "lane"`. |
+| `aw delegate` (granting) | Guard | = | Grants authority. An agent approving its own grant would be turning the guards off. |
+| `aw upgrade` | Guard | = | Every running session switches version at its next call (settled question 1). |
+| `aw containers up` | Guard | **Warn** when nothing uses the container; = otherwise | Starting is reversible; recreating under someone is not. |
+| `aw containers` recreate / down, `aw infra down` | Guard | = | Shared; someone else's work in progress (R49, R73). |
+| `aw supervise` | Guard | = | Installs a user service that outlives the workspace. |
+| `aw eject` | Guard | = | Changes what aw manages, team-wide. |
+| `aw config generated add --apply` | Hard stop under housekeeping | **Guard** | It changes `workspace.toml`, which a person reviews; asking is that review. |
+
+### Harnesses that cannot ask
+
+Codex and OpenCode turn every Guard into a refusal that sends the human to a terminal. Options:
+
+1. Keep it, as `trust.md` does for now: one relay, named, until those harnesses can ask.
+2. A guard-tier refusal records a pending approval, and the human approves it with one keystroke in
+   an aw surface they already have open (the `aw` status view, a desktop notification).
+3. Use the harness's own approval mechanism where there is one, such as Codex's approval policy for
+   commands, so that aw's hook hands the call to it instead of refusing.
+
+Recommendation: research 3 first. It is the only one with no relay at all.
+
+## Phases
+
+Each phase is one session, run from this plan, and ends with its tests, the acceptance scenarios
+it names, and this status block updated. The order puts onboarding's dependencies first.
+
+1. **Bootstrap.** `refuseAgent` (`internal/cli/pair.go`) lets `init`, `setup`, `add` and `onboard`
+   through when the workspace has no aw hooks or this person has not run setup. Every setup
+   question gets a flag, and a non-interactive run that needs an answer stops and names it.
+   `aw onboard` from an agent runs setup and hands the calling agent the workspace-design skill
+   instead of starting a harness. Check first whether Claude Code applies hooks installed during a
+   session; `trust.md` says what follows either way. Acceptance: an agent session, in a directory
+   holding only Git repositories, gets from `aw init` to a rehearsed proposal on a lane branch
+   without a person running anything.
+2. **The owner checkout.** `owner_sessions` defaults to `"pair"`; `"normal"` becomes `"lane"`, and
+   `aw upgrade` moves existing workspaces to the new default (decision 3). The framework core in
+   `internal/compose/compose.go` and the `aw` skill say when a lane helps, instead of "before
+   changing anything, attach". Add the warn notes for another session writing in the checkout,
+   and for a file also changed in a lane.
+3. **Uncertainty costs one tier.** The "What aw cannot read" rows, and recovery from a broken
+   configuration.
+4. **The foreman, and lanes that follow their work.** Decisions 1 and 2:
+   - A lane records every branch it creates, per project. Handoff, `aw recap`, merge proof and
+     `sweep` cover all of them; a lane is recyclable only when every one is proven merged. The ref
+     hook allows the lane's own branches and refuses the rest. `aw push`, change sets and the
+     state schema (with a migration) follow.
+   - `aw new` from an agent must never replace the agent's process with a harness, as it does today
+     without a multiplexer (`internal/cli/run.go`). With a multiplexer it opens a background tab;
+     without one it refuses and names the multiplexer setting, or starts the harness headless where
+     the harness has a non-interactive mode. It takes the task as a prompt (`aw new "<purpose>"
+     --prompt "<instructions>"`), so the foreman can brief the session it starts.
+   - The foreman's view: `aw --json` and `aw recap --json` already give status; add what a foreman
+     needs to follow up without a person, such as which lanes are waiting on the human and which
+     finished with a handoff.
+   - The rest of the aw commands table.
+5. **Harnesses that cannot ask.** Whichever option the research supports.
+6. **Specs and docs.** Everything `trust.md` lists under "Where the other documents still describe
+   the earlier behavior", then delete that section.
+7. **One-prompt onboarding.** What the site hands a person, and what makes it work end to end:
+   - A canonical onboarding prompt, kept in this repository and published on the site, and an
+     agent-facing install guide at a stable URL that the prompt points to (install, `aw init`,
+     `aw add`, `aw onboard`, what to do when each fails). The prompt stays short; the guide holds
+     the detail and is versioned with aw.
+   - `install.sh`, run by an agent, ends by naming the next command.
+   - A release with Phases 1 to 4 in it: `install.sh` and the pin install a release, not this
+     branch.
+   - Acceptance: a new Claude Code session, given only the prompt, in a directory of repositories,
+     ends with aw installed, the workspace created, a rehearsed configuration proposed for review,
+     and a note telling the person to start lane work in a new session. The person approves
+     prompts in the harness and reviews the proposal, and copies nothing anywhere.
+
+## Still open
+
+- Which option for harnesses that cannot ask (Phase 5): research option 3 first.
+- How a foreman briefs, waits on and collects work from the sessions it starts, beyond Phase 4's
+  status and `--prompt`. Phase 4 builds the minimum; a fuller design can follow real use.
