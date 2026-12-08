@@ -1,0 +1,134 @@
+# How aw treats agents
+
+aw treats an agent as a capable colleague who cannot see everything, not as a hazard to contain.
+When an agent does the wrong thing in a workspace, the cause is almost always something it could
+not see: whose checkout this is, that another lane holds the server, that a path is the owner's
+copy and not its own. It is rarely intent. So aw's first job is to tell agents what they cannot see,
+and its second is to put the few decisions that really are the human's in front of the human,
+where they already are.
+
+This replaces an earlier stance that the conventions should be "enforced by the tool, not
+requested in instruction files". Enforcement stays where it earns its cost. Everywhere else, the
+instructions, notes and refusal messages are the mechanism. (Revised by the spec owner,
+2026-12-06.)
+
+## The tiers
+
+Every guard decision is one of five tiers, named by who has to act (`AGENTS.md`, "How a protection
+should behave").
+
+| Tier | Who acts | What aw does |
+|---|---|---|
+| Silent | nobody | Nothing |
+| Warn | nobody | Lets the call through, with a note saying what it touches and why that matters |
+| Redirect | the agent | Refuses, naming the exact command that does what the agent meant |
+| Guard | the human | Asks in the harness; the human approves in place and the agent carries on |
+| Hard stop | nobody | Refuses |
+
+### What earns each tier
+
+A rule starts at silent. It moves up only for one of these reasons, and only as far as the reason
+needs.
+
+- **Warn: the agent would want to know.** The call is reversible and touches only the work in
+  front of it, but something about it is easy to miss: it reads the owner's copy and not the
+  lane's, another session is also editing this checkout, a project is not set up yet.
+- **Redirect: there is one right way, and the agent can take it.** The call would break something
+  aw keeps track of, and a single command does what the agent meant: `aw serve` for a server,
+  the lane's copy of a file, `aw use` for a project not checked out. A redirect corrects *how* an
+  agent does something. It never changes *where*, or *with whom*, the human set it to work.
+- **Guard: the human should decide.** The call could not be taken back (a force push, dropping
+  unmerged work), lands on someone else's work in progress (another lane, a shared container, the
+  owner's processes), leaves the machine in the team's name (publishing), or reveals a secret.
+- **Hard stop: turning the guards off.** Changing how Git runs hooks, or running a command
+  somewhere the guards cannot see it. Nothing else is a hard stop.
+
+Location is never a reason by itself. "This is the owner checkout" is not harm. "This would
+overwrite the owner's uncommitted change" is.
+
+**Uncertainty costs one tier.** When aw cannot read a call, such as a path computed at run time,
+the call goes to the human, who can see it, instead of being refused. It is refused only where
+the rule at stake is a hard stop, or the harness cannot ask.
+
+**The team's rules are the team's.** Team guards, roles and the opt-in safeguards (`git-safety`,
+`publication`, `secrets`, `processes`, `containers`) keep the tier the team gave them. This
+document is about aw's own defaults.
+
+## The human decides in place
+
+When something needs the human, they answer through the harness's own prompt, in the session that
+asked, and the agent goes on with the result in its context. aw never makes a person carry a
+command from an agent to a terminal and its output back again. A refusal whose fix is "ask the
+human to run this in their own terminal" is a bug, except in the cases below.
+
+- **Harnesses that can ask** (Claude Code, Grok) get the guard tier as a question.
+- **Harnesses that cannot ask** (Codex, OpenCode) still refuse a guard-tier call, and the refusal
+  names the single command the human runs. That relay is accepted until those harnesses can ask,
+  and no longer.
+- **An approved question is enough.** When the hook asked and the human approved, the command's own
+  check for an agent session (owner-checkout.md) accepts it. The human is not asked twice.
+
+## Bootstrap
+
+Before a workspace has aw's hooks, nothing an owner-only command protects exists yet: no lanes, no
+seats, no guards to turn off. So `aw init`, `aw setup`, `aw add` and `aw onboard` run for an agent
+in a directory where no workspace is set up yet, or where this person has not run `aw setup` yet.
+That is what lets a person hand the whole of onboarding to the agent they already use. That agent
+installs aw, creates the workspace, reads the repositories and proposes the configuration, and it
+diagnoses its own failures along the way.
+
+- **`aw onboard` from an agent** runs setup, prints its report, and gives the calling agent the
+  workspace-design skill. It does not start a second agent. The proposal still lands on a lane
+  branch for the human's review (principle 9).
+- **Nothing asks at a terminal.** Every question setup asks, such as whether to start containers,
+  has a flag that answers it, and a non-interactive run that needs an answer stops and names that
+  flag.
+- **The session that ran setup** may not have the hooks setup installed, since a harness can read
+  its hooks only when a session starts. That session acts as a pair session would: the human is
+  there, setting the workspace up with it. When setup finishes, it says so, and says that lane work
+  starts in a new session.
+
+## The owner checkout
+
+A session the human starts in their own checkout works there, with them: it is a pair session by
+default. Lanes are for work that runs alongside the human. `aw new` starts a session in one, and an
+agent working in the owner checkout may take one with `aw attach` when it judges that the work
+should run apart. A team or person who wants every session in a lane sets
+`owner_sessions = "lane"`.
+
+What aw adds in the owner checkout is information: a note when another session is also writing
+there, and a note naming the lane when a file the agent is editing is also changed in one.
+
+## Lanes follow the work
+
+A lane is a place for work, not a single branch. An agent may split its task into several
+branches in one lane, and the lane owns every branch it creates: aw hands off, reports and proves
+merged all of them. Only a branch the lane did not create, another lane's or the owner's, is
+refused, because that is someone else's work. (Decided by the spec owner, 2026-12-08.)
+
+## Coordinating agents
+
+A session in the owner checkout can be a foreman: it starts lanes with a brief, follows their
+progress, winds finished ones down and moves work between them, without the human running each
+step. Starting, parking and cleaning up lanes is silent for it. A lane session does its own work:
+the same commands are a warning there, so it asks the human in the conversation, or goes ahead when
+it judges that right. Taking another live session's work away stays with the human.
+(Decided by the spec owner, 2026-12-08.)
+
+## Where the other documents still describe the earlier behavior
+
+Until `plans/agent-trust.md` is carried out, these still describe the earlier behavior, and they
+change with the work that changes it:
+
+- [owner-checkout.md](owner-checkout.md): "Sessions with no lane" (writes refused with the attach
+  instructions), the first paragraph (owner-only commands refused to any agent session), and "Pair
+  sessions" (granted only by the human).
+- [requirements.md](requirements.md): R60 (pairing granted only by the human), R11 (`bin/aw setup`
+  run by a person), R21 and R25 (a lane's one branch).
+- [lifecycle.md](lifecycle.md) and [owner-checkout.md](owner-checkout.md), "What a lane may
+  change": a lane's single branch.
+- [onboarding.md](onboarding.md) and [ux.md](ux.md): `aw onboard` starting its own agent, and the
+  command table's "Who" column.
+- `docs/safety.md`'s tier table, `docs/getting-started.md` ("Several commands only work from your
+  own terminal"), and the framework core in `internal/compose/compose.go` ("Before changing
+  anything, run `bin/aw attach`").

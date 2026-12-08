@@ -10,26 +10,44 @@ one takes from each and why. It is a new Go codebase, not a refactor of either.
 ## North star
 
 Several coding agents work on one product, on one machine, at the same time, without colliding, and
-the developer keeps working alongside them as if they weren't there. The conventions that make this
-safe are enforced by the tool, not requested in instruction files. The tool is generic: teams and
-individuals specialize it in layers. It never loses work, and it is never what anyone waits on.
+the developer keeps working alongside them as if they weren't there. Agents are treated as capable
+colleagues who cannot see everything: the tool tells them what they cannot see, such as whose
+checkout this is, who else is working and what a command will touch, and it steps in only where a
+mistake could not be undone or would land on someone else's work (see [trust.md](trust.md)). The
+tool is generic: teams and individuals specialize it in layers. It never loses work, and it is
+never what anyone waits on.
 
 ## Principles
 
 1. **The tool is never the bottleneck.** Tool calls feel instantaneous. Only the user's project
    (booting a server, migrating a database, installing dependencies) takes noticeable time. See
    [speed.md](speed.md).
-2. **Uncertain work stays.** Cleanup removes only work it can prove was merged.
-3. **Guards fail closed.** If a guard cannot decide, the action is blocked, except the commands that
-   find and fix the problem, so that nobody is stranded.
-4. **Honest about safety.** Guards stop accidents by cooperative agents. They are not a sandbox.
-5. **The owner checkout belongs to the human.** Agents never disturb it unless the human invites one
-   in. See [owner-checkout.md](owner-checkout.md).
-6. **Any agent tool.** One set of instructions and the same guard behavior across harnesses.
-7. **Agents propose, the tool verifies, a human approves.** Agents can author workspace
+2. **Inform first.** Most of an agent's mistakes come from what it could not see, not from intent.
+   aw's first answer is information; a refusal is kept for the cases [trust.md](trust.md) names:
+   work that could not be taken back, someone else's work in progress, what leaves the machine or
+   reveals a secret, and turning the guards off.
+3. **The human decides in place.** When something needs the human, they decide where they already
+   are, through the harness's own prompt, and the agent carries on with the answer. aw never makes
+   a person carry text between an agent and a terminal.
+4. **Uncertain work stays.** Cleanup removes only work it can prove was merged.
+5. **Uncertainty costs one tier.** When aw cannot read a call, it asks the human instead of
+   allowing it silently, and refuses only where the rule at stake would refuse anyway. The commands
+   that find and fix a problem are never refused, so that nobody is stranded.
+6. **Honest about safety.** Guards stop accidents by cooperative agents. They are not a sandbox.
+7. **The human decides where agents work.** A session the human starts in their own checkout works
+   there, with them. Lanes are for work that runs alongside: `aw new` starts a session in one, and an
+   agent may take one when it judges the work should run apart. aw tells each session where it is
+   and who else is there, and does not move it. See [owner-checkout.md](owner-checkout.md).
+8. **Any agent tool.** One set of instructions and the same guard behavior across harnesses.
+9. **Agents propose, the tool verifies, a human approves.** Agents can author workspace
    configuration, but the deterministic tool checks it and a person reviews changes to the workspace
    itself.
-8. **Every failure names its fix.**
+10. **Every failure names its fix.**
+
+*Principles 2, 3, 5 and 7 were revised on 2026-12-06, with the matching principles in the
+repository's `AGENTS.md`, which wins where the two differ. Until the agent-trust work is done,
+parts of the other documents still describe the earlier behavior: [trust.md](trust.md) lists
+them.*
 
 ## Three levels
 
@@ -72,6 +90,7 @@ shows where any value came from.
 | [resources.md](resources.md) | Lanes versus resources, the queue, owner preemption, eviction and recovery. |
 | [lifecycle.md](lifecycle.md) | Lane states, providers, lifecycle hooks, the warm pool, cleanup and merge proof. |
 | [ux.md](ux.md) | CLI principles, commands, and the new, resume, recap and finish flows. |
+| [trust.md](trust.md) | How aw treats agents: the tiers, what earns a refusal, and bootstrap. |
 | [owner-checkout.md](owner-checkout.md) | How the human's checkout is protected, and pair sessions. |
 | [distribution.md](distribution.md) | Binaries, pins, onboarding, upgrades and state migration. |
 | [onboarding.md](onboarding.md) | Agentic onboarding skills, the project check and rehearsal. |
