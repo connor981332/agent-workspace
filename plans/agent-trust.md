@@ -7,7 +7,7 @@
 - **Branches / MRs:** `docs/agent-principles` (#186, merged: the principles, `docs/spec/trust.md` and
   this plan); `fix/move-to-lane-ignored-worktrees` (#193, merged: a bug found on the way);
   `feat/agent-trust-1` (#194, merged: Phase 1); `feat/agent-trust-2` (#195, merged:
-  Phase 2); `feat/agent-trust-3` (#196, merged: Phase 3); `feat/agent-trust-4` (Phase 4). Nothing is
+  Phase 2); `feat/agent-trust-3` (#196, merged: Phase 3); `feat/agent-trust-4` (#197: Phase 4). Nothing is
   merged without the owner's word; check that Phase 4 is before starting Phase 5.
 - **Done:** principles revised; every default rule and owner-only command sorted; the owner's
   decisions recorded ("Decisions" below); Phases 1 to 4 implemented, with what they found in
