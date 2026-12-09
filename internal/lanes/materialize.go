@@ -234,7 +234,7 @@ func removeMaterialized(ctx context.Context, worktree string) {
 		os.Remove(filepath.Join(worktree, filepath.FromSlash(rel)))
 	}
 	os.Remove(filepath.Join(worktree, filepath.FromSlash(workspace.MaterializedPath)))
-	if len(unchanged) == 0 {
+	if len(unchanged) == 0 || !workspace.IsGitRepo(worktree) {
 		return
 	}
 	// A copy that replaced a tracked file goes back to the commit's version. That finishes even when

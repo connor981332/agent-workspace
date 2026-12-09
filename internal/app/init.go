@@ -137,7 +137,12 @@ func Init(opts InitOptions) (*InitResult, error) {
 		res.Files = append(res.Files, f.path)
 	}
 
+	// Written in a folder that is not a Git repository too, so that making it one later needs nothing
+	// but git init.
 	ignore := []string{"/.worktrees/", "/.aw/owner"}
+	if !inGit {
+		ignore = append(ignore, "/"+workspace.LocalStateDir+"/")
+	}
 	for _, p := range projects {
 		res.Projects = append(res.Projects, p.Name)
 		if p.Directory != "." {
@@ -146,14 +151,12 @@ func Init(opts InitOptions) (*InitResult, error) {
 			ignore = append(ignore, "/"+p.Directory)
 		}
 	}
-	if inGit {
-		added, err := ensureIgnored(filepath.Join(dir, ".gitignore"), ignore)
-		if err != nil {
-			return nil, err
-		}
-		if added {
-			res.Files = append(res.Files, ".gitignore")
-		}
+	added, err := ensureIgnored(filepath.Join(dir, ".gitignore"), ignore)
+	if err != nil {
+		return nil, err
+	}
+	if added {
+		res.Files = append(res.Files, ".gitignore")
 	}
 
 	// Compile the configuration cache, which hooks read instead of the TOML files.

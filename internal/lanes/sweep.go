@@ -486,6 +486,17 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 			d.act("unmerged", "lane "+d.Dir, "aw resume "+shell.Quote(l.Name), AuthHuman, "its commits, which no merge proves done")
 		}
 	}
+	work, err := m.rootWork(l.Number, stored)
+	if err != nil && held == "" {
+		keep(KeptProtected, "its directory %s cannot be read: %v", root, err)
+		protectedActions(d)
+		return
+	}
+	if len(work) > 0 {
+		reasons = append(reasons, "lane root: "+rootWorkText(work))
+		d.Next = append(d.Next, fmt.Sprintf("lane root: copy what should stay from %s into %s, and delete the rest", root, m.WS.Owner))
+		d.act("root-files", "lane "+d.Dir, "", AuthHuman, "files that only this lane's directory has")
+	}
 	if slices.ContainsFunc(d.Repos, func(ev evidence.Repo) bool { return ev.NeedsForge && ev.Proof == "" }) {
 		d.Next = append([]string{fmt.Sprintf("aw sweep --refresh %d asks the forge now and records its answer; aw sweep --apply asks it again before acting", l.Number)}, d.Next...)
 		d.act("forge-proof", "lane "+d.Dir, fmt.Sprintf("aw sweep --refresh %d", l.Number), AuthHousekeeping, "its commits until the forge proves them merged")
@@ -497,7 +508,7 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 	}
 	if held != "" {
 		keep(KeptHeld, "%s", held)
-		if len(holders) > 0 && allProven(d.Repos, stored) {
+		if len(holders) > 0 && len(work) == 0 && allProven(d.Repos, stored) {
 			// Only the sessions stand in the way: say so, and when it will go (#126).
 			them := "that session ends"
 			if len(holders) > 1 {
@@ -507,7 +518,7 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 		}
 		return
 	}
-	if pushed, ok := inReview(d.Repos, d.stored); ok && len(reasons) > 0 {
+	if pushed, ok := inReview(d.Repos, d.stored); ok && len(work) == 0 && len(reasons) > 0 {
 		d.Action, d.Reason = ActionReclaim, "pushed and in review: "+strings.Join(pushed, "; ")
 		d.Next = []string{fmt.Sprintf("aw sweep --pushed --apply %s removes it: its branches are archived under %s%s first, and its lane data is dropped", l.Name, ArchivePrefix, l.Name)}
 		d.Actions = nil
@@ -1019,6 +1030,7 @@ func (m *Manager) recycle(ctx context.Context, d *Decision) error {
 		}
 		done = append(done, repoLabel(r))
 	}
+	m.dropRootCopies(ctx, d.Number)
 	return m.Store.Write(ctx, func(tx *sql.Tx) error {
 		l := d.lane
 		l.Name, l.Purpose, l.State, l.Pooled, l.Updated = "", "", state.LanePool, state.Now(), state.Now()

@@ -56,6 +56,8 @@ type LaneStatus struct {
 	Repos    []RepoStatus    `json:"repos,omitempty"`
 	Handoff  *HandoffStatus  `json:"handoff,omitempty"`
 	Notes    []state.Note    `json:"notes,omitempty"` // open notes (aw note)
+	// RootFiles are the files only the lane's root has, in a workspace kept as plain files.
+	RootFiles []string `json:"root_files,omitempty"`
 
 	held, unfinished bool // a session holds it; a session that held it ended without releasing it
 	waiting          string
@@ -168,6 +170,7 @@ func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, e
 		for i, r := range repos {
 			jobs = append(jobs, job{ls, r, i})
 		}
+		ls.RootFiles, _ = m.rootWork(ls.Number, repos)
 	}
 	var deadline time.Time
 	if o.Remote {
@@ -418,7 +421,7 @@ func (m *Manager) classify(ls *LaneStatus, l state.Lane) {
 		ls.Handoff = &HandoffStatus{Invalid: true}
 	}
 	ls.Notes, _ = state.OpenNotes(m.Store.DB(), l.Number, l.Generation)
-	proven := len(ls.Repos) > 0
+	proven := len(ls.Repos) > 0 && len(ls.RootFiles) == 0
 	for _, r := range ls.Repos {
 		if !r.Proven {
 			proven = false
@@ -462,6 +465,8 @@ func (m *Manager) classify(ls *LaneStatus, l state.Lane) {
 		ls.Section, ls.Why = NeedsYou, fmt.Sprintf("merged, with %d open note%s", len(ls.Notes), ui.Plural(len(ls.Notes)))
 	case ls.State == Recyclable:
 		ls.Section, ls.Why = Cleanable, "proven merged"
+	case len(ls.RootFiles) > 0 && !slices.ContainsFunc(ls.Repos, func(r RepoStatus) bool { return !r.Proven }):
+		ls.Section, ls.Why = NeedsYou, "merged, with "+rootWorkText(ls.RootFiles)
 	case ls.State == Changed:
 		ls.Section, ls.Why = NeedsYou, "changed since its handoff"
 	case ls.State == Ready:

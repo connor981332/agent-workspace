@@ -754,6 +754,9 @@ func checkIgnored(owner string, c *config.Config, add func(Check)) {
 		have[strings.TrimSpace(line)] = true
 	}
 	want := []string{"/.worktrees/", "/.aw/owner"}
+	if _, err := os.Lstat(filepath.Join(owner, filepath.FromSlash(workspace.LocalStateDir))); err == nil {
+		want = append(want, "/"+workspace.LocalStateDir+"/") // it was set up before it was a Git repository
+	}
 	if c != nil {
 		for _, name := range sortedKeys(c.Projects) {
 			if d := c.Projects[name].Directory; d != "." && d != "" {

@@ -138,16 +138,27 @@ func (w *Workspace) ConfigDir() string {
 }
 
 // StateDir is <workspace git dir>/aw, shared by every worktree of the workspace repository. A
-// workspace kept as plain files has .aw/state instead.
+// workspace kept as plain files has .aw/state instead, and keeps it there if it becomes a Git
+// repository later: its lanes are recorded in it.
 func (w *Workspace) StateDir() (string, error) {
+	local := filepath.Join(w.Owner, filepath.FromSlash(LocalStateDir))
 	if !IsGitRepo(w.Owner) {
-		return filepath.Join(w.Owner, filepath.FromSlash(LocalStateDir)), nil
+		return local, nil
 	}
 	common, err := GitCommonDir(w.Owner)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(common, "aw"), nil
+	dir := filepath.Join(common, "aw")
+	if !hasState(dir) && hasState(local) {
+		return local, nil
+	}
+	return dir, nil
+}
+
+func hasState(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, "state.db"))
+	return err == nil
 }
 
 // RehearsalMarker, in a throwaway copy of a workspace that aw rehearse made, says so.

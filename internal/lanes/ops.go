@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/workspace"
@@ -95,6 +96,17 @@ func (m *Manager) Discard(ctx context.Context, l state.Lane, now time.Time, forc
 		if status != "" {
 			dirty = append(dirty, fmt.Sprintf("%s (%d)", repoLabel(r), strings.Count(status, "\n")))
 		}
+	}
+	work, err := m.rootWork(l.Number, repos)
+	if err != nil {
+		return nil, err
+	}
+	if len(work) > 0 && !force {
+		return nil, problem.Errorf("lane %s's root has %s, so aw discard would lose them; nothing was changed", l.Name, rootWorkText(work)).
+			WithFix(fmt.Sprintf("copy what should stay from %s into %s and delete the rest, then discard again; aw discard --force loses them", m.Root(l.Number), m.WS.Owner))
+	}
+	if len(work) > 0 {
+		dirty = append(dirty, fmt.Sprintf("the lane root (%d)", len(work)))
 	}
 	if len(dirty) > 0 {
 		if !force {

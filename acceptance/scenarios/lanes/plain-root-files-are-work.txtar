@@ -1,0 +1,45 @@
+# In a workspace that is not a Git repository, a file a lane changes or adds beside the projects exists
+# nowhere else: sweep keeps the lane and discard refuses, until the owner checkout has it too. A lane
+# from the pool gets the workspace's files as they are now.
+# req: R1 R23
+# source: agent-trust phase 1 probe: sweep recycled a lane whose workspace.toml had been edited
+# milestone: M12
+
+owner-may-change
+exec mkdir -p $WORK/plain/web
+exec git -C $WORK/plain/web init -q -b main
+exec git -C $WORK/plain/web commit -q --allow-empty -m first
+cd $WORK/plain
+exec aw init
+exec aw setup --harness claude
+exec aw attach 'first task' --projects web
+exec aw sweep
+stdout 'recycle'
+
+exec sh -c 'echo "# from the lane" >> .worktrees/01/workspace.toml; echo hi > .worktrees/01/NOTES.md'
+exec aw sweep --apply
+stdout 'lane root: 2 changed or added beside the projects \(NOTES.md, workspace.toml\)'
+! stdout 'recycle  '
+exec aw recap
+stdout 'merged, with 2 changed or added'
+! exec aw discard first-task --yes
+stderr 'aw discard would lose them; nothing was changed'
+grep 'from the lane' .worktrees/01/workspace.toml
+
+# Kept in the owner checkout, or deleted: the lane is clean again.
+exec cp .worktrees/01/workspace.toml workspace.toml
+exec rm .worktrees/01/NOTES.md
+exec aw sweep --apply
+stdout 'recycle .*done'
+
+exec sh -c 'echo "# newer" >> workspace.toml'
+exec aw attach 'second task' --projects web
+grep '# newer' .worktrees/01/workspace.toml
+exec aw sweep
+stdout 'recycle'
+
+# --force says what it loses.
+exec sh -c 'echo hi > .worktrees/01/NOTES.md'
+exec aw discard second-task --yes --force
+stderr 'losing its uncommitted work in the lane root \(1\)'
+! exists .worktrees/01
