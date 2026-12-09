@@ -20,7 +20,7 @@ import (
 )
 
 func newSetupCmd() *cobra.Command {
-	var asJSON, startContainers bool
+	var asJSON bool
 	var harnessName string
 	var projects []string
 	cmd := &cobra.Command{
@@ -33,7 +33,11 @@ Set up this workspace on this machine: clone the project repositories, create yo
 configuration, check the secret files, install aw's Git hooks dispatcher and each harness's hooks and
 sandbox settings, install dependencies in the owner checkout, and run aw doctor. Safe to rerun.
 
-Containers start only if you say so: on a terminal aw asks, and otherwise pass --containers.
+Containers start only if you say so: on a terminal aw asks. Elsewhere, when the workspace has any, pass
+--containers or --containers=false.
+
+An agent may run it. In a workspace not set up before, that agent's session becomes a pair session,
+since it is setting the workspace up with you.
 
 With a lane, rerun that lane's setup in the foreground: prepare again, so the lane's environment
 picks up tools installed since, then from its first incomplete step. An agent may do this for its
@@ -52,18 +56,21 @@ without it every project is set up.`,
 			if err != nil {
 				return err
 			}
-			return setupWorkspace(cmd, ws, c, harnessName, startContainers, asJSON)
+			return setupWorkspace(cmd, ws, c, harnessName, asJSON)
 		}),
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
-	cmd.Flags().BoolVar(&startContainers, "containers", false, "start the devcontainers without asking")
+	cmd.Flags().Bool("containers", false, containersUsage)
 	cmd.Flags().StringVar(&harnessName, "harness", "", "the default harness for your individual configuration, without asking")
 	cmd.Flags().StringSliceVar(&projects, "project", nil, "with a lane: set up only this project (repeatable)")
 	return cmd
 }
 
 // setupWorkspace is aw setup for the workspace, which aw onboard runs first. It is safe to rerun.
-func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config, harnessName string, startContainers, asJSON bool) error {
+func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config, harnessName string, asJSON bool) error {
+	if err := needsContainersAnswer(cmd, ws, c); err != nil {
+		return err
+	}
 	stderr := ui.NewOut(cmd.ErrOrStderr())
 	errOut := ui.NewOut(cmd.ErrOrStderr())
 	progress := ui.NewOut(cmd.OutOrStdout())
@@ -77,6 +84,11 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 		return err
 	}
 	reportSecrets(ws.Owner, c, errOut)
+	// Before the hooks are there, so that they never see this session as a stranger.
+	paired, err := pairSetupSession(cmd, ws)
+	if err != nil {
+		return err
+	}
 	progress.Println("Installing aw's hooks and instructions")
 	results, err := app.InstallGitHooks(context.Background(), ws.Owner, c)
 	if err != nil {
@@ -108,7 +120,7 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 	if err != nil {
 		return err
 	}
-	installFailed := installOwner(cmd, ws, c, startContainers, asJSON)
+	installFailed := installOwner(cmd, ws, c, containersAnswer(cmd), asJSON)
 	report := app.Doctor(cmd.Context(), ws.Owner, frameworkVersion(), doctor.Options{Prerequisites: true})
 	var finish error
 	switch {
@@ -118,7 +130,7 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 		finish = &silentError{installFailed}
 	}
 	if asJSON {
-		if err := writeJSON(cmd.OutOrStdout(), setupJSON{Repos: results, HarnessConfig: configs, Instructions: instructions, Sandboxes: sandboxes, Doctor: report}); err != nil {
+		if err := writeJSON(cmd.OutOrStdout(), setupJSON{Repos: results, HarnessConfig: configs, Instructions: instructions, Sandboxes: sandboxes, Doctor: report, PairSession: paired}); err != nil {
 			return err
 		}
 		return finish
@@ -195,6 +207,9 @@ func setupWorkspace(cmd *cobra.Command, ws *workspace.Workspace, c *config.Confi
 	if finish == nil {
 		summary = append(summary, "Set up. Next: aw new \"<purpose>\", or start a harness here.")
 	}
+	if paired != "" {
+		summary = append(summary, "This session ("+ui.Clean(paired)+") is now a pair session: it set the workspace up with the human, so it may keep working here. aw's hooks were installed while it ran, and it did not get the instructions a new session starts with: read AGENTS.md. Work in a lane starts in a new session.")
+	}
 	ui.NewOut(out).Summary(summary...)
 	return finish
 }
@@ -218,6 +233,7 @@ type setupJSON struct {
 	Doctor        *doctor.Report           `json:"doctor"`
 	HarnessConfig []app.ConfigResult       `json:"harness_config"`
 	Instructions  []app.InstructionsResult `json:"instructions"`
+	PairSession   string                   `json:"pair_session,omitempty"`
 	Repos         []app.HooksResult        `json:"repos"`
 	Sandboxes     []app.SandboxResult      `json:"sandboxes"`
 }

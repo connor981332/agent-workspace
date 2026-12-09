@@ -1,4 +1,5 @@
-# aw add project records the project, ignores it, clones it and installs its hooks. It is the human's.
+# aw add project records the project, ignores it, clones it and installs its hooks. Once the
+# workspace is set up, an agent's goes to the human.
 # req: R13
 # source: C2 test_kit.sh t_add_project_wires_everything
 # milestone: M11
@@ -17,6 +18,6 @@ exec git -C jobs config --get core.hooksPath
 exec aw config validate
 ! exec aw add project jobs $WORK/remotes/jobs.git
 stderr 'already has a project named jobs'
-env CLAUDE_CODE_SESSION_ID=s-1
-! exec aw add project other x
-stderr 'only for the human'
+exec aw setup --harness claude
+exec awtest-hook -session s-1 bash 'aw add project other x'
+stdout '"permissionDecision":"ask"'

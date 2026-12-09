@@ -87,11 +87,10 @@ func refuseAgent(cmd *cobra.Command, args []string) error {
 	if !policy.OwnerOnly(name) && !sweeping {
 		return nil
 	}
-	if name == "rehearse" {
-		return nil // the command itself checks: an agent may rehearse its own onboarding lane
-	}
-	if name == "setup" && len(args) == 1 {
-		return nil // retrying a lane's setup: the command itself checks that it is the agent's own lane
+	if name == "setup" || name == "add" {
+		// Where aw's hooks are installed, the hook has decided. Where they are not, there is nothing to
+		// protect yet (docs/spec/trust.md, "Bootstrap"). aw setup <lane> checks whose lane it is.
+		return nil
 	}
 	if name == "delegate" {
 		if scope, _ := cmd.Flags().GetString("scope"); scope == sessions.Housekeeping {

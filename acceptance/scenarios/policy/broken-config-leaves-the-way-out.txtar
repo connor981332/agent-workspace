@@ -1,7 +1,7 @@
 # With the configuration unreadable, the guards still fail closed, except on the way back out:
 # aw's diagnostics and Git commands that only read what Git tracks work for every session, and a
-# pair session, acting for the human, may also switch branch and upgrade aw. The refusal says what
-# still works.
+# pair session, acting for the human, may also fix the configuration, switch branch and upgrade aw. The
+# refusal says what still works.
 # req: R55 R61
 # source: dogfood of 0.3.0 (plans/dogfood-0.3.md 1.7)
 # milestone: M12
@@ -35,5 +35,7 @@ exec awtest-hook -session pair-1 bash 'git switch -c fix'
 ! exec awtest-hook -session pair-1 bash 'git checkout -- workspace.toml'
 exec awtest-hook -session pair-1 bash 'bin/aw upgrade --to 0.3.0'
 ! stdout .
-! exec awtest-hook -session pair-1 write workspace.toml
-stderr 'git switch, bin/aw upgrade still work'
+exec awtest-hook -session pair-1 write workspace.toml
+! stdout .
+! exec awtest-hook -session pair-1 write web/app.ts
+stderr 'fix workspace.toml with your file tools'

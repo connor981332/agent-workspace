@@ -2,13 +2,17 @@
 
 ## Status
 
-- **State:** PLANNED
+- **State:** PARTIALLY IMPLEMENTED
 - **Updated:** 2026-12-08
-- **Branches / MRs:** `docs/agent-principles` (the principles, `docs/spec/trust.md` and this plan)
+- **Branches / MRs:** `docs/agent-principles` (#186, merged: the principles, `docs/spec/trust.md` and
+  this plan); `fix/move-to-lane-ignored-worktrees` (#193: a bug found on the way);
+  `feat/agent-trust-1` (Phase 1). The owner merges; check both before starting Phase 2.
 - **Done:** principles revised; every default rule and owner-only command sorted; the owner's
-  decisions recorded (2026-12-08, "Decisions" below)
-- **In progress:** nothing
-- **Next step:** Phase 1, from a new session; each phase updates this block when it finishes
+  decisions recorded ("Decisions" below); Phase 1 implemented, with what it found in "Phase 1:
+  findings"
+- **In progress:** Phase 1's review
+- **Next step:** Phase 2, on a new branch from origin/master once Phase 1 is merged; each phase
+  updates this block when it finishes
 
 The principles are in agent-workspace's `AGENTS.md` (principles 2, 3, 4 and 8) and in
 `docs/spec/trust.md`, which says what earns each tier. This plan applies them to every rule aw
@@ -56,6 +60,37 @@ The owner settled the open questions on 2026-12-08:
 3. **The pair default applies to existing workspaces too.** `aw upgrade` moves
    `owner_sessions = "normal"` to the new default and says so in the changelog. Anyone who wants
    the old behavior sets `"lane"`.
+4. **Onboarding works in place, and the workspace need not be a Git repository.** The proposal is
+   made in the owner checkout and reviewed there, with or without Git; a branch is an option, not the
+   result. aw tells the human when the workspace is not a repository, what that costs, and that it
+   recommends one, without requiring it. (Decided during Phase 1: the original acceptance asked for a
+   lane branch from a folder that has no repository to branch.)
+
+## Phase 1: findings
+
+- **Claude Code applies hooks installed during a session** (checked with 2.1.337, `-p` and
+  interactive; its settings documentation says so too). A child process wrote `.claude/settings.json`
+  in a repository that had no `.claude/`. The hook ran for later calls in the same session: a call
+  under 2 seconds after the write was missed in `-p`, and the first call, 3 seconds after, was caught
+  interactively. `deny` refused and `ask` prompted in place. `SessionStart` does not run for that
+  session, so it never gets aw's start context. Not checked: Codex, Grok and OpenCode.
+- So the session that runs the first setup is recorded as a pair session before the hooks are
+  written, and setup tells it to read `AGENTS.md`.
+- **Trial with a real session.** Claude Code (Sonnet, `-p`), given a folder of two repositories and told
+  to run `aw init` and `aw onboard`, reached a rehearsed configuration. The first try did not: it wrote
+  an unknown key, and aw refused the edit that would have fixed it. The pair session's part of
+  Phase 3's "invalid configuration" row was brought forward for that.
+- Brought forward from Phase 4's table, because onboarding needs them: `aw rehearse`, and `aw setup`
+  after setup (a note; `--containers` still asks).
+- **Found and left for later:**
+  - An agent has no reference of the configuration keys in a workspace: `docs/reference/config.md` is in
+    this repository only, and `aw config explain` refuses a table that is not configured yet. The trial
+    found the keys by validating drafts with wrong ones. Worth fixing before Phase 7.
+  - `aw rehearse <lane>` fails with "these projects are not cloned" when the lane has not checked out
+    every project. Rehearsing in the owner checkout is not affected.
+  - `aw doctor` says `core.hooksPath was changed` in a workspace reached through a symlink: setup
+    records the resolved path, and doctor compares the other. `aw setup`, the fix it names, does not
+    clear it.
 
 ## The sorting
 
@@ -168,15 +203,15 @@ it names, and this status block updated. The order puts onboarding's dependencie
    `aw onboard` from an agent runs setup and hands the calling agent the workspace-design skill
    instead of starting a harness. Check first whether Claude Code applies hooks installed during a
    session; `trust.md` says what follows either way. Acceptance: an agent session, in a directory
-   holding only Git repositories, gets from `aw init` to a rehearsed proposal on a lane branch
-   without a person running anything.
+   holding only Git repositories, gets from `aw init` to a rehearsed proposal, in place, without a
+   person running anything (`onboarding/agent-onboards-a-folder`).
 2. **The owner checkout.** `owner_sessions` defaults to `"pair"`; `"normal"` becomes `"lane"`, and
    `aw upgrade` moves existing workspaces to the new default (decision 3). The framework core in
    `internal/compose/compose.go` and the `aw` skill say when a lane helps, instead of "before
    changing anything, attach". Add the warn notes for another session writing in the checkout,
    and for a file also changed in a lane.
 3. **Uncertainty costs one tier.** The "What aw cannot read" rows, and recovery from a broken
-   configuration.
+   configuration for sessions that are not pair sessions (Phase 1 did those).
 4. **The foreman, and lanes that follow their work.** Decisions 1 and 2:
    - A lane records every branch it creates, per project. Handoff, `aw recap`, merge proof and
      `sweep` cover all of them; a lane is recyclable only when every one is proven merged. The ref

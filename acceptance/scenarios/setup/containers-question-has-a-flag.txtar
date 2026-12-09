@@ -1,0 +1,45 @@
+# Setup asks whether to start containers. Where nobody can answer, it stops before changing anything and
+# names the flag, for setup and for onboard.
+# req: R12 R49
+# source: plans/agent-trust.md, phase 1
+# milestone: M12
+
+owner-may-change
+stubs claude docker devcontainer
+workspace solo --single --init
+exec mkdir .devcontainer
+cp $WORK/devcontainer.json .devcontainer/devcontainer.json
+cp $WORK/compose.yaml .devcontainer/compose.yaml
+! exec aw setup
+stderr 'whether to start solo''s container'
+stderr 'aw setup --containers to start them, or aw setup --containers=false to leave them'
+! exists .claude/settings.json
+! exec aw onboard
+stderr 'aw onboard --containers=false'
+! exists .claude/settings.json
+exec aw setup --containers=false
+stdout 'solo installs in its container, which is not started'
+exists .claude/settings.json
+
+-- workspace.toml --
+[workspace]
+name = "Solo"
+namespace = "solo"
+schema = 1
+
+[projects.solo]
+directory = "."
+runner = "devcontainer"
+install = "true"
+-- devcontainer.json --
+{
+  "dockerComposeFile": ["compose.yaml", "aw.compose.yaml"],
+  "service": "app",
+  "workspaceFolder": "${localWorkspaceFolder}",
+  "remoteUser": "dev",
+  "initializeCommand": "bin/aw containers claim solo",
+}
+-- compose.yaml --
+services:
+  app:
+    image: stub

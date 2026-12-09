@@ -9,7 +9,7 @@ Agents propose, the tool verifies, a human approves. You are writing a proposal.
 
 aw adapts to the projects as they are. A project change is an option you offer, with its tradeoffs, never a requirement you impose. For how any configuration key works, run `bin/aw config explain <key>` rather than guessing; the steps below say what to decide, not how each key works.
 
-1. Run `bin/aw inspect --json`, and reason from its facts instead of rediscovering them.
+1. Run `bin/aw inspect --json`, and reason from its facts instead of rediscovering them. If the workspace itself is not a Git repository (`bin/aw doctor` says it is kept as plain files, with the tradeoffs), tell the human once what that costs and that aw recommends a repository, and let them choose. It is not required: carry on either way.
 2. Find the alternatives the projects already offer, and stop to ask the human about each before you write any configuration. Existing tooling says what the team prefers, so read it as a statement, not as noise. Look for:
    - a devcontainer beside commands that also run on the host: ask whether lanes run in it, and, if the developer wants one configuration in their editor rather than a picker, whether to give aw a gitignored local Compose slot (`bin/aw config explain projects.<name>.local_compose`). That is a project change: ask first, and do not replace a local file whose settings the developer needs;
    - an in-memory or mock switch beside the real service in Compose, such as an event bus that can run without Kafka;
@@ -51,12 +51,12 @@ aw adapts to the projects as they are. A project change is an option you offer, 
    - stale facts: projects, paths and commands that no longer exist;
    - team knowledge aw cannot generate and agents lack, which belongs in `.aw/instructions.md`.
    Offer each to the human as a change, with the text you would write, and make only those they choose. A `CLAUDE.md` at the workspace root makes Claude Code read it instead of `AGENTS.md` (`bin/aw doctor` says so): offer to move what it says into `AGENTS.md`, outside aw's block, and delete it. Until they agree, an `@AGENTS.md` line in it keeps `AGENTS.md` read; leave one an earlier aw added where it is.
-6. Write `workspace.toml`, the hook scripts, and `docs/workspace-design.md`, which records each decision and the reason for it. Set `[workspace] audited_with` to the `version` that `bin/aw version --json` reports, so that a later audit knows which aw this design was made with.
+6. Write the configuration as a draft first, and run `bin/aw config validate <draft>` until it passes: it names unknown keys and the known ones, and an invalid `workspace.toml` stops every session in the workspace. Then write `workspace.toml`, the hook scripts, and `docs/workspace-design.md`, which records each decision and the reason for it. Set `[workspace] audited_with` to the `version` that `bin/aw version --json` reports, so that a later audit knows which aw this design was made with.
 7. Check it with `bin/aw config validate` and `bin/aw doctor`.
-8. **Rehearse.** Run `bin/aw rehearse` from the lane root, as a command of its own, with no `cd` prefix or pipe, so that a permission rule for it can match. If your harness asks for approval, ask the human. Work from what it reports:
-   - It tests the lane as it is now, in a throwaway copy with its own containers, so the human's checkout is not touched.
+8. **Rehearse.** Run `bin/aw rehearse` from where you made the changes, the owner checkout in a pair session or the lane root in a lane, as a command of its own, with no `cd` prefix or pipe, so that a permission rule for it can match. If your harness asks for approval, ask the human. Work from what it reports:
+   - In the owner checkout it creates two lanes and removes them. In a lane it tests the lane as it is now, in a throwaway copy with its own containers, so the human's checkout is not touched.
    - It also recycles a lane, as the warm pool does: one it says would never be recycled needs `generated` for what its setup leaves.
    - When it refuses a project's own file, do not edit the project to make it pass. Sort it as in step 4: `accepted_findings` with the reason if the configuration never starts that file, an option for the human if it is a real problem in lanes, a request for aw if aw should handle it.
 9. **Hand off.** Stop, and report what you decided and why, and each finding with its group and what became of it. Hooks run with the user's privileges, so a person reviews the result.
-   - In a pair session in the owner checkout, the usual route, leave the changes there for the developer to review. If they want a branch and a merge request, `bin/aw move-to-lane "<purpose>"` moves the work to a lane.
+   - In a pair session in the owner checkout, the usual route, leave the changes there for the developer to review. If they want a branch and a merge request, and the workspace is a Git repository, `bin/aw move-to-lane "<purpose>"` moves the work to a lane.
    - In a lane of your own (`bin/aw onboard --lane` or `bin/aw audit --lane`), the result goes on the lane's branch and through a merge request.

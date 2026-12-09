@@ -8,7 +8,7 @@ exec aw
 stdout '^Usage:'
 stdout '^  config +Read and check the workspace configuration$'
 stdout '^  doctor +Check the workspace and this machine'
-stdout '^  init +Make the current Git repository a workspace'
+stdout '^  init +Make the current directory a workspace'
 stdout '^  version +'
 stdout '^  whoami +Show where this command runs'
 

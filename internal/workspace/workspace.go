@@ -119,6 +119,16 @@ func GitCommonDir(dir string) (string, error) {
 // owner checkout.
 const LocalStateDir = ".aw/state"
 
+// What aw says about a workspace that is not a Git repository: it works, and aw recommends one. aw
+// init, aw doctor and aw onboard all say it in these words.
+const (
+	PlainAdvice = "aw works in a folder that is not a Git repository, and lanes cover the projects, which are. " +
+		"But workspace.toml, the hook scripts and the agents' instructions then have no history, diff or undo, " +
+		"a team cannot share them, and a change a lane makes to them has no branch: it stays in that lane until someone copies it out. " +
+		"aw recommends making the workspace a Git repository. It is not required, and it can be done at any time."
+	MakeRepository = `git init && bin/aw setup && git add -A && git commit -m "Add the workspace"`
+)
+
 // IsGitRepo reports whether dir has a .git of its own.
 func IsGitRepo(dir string) bool {
 	_, err := os.Lstat(filepath.Join(dir, ".git"))
@@ -138,16 +148,27 @@ func (w *Workspace) ConfigDir() string {
 }
 
 // StateDir is <workspace git dir>/aw, shared by every worktree of the workspace repository. A
-// workspace kept as plain files has .aw/state instead.
+// workspace kept as plain files has .aw/state instead, and keeps it there if it becomes a Git
+// repository later: its lanes are recorded in it.
 func (w *Workspace) StateDir() (string, error) {
+	local := filepath.Join(w.Owner, filepath.FromSlash(LocalStateDir))
 	if !IsGitRepo(w.Owner) {
-		return filepath.Join(w.Owner, filepath.FromSlash(LocalStateDir)), nil
+		return local, nil
 	}
 	common, err := GitCommonDir(w.Owner)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(common, "aw"), nil
+	dir := filepath.Join(common, "aw")
+	if !hasState(dir) && hasState(local) {
+		return local, nil
+	}
+	return dir, nil
+}
+
+func hasState(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, "state.db"))
+	return err == nil
 }
 
 // RehearsalMarker, in a throwaway copy of a workspace that aw rehearse made, says so.

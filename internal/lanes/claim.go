@@ -629,6 +629,9 @@ func (m *Manager) build(ctx context.Context, lane state.Lane, plans []repoPlan, 
 	if err := os.WriteFile(filepath.Join(root, workspace.OwnerPointer), []byte(m.WS.Owner+"\n"), 0o644); err != nil {
 		return made, err
 	}
+	if fromPool && !workspace.IsGitRepo(root) {
+		removeMaterialized(ctx, root) // the last lane's copies: this one gets the workspace's files as they are now
+	}
 	if err := m.materialize(ctx, root, plans, req.AWHooksOnly); err != nil {
 		return made, err
 	}
@@ -669,6 +672,11 @@ func (m *Manager) buildRepos(ctx context.Context, lane state.Lane, plans []repoP
 			}
 		}
 		g := run.In(p.owner, noHooks...)
+		if p.path == root && fromPool && !workspace.IsGitRepo(root) {
+			if err := m.clearPlainRoot(ctx, lane.Number); err != nil {
+				return made, err
+			}
+		}
 		m.say("%s: creating its worktree", label(*p))
 		stopBeat := Beat(m.Progress, label(*p)+": still creating its worktree")
 		if _, err := os.Stat(p.path); err == nil && fromPool {

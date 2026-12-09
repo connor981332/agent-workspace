@@ -6,7 +6,7 @@
 
 workspace solo --single --init
 owner-may-change
-! exec awtest-hook -harness codex bash 'aw setup'
+! exec awtest-hook -harness codex bash 'aw park one'
 stderr 'only the human'
 exec aw delegate --scope maintenance --ttl 1h
 stdout 'Delegated maintenance'
@@ -39,7 +39,7 @@ cd .worktrees/01
 stderr 'only the human'
 rm -f $OWNER/.claude/settings.json $OWNER/.codex/hooks.json
 env CLAUDE_CODE_SESSION_ID=s-2
-! exec aw setup
+! exec aw park one
 stderr 'only for the human'
 env CLAUDE_CODE_SESSION_ID=
 

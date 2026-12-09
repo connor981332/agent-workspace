@@ -51,6 +51,8 @@ const (
 // Scope is everything a decision depends on, resolved by the caller from the configuration and
 // the state.
 type Scope struct {
+	// NotSetUp says this person has not run aw setup in this checkout yet: it has no state.
+	NotSetUp bool
 	// Broken, when set, says why the workspace's configuration could not be read. Guards cannot
 	// decide without it, so only the commands that find and fix the problem are allowed.
 	Broken         string

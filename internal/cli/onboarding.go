@@ -21,6 +21,9 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/inspect"
 	"github.com/connor981332/agent-workspace/internal/lanes"
+	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/sessions"
+	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
@@ -129,7 +132,8 @@ func newOnboardCmd() *cobra.Command {
 		Use:   "onboard [--harness h] [--lane] [--without-other-hooks]",
 		Short: "Set this workspace up, and have an agent design its configuration for you to review",
 		Long: `The one command to start with. It runs everything aw setup does, reports what aw inspect finds, and
-then starts a harness with the workspace-design skill. If setup or creating the lane fails, the agent
+then starts a harness with the workspace-design skill. Run by an agent, it starts no other agent: it
+gives the one that ran it the same task. If setup or creating the lane fails, the agent
 still starts, in the owner checkout with the failure in front of it, to fix it, skip it or ask you.
 
 Nothing needs to be committed first. The agent is a pair session in the owner checkout, working with
@@ -155,13 +159,14 @@ To revisit a configuration that already exists, use aw audit.`,
 				return startConfigAgent(cmd, auditAgent("", harness, dropOtherHooks, inLane))
 			}
 			return startConfigAgent(cmd, configAgent{
-				name: "aw onboard", purpose: lanes.PurposeOnboard, harness: harness, dropOtherHooks: dropOtherHooks, lane: inLane,
+				name: "aw onboard", skill: "workspace-design", purpose: lanes.PurposeOnboard, harness: harness, dropOtherHooks: dropOtherHooks, lane: inLane,
 				prompt: func(*workspace.Workspace, *config.Config) string {
 					return "Use the aw-workspace-design skill to design this workspace, then stop and report."
 				},
 			})
 		}),
 	}
+	cmd.Flags().Bool("containers", false, containersUsage)
 	cmd.Flags().BoolVar(&inLane, "lane", false, "start the agent in a lane of its own, to work alone, instead of as a pair session with you")
 	cmd.Flags().BoolVar(&review, "review", false, "the same as aw audit, which replaces it")
 	_ = cmd.Flags().MarkHidden("review")
@@ -174,6 +179,7 @@ To revisit a configuration that already exists, use aw audit.`,
 // aw onboard's design, or aw audit's.
 type configAgent struct {
 	name           string // the command, for what it prints
+	skill          string // the skill its agent follows, without the aw- prefix
 	purpose        string // the lane's
 	harness        string
 	dropOtherHooks bool
@@ -190,11 +196,22 @@ type configAgent struct {
 // ending the command.
 func startConfigAgent(cmd *cobra.Command, a configAgent) error {
 	errOut := ui.NewOut(cmd.ErrOrStderr())
-	errOut.Printf("%s: setting up this workspace, then starting an agent. On a large project this can take a few minutes, and progress is shown here.\n", a.name)
+	byAgent := agentContext() != ""
+	if byAgent && (a.lane || a.dropOtherHooks) {
+		return &usageError{problem.New(fmt.Sprintf("--lane and --without-other-hooks are for the agent %s starts, and an agent that runs it does the work itself", a.name), "run bin/"+a.name+" without them")}
+	}
 	ws, c, err := loadConfig()
 	if err != nil {
 		return err
 	}
+	if err := needsContainersAnswer(cmd, ws, c); err != nil {
+		return err
+	}
+	then := "then starting an agent"
+	if byAgent {
+		then = "then handing you the task"
+	}
+	errOut.Printf("%s: setting up this workspace, %s. On a large project this can take a few minutes, and progress is shown here.\n", a.name, then)
 	// Whether a lane can be had is known before setup, which can take minutes: say so first.
 	var full error
 	if a.lane {
@@ -206,9 +223,9 @@ func startConfigAgent(cmd *cobra.Command, a configAgent) error {
 	ui.NewOut(cmd.OutOrStdout()).Heading("Setting up the workspace")
 	var output bytes.Buffer
 	cmd.SetErr(io.MultiWriter(errOut, &output))
-	setupErr := setupWorkspace(cmd, ws, c, a.harness, false, false)
+	setupErr := setupWorkspace(cmd, ws, c, a.harness, false)
 	cmd.SetErr(errOut)
-	if setupErr != nil {
+	if setupErr != nil && !byAgent {
 		ui.NewOut(errOut).Warn("%s: setup did not finish (%v). The agent will start with this in front of it.", a.name, setupErr)
 	}
 	if fresh, err := config.Load(ws.Owner); err == nil {
@@ -227,7 +244,14 @@ func startConfigAgent(cmd *cobra.Command, a configAgent) error {
 		prompt += "\n\nWhat aw inspect found before anything was created:\n" + preflight
 	}
 	if setupErr != nil {
-		prompt += failureContext(setupErr, output.String())
+		said := output.String()
+		if byAgent {
+			said = "" // it has just read it
+		}
+		prompt += failureContext(setupErr, said)
+	}
+	if a.purpose == lanes.PurposeOnboard && !workspace.IsGitRepo(ws.Owner) {
+		prompt += "\n\nThis workspace is not a Git repository. Tell the human once, early on, and let them choose; carry on either way. " + workspace.PlainAdvice + " If they want it: " + workspace.MakeRepository
 	}
 	if err := os.Chdir(ws.Owner); err != nil {
 		return err
@@ -246,6 +270,10 @@ func startConfigAgent(cmd *cobra.Command, a configAgent) error {
 			laneNote = "\n\nThese hooks are not aw's, and they run in this lane too:\n" + list
 		}
 	}
+	if byAgent {
+		handToAgent(cmd, a, prompt+ownerNote)
+		return nil
+	}
 	m := app.For(ws, c).Lanes()
 	var failed error
 	steps.Heading("Starting the agent")
@@ -255,7 +283,7 @@ func startConfigAgent(cmd *cobra.Command, a configAgent) error {
 	}
 	switch {
 	case !canReview:
-		prompt += ownerNote + "\n\nThis workspace is not in a Git repository with a commit, so there is no lane branch to review: you are a pair session in the owner checkout. Leave your changes there, and report them."
+		prompt += ownerNote + "\n\nThe workspace's own files have no commit to start a branch from: you are a pair session in the owner checkout. Leave your changes there, and report them."
 	case !a.lane:
 		prompt += ownerNote + "\n\nYou are a pair session in the owner checkout, working with the developer, who is here: make the agreed changes here, and they review the diff. If they want the work on a branch with a merge request, bin/aw move-to-lane \"<purpose>\" moves it to a lane of its own."
 	default:
@@ -276,6 +304,38 @@ func startConfigAgent(cmd *cobra.Command, a configAgent) error {
 		offerDelegation(cmd, w, setupErr, failed)
 	}
 	return startPairSession(cmd, w, harness, false, app.PromptArgs(harness, prompt))
+}
+
+// handToAgent gives the task to the agent that ran the command, in its tool output: it is already
+// working with the human, so a second agent would only take the conversation away from it.
+func handToAgent(cmd *cobra.Command, a configAgent, prompt string) {
+	who, err := sessions.Identify(os.Getenv, "", "")
+	paired := false
+	if err == nil && who.Known() {
+		paired = isPair(who)
+	}
+	prompt += "\n\nThe skill may have been installed while this session ran. If your harness has not loaded it, read it at " + fmt.Sprintf(".agents/skills/aw-%s/SKILL.md", a.skill) + " and follow it. Read AGENTS.md too."
+	switch {
+	case paired:
+		prompt += "\n\nYou are a pair session in the owner checkout, working with the human: make the agreed changes here, run bin/aw rehearse here, and they review the result."
+	case who.Known():
+		prompt += "\n\nThis session is not a pair session yet, so its first write here would be refused. Run bin/aw pair --session " + shell.Quote(who.Harness+":"+who.Session) + " before you change anything: the human approves it in place."
+	}
+	prompt += "\n\nWhen you are done, tell the human that work in lanes starts in a new session, with aw new \"<purpose>\"."
+	out := ui.NewOut(cmd.OutOrStdout())
+	out.Heading("Your task")
+	out.Println(prompt)
+}
+
+// isPair reports whether a session is recorded as a running pair session.
+func isPair(who sessions.Identity) bool {
+	w, err := openForWrite()
+	if err != nil {
+		return false
+	}
+	defer w.Close()
+	rec, _, err := sessions.Lookup(w.Store.DB(), os.Getenv, who.Harness, who.Session)
+	return err == nil && sessions.LivePair(rec) || w.Cfg.User.OwnerSessions == "pair"
 }
 
 const maxFailureOutput = 4 << 10
@@ -371,9 +431,6 @@ aw setup after the merge.`,
 				return err
 			}
 			inLane := ws.LaneRoot != ""
-			if why := unguardedAgent(); why != "" && !inLane {
-				return &commandError{fmt.Errorf("aw add project is only for the human in the owner checkout, and this looks like an agent session (%s) → run it from your lane, which changes the lane's workspace.toml for review, or ask the human", why)}
-			}
 			root := ws.Owner
 			if inLane {
 				root = ws.ConfigDir()
@@ -459,8 +516,7 @@ behind.
 
 With a lane, or from inside one, it rehearses that lane's proposal as the lane has it now, committed
 or not, in a throwaway copy of the workspace with its own name, ports and containers. Your checkout,
-containers and configuration are not touched, and the copy is removed afterwards. The agent onboarding
-a workspace may do this for its own lane.`,
+containers and configuration are not touched, and the copy is removed afterwards.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
 			stderr := ui.NewOut(cmd.ErrOrStderr())
@@ -472,9 +528,6 @@ a workspace may do this for its own lane.`,
 			}
 			if len(args) == 1 || ws.LaneRoot != "" {
 				return rehearseLane(cmd, args)
-			}
-			if why := unguardedAgent(); why != "" {
-				return fmt.Errorf("aw rehearse in the owner checkout is only for the human, and this looks like an agent session (%s) → from your own onboarding lane, run bin/aw rehearse", why)
 			}
 			out := ui.NewOut(cmd.OutOrStdout())
 			collisions, err := app.Rehearse(ctx, ws, c, out, cmd.ErrOrStderr())
@@ -511,9 +564,6 @@ func rehearseLane(cmd *cobra.Command, args []string) error {
 	}
 	if err != nil {
 		return err
-	}
-	if why := unguardedAgent(); why != "" && (m.CallerLane() != l.Number || !lanes.IsOnboarding(l)) {
-		return fmt.Errorf("an agent may only rehearse its own onboarding lane, and this looks like an agent session (%s) → ask the human to run aw rehearse %s", why, ui.Clean(l.Name))
 	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()

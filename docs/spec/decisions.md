@@ -166,7 +166,9 @@ session, every finding in `findings.md`.
 
 - A workspace may be plain files. Only its projects must be Git repositories. Its state is then in
   `.aw/state`, a lane root is a plain directory, and onboarding runs as a pair session, because there
-  is no branch to review.
+  is no branch to review. *Extended 2026-12-08 (plans/agent-trust.md, phase 1):* aw recommends a Git
+  repository and does not require one. The state stays in `.aw/state` if the workspace becomes one
+  later, and files that only a plain lane root has count as the lane's work.
 - `aw onboard` includes `aw setup`. `aw setup` stays for a fresh clone of a configured workspace, which
   needs no agent, and for retrying a lane.
 - aw creates no `CLAUDE.md`. Claude Code stops reading `AGENTS.md` by itself when a `CLAUDE.md` or

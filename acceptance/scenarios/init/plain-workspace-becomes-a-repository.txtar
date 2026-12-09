@@ -1,0 +1,45 @@
+# A workspace set up as plain files can become a Git repository at any time: aw keeps its state and its
+# lanes, nothing of aw's or the projects' is committed by accident, and a pooled lane from before gets
+# a worktree without Git touching the owner checkout.
+# req: R1
+# source: agent-trust phase 1 probe: aw forgot every lane after git init
+# milestone: M12
+
+owner-may-change
+exec mkdir -p $WORK/plain/web
+exec git -C $WORK/plain/web init -q -b main
+exec git -C $WORK/plain/web commit -q --allow-empty -m first
+cd $WORK/plain
+exec aw init
+grep '^/.aw/state/$' .gitignore
+grep '^/web$' .gitignore
+exec aw setup --harness claude
+exec aw attach 'kept task' --projects web
+exec aw attach 'merged task' --projects web
+exec sh -c 'echo x > .worktrees/01/web/f && git -C .worktrees/01/web add f && git -C .worktrees/01/web commit -qm work'
+exec aw sweep --apply
+stdout 'merged-task .*done'
+
+exec git init -q -b main
+exec aw setup
+exec git add -A
+exec git commit -q -m 'the workspace'
+exec git ls-files
+stdout '^workspace.toml$'
+! stdout '^web'
+! stdout 'state'
+! stdout 'worktrees'
+! stdout 'settings.local'
+exec aw lanes
+stdout 'kept-task'
+
+exec aw attach 'after git' --projects web
+stdout 'Claimed lane 02'
+exec git rev-parse --abbrev-ref HEAD
+stdout '^main$'
+exec git -C .worktrees/02 rev-parse --abbrev-ref HEAD
+stdout '^aw/after-git$'
+exec git status --porcelain
+! stdout .
+exec aw doctor
+! stdout 'gitignore does not list'

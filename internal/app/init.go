@@ -39,6 +39,8 @@ type InitResult struct {
 	Files     []string `json:"files"`
 	Platforms []string `json:"platforms"`
 	Missing   []string `json:"missing_platforms"`
+	// Git says the workspace is a Git repository, which aw recommends and does not require.
+	Git bool `json:"git_repository"`
 }
 
 // ManagedPath lists the hashes of the files aw manages, so that later upgrades can detect hand
@@ -122,7 +124,7 @@ func Init(opts InitOptions) (*InitResult, error) {
 		{launcher.ScriptPath, launcher.Script, 0o755},
 		{ManagedPath, []byte(managed), 0o644},
 	}
-	res := &InitResult{Owner: dir, Version: opts.Version, Namespace: namespace, Platforms: platforms, Missing: missing}
+	res := &InitResult{Owner: dir, Version: opts.Version, Namespace: namespace, Platforms: platforms, Missing: missing, Git: inGit}
 	for _, f := range files {
 		path := filepath.Join(dir, f.path)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -137,7 +139,12 @@ func Init(opts InitOptions) (*InitResult, error) {
 		res.Files = append(res.Files, f.path)
 	}
 
+	// Written in a folder that is not a Git repository too, so that making it one later needs nothing
+	// but git init.
 	ignore := []string{"/.worktrees/", "/.aw/owner"}
+	if !inGit {
+		ignore = append(ignore, "/"+workspace.LocalStateDir+"/")
+	}
 	for _, p := range projects {
 		res.Projects = append(res.Projects, p.Name)
 		if p.Directory != "." {
@@ -146,14 +153,12 @@ func Init(opts InitOptions) (*InitResult, error) {
 			ignore = append(ignore, "/"+p.Directory)
 		}
 	}
-	if inGit {
-		added, err := ensureIgnored(filepath.Join(dir, ".gitignore"), ignore)
-		if err != nil {
-			return nil, err
-		}
-		if added {
-			res.Files = append(res.Files, ".gitignore")
-		}
+	added, err := ensureIgnored(filepath.Join(dir, ".gitignore"), ignore)
+	if err != nil {
+		return nil, err
+	}
+	if added {
+		res.Files = append(res.Files, ".gitignore")
 	}
 
 	// Compile the configuration cache, which hooks read instead of the TOML files.
