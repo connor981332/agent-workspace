@@ -11,6 +11,7 @@ env TMUX=
 env HC_TERMINAL_ID=
 env CLAUDE_CODE_SESSION_ID=boss
 env CLAUDECODE=1
+env CLAUDE_CODE_MESSAGING_TOKEN=boss-only
 
 ! exec aw new 'fix checkout tax' --prompt 'Round half up.'
 stderr 'no terminal multiplexer is set; nothing was started'
@@ -29,6 +30,7 @@ stdout '^tmux \[new-session\] \[-d\] '
 stdout '^claude \[Round half up\.\]$'
 stdout '^claude AW_SESSION=claude:new-[0-9a-f]{16}$'
 stdout ' -u CLAUDE_CODE_SESSION_ID -u CLAUDECODE '
+stdout ' -u CLAUDE_CODE_MESSAGING_TOKEN '
 
 # Inside tmux the new window does not take the human's focus. A brief may start with a dash.
 env TMUX=/tmp/tmux-1000/default,1,0
@@ -46,6 +48,12 @@ stdout '^claude \[Your instructions are in .*/brief\.md\. Read all of that file 
 # What a foreman follows: who waits on the human, and who finished.
 exec aw --json
 json stdout .lanes[0].finished false
+! stdout waiting_on_human
+# A tab whose harness never started, such as one asking to trust the folder, needs the human.
+exec awtest-sqlite .git/aw/state.db 'UPDATE sessions SET started = ''2026-01-01T00:00:00Z'' WHERE lane = 1'
+exec aw --json
+json stdout .lanes[0].section 'needs you'
+stdout '"waiting_on_human": "its claude session has not started'
 env CLAUDE_CODE_SESSION_ID=
 env CLAUDECODE=
 session worker claude

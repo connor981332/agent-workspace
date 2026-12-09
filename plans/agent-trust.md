@@ -160,7 +160,12 @@ The owner settled the open questions on 2026-12-08:
   multiplexer cannot have an agent start lanes for them, so Phase 7's guide should offer to set one.
 - **The new session must not inherit the caller's identity.** A multiplexer's server may carry the harness's
   session variables, so they are unset for it. A brief over 6,000 bytes goes in a file in the lane's state
-  directory, since tmux refuses a long command. Checked with real tmux and a stand-in harness.
+  directory, since tmux refuses a long command. Checked with real tmux and Claude Code 2.1.337 (`-p`), which
+  had also passed on its messaging socket and token: those variables are listed by name in the harness's
+  descriptor (`PerSession`), so a new Claude Code release may add one to it.
+- **A new session can stop before its first hook call**, at Claude Code's question whether to trust the
+  folder. aw then shows the lane as waiting on the human after a minute, rather than as running. **This too
+  touches one-prompt onboarding:** the first lane in a folder nobody has trusted needs the person once.
 - **Already wrong before this phase, and fixed:** a finished lane read "changed since its handoff" while
   `aw setup`'s files were uncommitted.
 

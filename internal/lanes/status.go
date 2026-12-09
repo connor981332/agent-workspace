@@ -16,6 +16,8 @@ import (
 	"github.com/connor981332/agent-workspace/internal/evidence"
 	"github.com/connor981332/agent-workspace/internal/forge"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -125,6 +127,17 @@ type StatusOptions struct {
 	Remote bool // also ask the forge (aw recap --remote)
 }
 
+// startGrace is how long a session opened in a multiplexer may take to make its first hook call.
+const startGrace = time.Minute
+
+// notStarted reports a session aw opened in a multiplexer whose harness has made no hook call since: it
+// is asking something first, or has ended. OpenCode's plugin never ties itself to the session aw opened.
+func notStarted(s state.Session, now time.Time) bool {
+	d, ok := descriptor.Get(s.Harness)
+	started, err := time.Parse(time.RFC3339Nano, s.Started)
+	return ok && d.Plugin == "" && s.PID == 0 && len(s.Joined) == 0 && sessions.MadeUp(s.HarnessSession) && err == nil && now.Sub(started) > startGrace
+}
+
 // Status computes every lane's status, reading only: Git is asked for each repository in
 // parallel, and nothing is recorded.
 func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, error) {
@@ -157,6 +170,9 @@ func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, e
 				ls.held = true
 				if s.Waiting != "" {
 					ls.waiting = s.Waiting
+				} else if notStarted(s, time.Now()) {
+					ls.waiting = problem.Errorf("its %s session has not started", ui.Clean(s.Harness)).
+						WithFix(fmt.Sprintf("look at its tab, which may be asking to trust the folder; if it is closed, aw detach --session %s:%s", ui.Clean(s.Harness), s.HarnessSession)).Text()
 				}
 			case s.Released != "":
 				st = "released"
