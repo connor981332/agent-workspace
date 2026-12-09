@@ -5,6 +5,7 @@
 # source: issues #164 #166, plans/owner-housekeeping.md phase 2
 # milestone: M9
 workspace solo --single --init
+owner-sessions lane
 exec sh -c 'printf "cypress/\n" >> .gitignore && git add .gitignore && git commit -qm ignore && git push -q'
 owner-snapshot
 exec aw attach 'one'

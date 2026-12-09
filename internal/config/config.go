@@ -289,7 +289,7 @@ type User struct {
 	Harness       string      `json:"harness"`
 	Multiplexer   Multiplexer `json:"multiplexer"`
 	AutoSweep     bool        `json:"auto_sweep"`
-	OwnerSessions string      `json:"owner_sessions"`
+	OwnerSessions string      `json:"owner_sessions"` // "pair" or "lane"
 }
 
 // Multiplexer is where --mux opens a session: a built-in by Name, or a Command template.
@@ -1268,3 +1268,7 @@ func sourceOf(path string) Source {
 	}
 	return s
 }
+
+// PairByDefault reports whether a session started in the owner checkout is a pair session without
+// the human granting it (docs/spec/trust.md, "The owner checkout").
+func (u User) PairByDefault() bool { return u.OwnerSessions == "pair" }

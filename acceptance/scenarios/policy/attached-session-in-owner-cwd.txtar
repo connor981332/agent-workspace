@@ -9,6 +9,7 @@
 # pair instructions (lazy claiming), where C1 allowed them.
 
 workspace shop --eager --init
+owner-sessions lane
 safeguards
 session s-1 claude
 exec aw attach 'add feature flag'

@@ -6,6 +6,7 @@
 # milestone: M12
 
 workspace solo --single --init
+owner-sessions lane
 session s-1 claude
 exec aw attach 'add feature flag'
 lane-commit 01 flag.txt 'add the flag'

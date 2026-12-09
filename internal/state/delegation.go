@@ -76,3 +76,12 @@ func MovePairSession(tx *sql.Tx, lane, generation int) (int64, error) {
 	}
 	return res.RowsAffected()
 }
+
+// MoveSession makes one session hold a lane, when it moves its own work there.
+func MoveSession(tx *sql.Tx, id, lane, generation int) (int64, error) {
+	res, err := tx.Exec(`UPDATE sessions SET pair = 0, lane = ?, lane_generation = ?, released = '' WHERE id = ?`, lane, generation, id)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

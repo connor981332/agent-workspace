@@ -8,7 +8,7 @@
 workspace shop --init
 owner-may-change
 exec aw setup
-grep 'run `bin/aw attach "<what you are working on>"`' AGENTS.md
+grep '`bin/aw attach "<what you are working on>"` gives you one' AGENTS.md
 grep 'use the `aw` skill' AGENTS.md
 grep 'read `.agents/skills/aw/SKILL.md`' AGENTS.md
 grep '^### This workspace$' AGENTS.md

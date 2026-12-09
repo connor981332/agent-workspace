@@ -6,6 +6,7 @@
 # milestone: M12
 
 workspace shop --eager --init
+owner-sessions lane
 exec aw attach 'add feature flag'
 
 # Started in the owner checkout: unattached, wherever it goes.

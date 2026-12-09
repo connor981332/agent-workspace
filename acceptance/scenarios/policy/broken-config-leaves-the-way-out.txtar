@@ -28,7 +28,9 @@ exec awtest-hook bash 'bin/aw doctor'
 ! exec awtest-hook bash 'git status > out.txt'
 
 cd $OWNER
-! exec awtest-hook -session unpaired bash 'git switch -c fix'
+# A session in the owner checkout is paired by default, and which setting the file had is unreadable.
+exec awtest-hook -session by-default write workspace.toml
+! stdout .
 exec awtest-hook -session pair-1 bash 'git switch -c fix'
 ! stdout .
 ! exec awtest-hook -session pair-1 bash 'git checkout -f main'

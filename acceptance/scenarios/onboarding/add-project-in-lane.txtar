@@ -6,6 +6,7 @@
 # milestone: M12
 
 workspace shop --init
+owner-sessions lane
 exec aw attach 'add the jobs project'
 cd .worktrees/01
 exec awtest-hook bash 'bin/aw add project jobs https://example.com/jobs.git'

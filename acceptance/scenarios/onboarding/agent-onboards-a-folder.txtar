@@ -37,7 +37,7 @@ exec awtest-hook -session s-1 write workspace.toml
 exec awtest-hook -session s-1 write docs/workspace-design.md
 ! stdout .
 # A mistake in the configuration is the agent's to fix: while it is invalid, its file tools still reach
-# it, and nothing else. Another session is not the one to fix it.
+# it, and nothing else.
 exec sh -c 'printf "\n[projects.web.servers.app]\nport_env = 1\n" >> workspace.toml'
 ! exec awtest-hook -session s-1 read web/README.md
 stderr 'fix workspace.toml with your file tools'
@@ -46,8 +46,6 @@ exec awtest-hook -session s-1 edit workspace.toml
 ! stdout .
 exec awtest-hook -session s-1 edit .aw/instructions.md
 ! exec awtest-hook -session s-1 write .aw/state/state.db
-! exec awtest-hook -session s-2 edit workspace.toml
-stderr 'the human fixes workspace.toml'
 cp $WORK/proposal.toml workspace.toml
 exec awtest-hook -session s-1 bash 'bin/aw config validate && bin/aw doctor'
 ! stdout .
@@ -57,7 +55,10 @@ exec awtest-hook -session s-1 bash 'bin/aw rehearse'
 exec aw rehearse
 stdout 'The rehearsal passed'
 
-# Another session has no such standing.
+# Where the human wants sessions in lanes, only the one that set the workspace up has that standing.
+exec sh -c 'printf "owner_sessions = \"lane\"\n" >> "$XDG_CONFIG_HOME/agent-workspace/folder.toml"'
+exec aw config get user.owner_sessions
+stdout lane
 ! exec awtest-hook -session s-2 write workspace.toml
 stderr 'not attached to a lane'
 

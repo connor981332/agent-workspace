@@ -1,5 +1,5 @@
 # The generated instructions say whose word wins, the human in the conversation, then the team, then
-# aw, and the pair session. The aw skill they name gives the two routes: alone in a lane with a
+# aw, and where to work: where the human started the session. The aw skill they name gives the two routes: alone in a lane with a
 # handoff, or with the human in a pair session.
 # req: R60 R78
 # source: plans/dogfood-0.3.md 5.8 (docs/spec/sessions.md, "Routes and precedence")
@@ -9,7 +9,9 @@ workspace solo --single --init
 owner-may-change
 exec aw setup
 grep 'What the human tells you in the conversation comes first, then the team''s instructions, then aw''s.' AGENTS.md
-grep 'In a pair session, which only the human grants' AGENTS.md
+grep 'Work where the human started you. In the owner checkout, their own, you work in place with them' AGENTS.md
+grep 'A lane helps when work should run apart from the human''s' AGENTS.md
+! grep 'Before changing anything' AGENTS.md
 grep 'use the `aw` skill' AGENTS.md
 grep 'bin/aw move-to-lane' .claude/skills/aw/SKILL.md
 grep 'bin/aw finish' .claude/skills/aw/lanes.md

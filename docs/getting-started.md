@@ -36,8 +36,8 @@ Then start work:
 aw new "add feature flag"
 ```
 
-That claims a lane and launches your harness in it. Or start a harness yourself in the workspace, and
-it will attach to a lane when it first needs to write.
+That claims a lane and launches your harness in it, to work alongside you. Or start a harness yourself
+in the workspace, and it works with you there, in your own checkout.
 
 ## Set up a new workspace
 

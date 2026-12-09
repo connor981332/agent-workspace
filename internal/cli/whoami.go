@@ -52,8 +52,9 @@ type attachedInfo struct {
 }
 
 // findAttachment reports the lane this session is attached to. It only reads, and it infers nothing
-// from a record that is stale or ambiguous: it says so instead.
-func findAttachment(stateDir string, max int) (*attachedInfo, bool, []string) {
+// from a record that is stale or ambiguous: it says so instead. A session with no record is placed by
+// its directory: unrecordedPair says that makes it a pair session.
+func findAttachment(stateDir string, max int, pairDefault, unrecordedPair bool) (lane *attachedInfo, isPair bool, warned []string) {
 	warnings := []string{}
 	pair := false
 	ids, err := sessions.IssuedBy(os.Getenv)
@@ -62,16 +63,19 @@ func findAttachment(stateDir string, max int) (*attachedInfo, bool, []string) {
 	}
 	store, err := state.Open(stateDir, state.ReadOnly)
 	if err != nil {
-		return nil, false, warnings
+		return nil, unrecordedPair, warnings
 	}
 	defer store.Close()
+	recorded := false
+	defer func() { isPair = isPair || unrecordedPair && !recorded }()
 	var found []*attachedInfo
 	for _, id := range ids {
 		rec, err := state.SessionByHarnessID(store.DB(), id.Harness, id.ID)
 		if err != nil {
 			continue
 		}
-		if rec.Pair {
+		recorded = true
+		if sessions.Paired(rec, pairDefault) {
 			pair = pair || sessions.Running(rec)
 			continue
 		}
@@ -176,7 +180,7 @@ session, and the aw version. It only reads, and it works before setup.`,
 				info.Session = &clean
 			}
 			if dir, err := ws.StateDir(); err == nil {
-				info.Attached, info.Pair, info.Warnings = findAttachment(dir, c.Lanes.Max)
+				info.Attached, info.Pair, info.Warnings = findAttachment(dir, c.Lanes.Max, c.User.PairByDefault(), c.User.PairByDefault() && ws.LaneRoot == "")
 				if store, e := state.Open(dir, state.ReadOnly); e == nil {
 					ids, _ := sessions.IssuedBy(os.Getenv)
 					if len(ids) == 1 {
@@ -222,7 +226,7 @@ session, and the aw version. It only reads, and it works before setup.`,
 					out.Printf("attached   lane %s %s\n", info.Attached.Lane, info.Attached.Name)
 				}
 				if info.Pair {
-					out.Println("role       pair session, granted by the human")
+					out.Println("role       pair session, working here with the human")
 				}
 			}
 			if info.Housekeeping != nil {

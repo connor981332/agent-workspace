@@ -7,6 +7,7 @@
 
 [!exec:node] skip 'node runs the plugin here'
 workspace shop --init
+owner-sessions lane
 owner-may-change
 exec aw setup --json
 stdout '.opencode/plugins/aw.js'

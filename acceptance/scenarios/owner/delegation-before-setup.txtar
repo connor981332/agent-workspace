@@ -5,6 +5,7 @@
 
 owner-may-change
 workspace solo --single --init
+owner-sessions lane
 exec rm -rf .git/aw
 exec aw delegate --scope maintenance --ttl 30m
 exec awtest-hook bash 'aw setup'

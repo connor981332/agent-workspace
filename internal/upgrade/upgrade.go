@@ -145,8 +145,13 @@ var Migrations = map[int]Migration{}
 
 var schemaLine = regexp.MustCompile(`(?m)^schema\s*=\s*(\d+)\s*$`)
 
+// oldOwnerSessions is the value whose meaning is gone: sessions in the owner checkout had to attach
+// before writing. Removing it gives the default, pair; a team that wants the old rule sets "lane".
+var oldOwnerSessions = regexp.MustCompile(`(?m)^[ \t]*owner_sessions[ \t]*=[ \t]*["']normal["'][ \t]*(#.*)?(\r?\n|\z)`)
+
 // Migrate brings workspace.toml's text to the schema to, one step at a time.
 func Migrate(text string, to int) (string, error) {
+	text = oldOwnerSessions.ReplaceAllString(text, "")
 	m := schemaLine.FindStringSubmatch(text)
 	if m == nil {
 		return "", fmt.Errorf("workspace.toml has no schema line → add schema = %d under [workspace]", to)

@@ -1,4 +1,4 @@
-# A pair session (here, by owner_sessions = "pair") acts for the human: it may edit the owner
+# A pair session (here, by default) acts for the human: it may edit the owner
 # checkout, including the workspace's own instructions, hooks and configuration. The safeguards the
 # team turned on still apply, so destructive Git stays refused.
 # req: R61 R63
@@ -8,7 +8,6 @@
 
 workspace shop --init
 safeguards
-exec sh $WORK/pair.sh
 exec aw config get user.owner_sessions
 stdout pair
 exec awtest-hook write web/src/app.ts
@@ -26,7 +25,3 @@ exec awtest-hook bash 'git branch -D main'
 stdout '"permissionDecision":"ask"'
 exec awtest-hook bash 'git reset --hard'
 stdout '"permissionDecision":"ask"'
-
--- pair.sh --
-mkdir -p "$XDG_CONFIG_HOME/agent-workspace"
-printf '[user]\nowner_sessions = "pair"\n' > "$XDG_CONFIG_HOME/agent-workspace/shop.toml"

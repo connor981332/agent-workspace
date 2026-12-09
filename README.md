@@ -30,10 +30,9 @@ my-workspace/                  ← the workspace repository: workspace.toml, bin
 - **Workspace.** A Git repository holding `workspace.toml`, which lists your projects (each its own
   Git repository) and how to install, run and serve them. A single repository can also be its own
   workspace.
-- **Owner checkout.** Your normal clones of the projects. Agents may read here (reading a file their
-  lane also has comes with a note pointing to the lane's copy), but their first write is refused and
-  they are told to claim a lane. You can explicitly invite one to work alongside you
-  with `aw pair`.
+- **Owner checkout.** Your normal clones of the projects. An agent you start here works here, with
+  you. An agent working in a lane may read here (reading a file its lane also has comes with a note
+  pointing to the lane's copy), but not write.
 - **Lane.** One piece of work across every project. It is named from the purpose you give it
   (`"fix checkout tax rounding"` becomes `checkout-tax`) and also has a number. Every command that
   takes a lane accepts either.
@@ -148,8 +147,9 @@ whatever your own checkout has, so your unpushed commits stay yours. aw never fe
 tells you when your checkout differs from where the lane starts, or when origin was last fetched
 over a day ago.
 
-If you already started an agent in the owner checkout, it can claim a lane for itself with
-`aw attach "<purpose>"`. It will be prompted to do so the first time it tries to write.
+An agent you started in the owner checkout works there with you. When the work should run apart from
+yours, it can claim a lane for itself with `aw attach "<purpose>"`. To have every agent do that before
+its first write, set `owner_sessions = "lane"` under `[user]`.
 
 ### What agents do inside a lane
 
@@ -204,9 +204,11 @@ All of these only read.
 
 ### Working alongside an agent
 
-- `aw pair` starts an agent in your owner checkout that acts for you: aw's own rules do not apply to
-  it, so it may edit there, change the workspace's configuration and run your `aw` commands. Your
-  team's guards and the safeguards you turned on still apply.
+- An agent you start in your owner checkout is a pair session, which acts for you: aw's own rules do
+  not apply to it, so it may edit there, change the workspace's configuration and run your `aw`
+  commands. Your team's guards and the safeguards you turned on still apply. aw tells it when another
+  session is changing files there too, and when a lane has changed the file it is editing.
+- With `owner_sessions = "lane"`, only an agent you start or name with `aw pair` is one.
 - `aw move-to-lane "<purpose>"` moves your uncommitted work into a new lane.
 - `aw delegate` lets sessions in your checkout do routine maintenance (setup, sweep, park) for a
   limited time.

@@ -99,7 +99,30 @@ func TestLiveness(t *testing.T) {
 	}
 	pair := unknown
 	pair.Pair = true
-	if !LivePair(pair) || LivePair(unknown) {
+	if !LivePair(pair, false) || LivePair(unknown, false) {
 		t.Error("LivePair")
+	}
+}
+
+func TestPaired(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		s                 state.Session
+		byDefault, always bool
+	}{
+		{"started in the owner checkout", state.Session{Home: state.HomeUnattached}, true, false},
+		{"granted by the human", state.Session{Pair: true, Home: state.HomePair}, true, true},
+		{"working in a lane", state.Session{Home: state.HomeUnattached, Lane: 1, LaneGeneration: 1}, false, false},
+		{"released its lane", state.Session{Home: state.HomeUnattached, Lane: 1, LaneGeneration: 1, Released: "x"}, true, false},
+		{"its lane was taken from under it", state.Session{Home: state.HomeUnattached, LaneGeneration: 1}, false, false},
+		{"started in a lane and released it", state.Session{Home: state.HomeLane, Lane: 1, LaneGeneration: 1, Released: "x"}, false, false},
+		{"started in a lane that is gone", state.Session{Home: state.HomeLane, LaneGeneration: 1, Released: "x"}, false, false},
+	} {
+		if got := Paired(c.s, true); got != c.byDefault {
+			t.Errorf("%s: paired by default is %v", c.name, got)
+		}
+		if got := Paired(c.s, false); got != c.always {
+			t.Errorf("%s: paired with owner_sessions = lane is %v", c.name, got)
+		}
 	}
 }

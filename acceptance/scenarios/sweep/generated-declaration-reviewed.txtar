@@ -7,6 +7,7 @@
 # milestone: M9
 owner-may-change
 workspace solo --single --init
+owner-sessions lane
 exec sh -c 'printf "cypress/\n" >> .gitignore && printf "\n# The team decides what counts as output.\n" >> workspace.toml && git add .gitignore workspace.toml && git commit -qm setup && git push -q'
 exec aw attach 'cypress run'
 exec sh -c 'mkdir -p .worktrees/01/cypress/screenshots .worktrees/01/cypress/videos; printf a > .worktrees/01/cypress/screenshots/a; printf b > .worktrees/01/cypress/videos/b'

@@ -10,15 +10,30 @@ import (
 	"github.com/connor981332/agent-workspace/internal/state"
 )
 
-// InPairSession reports whether this process belongs to a live pair session.
+// InPairSession reports whether this process, an agent's, belongs to a live pair session. A session aw
+// has no record of is placed by its directory, as the hook places it.
 func (w *App) InPairSession() bool {
+	byDefault, known := w.Cfg.User.PairByDefault(), false
 	ids, _ := sessions.IssuedBy(os.Getenv)
 	for _, id := range ids {
-		if rec, err := state.SessionByHarnessID(w.Store.DB(), id.Harness, id.ID); err == nil && sessions.LivePair(rec) {
-			return true
+		if rec, _, err := sessions.Lookup(w.Store.DB(), os.Getenv, id.Harness, id.ID); err == nil {
+			if sessions.LivePair(rec, byDefault) {
+				return true
+			}
+			known = true
 		}
 	}
-	return false
+	return byDefault && !known && w.WS.LaneRoot == ""
+}
+
+// callerSession is the record of the session this process belongs to.
+func (w *App) callerSession() (state.Session, bool) {
+	ids, err := sessions.IssuedBy(os.Getenv)
+	if err != nil || len(ids) != 1 {
+		return state.Session{}, false
+	}
+	rec, _, err := sessions.Lookup(w.Store.DB(), os.Getenv, ids[0].Harness, ids[0].ID)
+	return rec, err == nil
 }
 
 // Holder says who is asking for a seat. The owner is the human, or a pair session acting for the

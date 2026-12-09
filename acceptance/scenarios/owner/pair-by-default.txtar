@@ -1,0 +1,66 @@
+# A session the human starts in their own checkout works there with them: nothing sends it to a lane.
+# It may take one when the work should run apart, and is back with the human when it finishes. A
+# session that lost its lane is not: it still believes it is working there.
+# req: R58 R60 R61
+# source: plans/agent-trust.md, phase 2
+# milestone: M12
+
+owner-may-change
+workspace solo --single --init
+exec aw config get user.owner_sessions
+stdout pair
+exec awtest-hook -session s-1 session-start -
+stdout 'This is a pair session'
+stdout 'bin/aw attach'
+! stdout 'Before changing anything'
+exec awtest-hook -session s-1 write README.md
+! stdout .
+exec awtest-hook -session s-1 bash 'python3 -I -c 1 && echo x > notes.txt'
+! stdout .
+exec awtest-hook -harness codex -session c-1 bash 'python3 -I -c 1'
+! stdout .
+env CLAUDE_CODE_SESSION_ID=s-1
+exec aw whoami --json
+json stdout .pair true
+env CLAUDE_CODE_SESSION_ID=
+
+# It takes a lane, works only there, and comes back.
+session s-2 claude
+exec awtest-hook -session s-2 session-start -
+exec aw attach 'add feature flag'
+exec aw whoami --json
+json stdout .pair false
+! exec awtest-hook -session s-2 write $OWNER/README.md
+stderr 'is outside lane feature-flag'
+exec aw detach
+exec awtest-hook -session s-2 write $OWNER/README.md
+exec aw whoami --json
+json stdout .pair true
+
+# So may one the human paired by name.
+env AW_SESSION=
+env AW_SESSION_PID=
+exec aw pair --session claude:s-3
+session s-3 claude
+exec aw attach 'fix the login'
+! exec awtest-hook -session s-3 write $OWNER/README.md
+exec aw detach
+exec awtest-hook -session s-3 write $OWNER/README.md
+
+# A session that started in a lane stays out of the owner checkout, also once the lane is gone, and so
+# does one whose lane was discarded while it worked there.
+env AW_SESSION=
+env AW_SESSION_PID=
+exec aw attach 'third thing' --json
+json stdout .lane 03
+exec awtest-hook -session lane-1 -cwd $OWNER/.worktrees/03 session-start -
+session s-4 claude
+exec aw attach 'fourth thing'
+env AW_SESSION=
+env AW_SESSION_PID=
+exec aw discard third-thing --yes
+exec aw discard fourth-thing --yes
+! exec awtest-hook -session lane-1 write README.md
+stderr 'bin/aw attach'
+! exec awtest-hook -session s-4 write README.md
+stderr 'bin/aw attach'

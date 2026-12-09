@@ -77,7 +77,8 @@ type Session struct {
 	LastActivity   string `json:"last_activity"`
 	PID            int    `json:"pid,omitempty"`
 	PIDStart       string `json:"pid_start,omitempty"`
-	// Pair is a pair session: granted by the human, in the owner checkout, with no lane (R60).
+	// Pair is a pair session the human granted, in the owner checkout, with no lane (R60). One that is
+	// paired only by default has no mark: sessions.Paired decides.
 	Pair bool `json:"pair,omitempty"`
 	// Home is the scope it started with: HomeUnattached, HomePair or HomeLane.
 	Home string `json:"home"`
@@ -489,15 +490,6 @@ func ForgetSessionProcesses(tx *sql.Tx, harness, harnessSession string) error {
 	}
 	_, err := tx.Exec(`UPDATE sessions SET pid = NULL, pid_start = NULL WHERE harness = ? AND harness_session = ?`, harness, harnessSession)
 	return err
-}
-
-// PairSessions are the pair sessions still running, newest first.
-func PairSessions(q Querier) ([]Session, error) {
-	all, err := Sessions(q)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(all, func(s Session) bool { return !s.Pair || s.State != SessionActive || !s.Alive() }), nil
 }
 
 // Sessions returns every session, newest first.

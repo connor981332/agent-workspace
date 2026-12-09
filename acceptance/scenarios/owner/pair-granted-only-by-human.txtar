@@ -6,6 +6,7 @@
 # milestone: M3
 
 workspace shop --init
+owner-sessions lane
 ! exec awtest-hook -session live-1 write web/src/app.ts
 stderr 'aw pair --session claude:live-1'
 

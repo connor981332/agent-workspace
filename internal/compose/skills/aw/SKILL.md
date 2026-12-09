@@ -11,15 +11,17 @@ description: >
 
 # Working in an aw workspace
 
-Several agents work here at once, each in its own lane: a worktree of the projects one piece of work uses, with its own branch, ports, hostname and data. aw keeps the lanes apart. When it refuses something, its message says what protects whom, and the command to run instead.
+Agents work here in two places: with the human in the owner checkout, which is the human's own, and alongside them in lanes. A lane is a worktree of the projects one piece of work uses, with its own branch, ports, hostname and data. aw keeps the lanes apart. When it refuses something, its message says what protects whom, and the command to run instead.
 
 Before the first edit:
 
 1. `bin/aw whoami` says where this session is: the owner checkout, a lane, or a pair session.
-2. The owner checkout belongs to the human. Reading needs nothing, there or from a lane. Before changing anything, run `bin/aw attach "<what you are working on>"` and work in the lane root it prints.
-3. If your working directory stays where it was, start each shell command with `cd <lane root> &&`, and give file tools absolute paths inside the lane.
+2. Work where the human started you. In the owner checkout you are a pair session: edit in place, with the human, whose review of the diff is the safeguard. In a lane, change files only there. Reading needs nothing, anywhere.
+3. In a lane, if your working directory stays where it was, start each shell command with `cd <lane root> &&`, and give file tools absolute paths inside the lane.
 
-In a pair session, which only the human starts (`aw pair`), you work in the owner checkout with them, and their review of the diff is the safeguard. `bin/aw move-to-lane "<purpose>"` gives the work a branch of its own when they want one.
+A lane helps when the work should run apart from the human's: it is long, another session is changing the same files, or it needs its own branch, servers or data. From the owner checkout, `bin/aw attach "<what you are working on>"` gives you one for new work, and `bin/aw move-to-lane "<purpose>"` takes the uncommitted changes there with it. Finishing the lane brings you back to the owner checkout. Do not move work the human asked you to do in front of them without saying so.
+
+Some workspaces, or people, want every session in a lane (`owner_sessions = "lane"`). There, aw refuses the first write in the owner checkout and names `bin/aw attach`.
 
 Read the guide for the topic before you act on it. Each is a file beside this one:
 

@@ -312,7 +312,7 @@ func handToAgent(cmd *cobra.Command, a configAgent, prompt string) {
 	who, err := sessions.Identify(os.Getenv, "", "")
 	paired := false
 	if err == nil && who.Known() {
-		paired = isPair(who)
+		paired = isPair()
 	}
 	prompt += "\n\nThe skill may have been installed while this session ran. If your harness has not loaded it, read it at " + fmt.Sprintf(".agents/skills/aw-%s/SKILL.md", a.skill) + " and follow it. Read AGENTS.md too."
 	switch {
@@ -327,15 +327,14 @@ func handToAgent(cmd *cobra.Command, a configAgent, prompt string) {
 	out.Println(prompt)
 }
 
-// isPair reports whether a session is recorded as a running pair session.
-func isPair(who sessions.Identity) bool {
+// isPair reports whether the calling session is a running pair session.
+func isPair() bool {
 	w, err := openForWrite()
 	if err != nil {
 		return false
 	}
 	defer w.Close()
-	rec, _, err := sessions.Lookup(w.Store.DB(), os.Getenv, who.Harness, who.Session)
-	return err == nil && sessions.LivePair(rec) || w.Cfg.User.OwnerSessions == "pair"
+	return w.InPairSession()
 }
 
 const maxFailureOutput = 4 << 10

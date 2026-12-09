@@ -4,6 +4,7 @@
 # milestone: M9
 
 workspace solo --single --init
+owner-sessions lane
 exec aw delegate --scope maintenance --ttl 1h
 exec awtest-hook bash 'aw park one'
 exec awtest-sqlite .git/aw/state.db 'UPDATE delegations SET expires = ''2001-01-01T00:00:00Z'''

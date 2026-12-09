@@ -42,14 +42,15 @@ const (
 type node struct {
 	kind   kind
 	doc    string
-	fields map[string]*node // kTable
-	order  []string         // kTable: key order for documentation
-	elem   *node            // kMap
-	keyRE  *regexp.Regexp   // kMap: what a key must look like
-	keyFix string           // kMap: how to fix a bad key
-	def    any              // default value, for leaves
-	enum   []string         // allowed strings
-	min    *int             // integers
+	fields map[string]*node  // kTable
+	order  []string          // kTable: key order for documentation
+	elem   *node             // kMap
+	keyRE  *regexp.Regexp    // kMap: what a key must look like
+	keyFix string            // kMap: how to fix a bad key
+	def    any               // default value, for leaves
+	enum   []string          // allowed strings
+	old    map[string]string // values earlier releases had, and what each is read as now
+	min    *int              // integers
 	max    *int
 	team   bool // only the team layer may set it
 	check  func(v any) (msg, fix string)
@@ -80,6 +81,13 @@ func muxNode(doc string) *node  { return &node{kind: kMux, doc: doc, def: "none"
 func (n *node) withDefault(v any) *node { n.def = v; return n }
 func (n *node) oneOf(vs ...string) *node {
 	n.enum = vs
+	return n
+}
+
+// reads makes an earlier release's value mean one of today's, so that a file nobody has migrated,
+// such as a developer's individual one, stays valid.
+func (n *node) reads(old, as string) *node {
+	n.old = map[string]string{old: as}
 	return n
 }
 func (n *node) between(lo, hi int) *node { n.min, n.max = &lo, &hi; return n }
@@ -321,8 +329,9 @@ var schema = table("",
 			"template, { command = \"zellij run --name {name} -- {cmd}\" }. Once it is set, aw new opens "+
 			"lanes there by default, and aw new --here runs one in the current terminal."),
 		"auto_sweep", boolean("Recycle proven-merged lanes in the background.").withDefault(false),
-		"owner_sessions", str("normal: sessions in the owner checkout must attach to a lane before writing. pair: "+
-			"every session started in the owner checkout is a pair session.").oneOf("normal", "pair").withDefault("normal"),
+		"owner_sessions", str("pair: a session started in the owner checkout is a pair session, which works there with the human. "+
+			"lane: it must attach to a lane before writing, unless the human pairs it with aw pair. "+
+			"Earlier releases had \"normal\", which is read as pair.").oneOf("pair", "lane").withDefault("pair").reads("normal", "pair"),
 	),
 	"ports", table("Machine-specific port settings.",
 		"offset", integer("Added to every port of this workspace, so two workspaces on one machine do not collide.").
@@ -450,6 +459,9 @@ func walk(d *doc, layer string, v any, n *node, path Path, errs *Errors) {
 			if !ok {
 				fail(path.child(k), "unknown key", unknownFix(k, n))
 				continue
+			}
+			if s, ok := m[k].(string); ok && child.old[s] != "" {
+				m[k] = child.old[s]
 			}
 			walk(d, layer, m[k], child, path.child(k), errs)
 		}

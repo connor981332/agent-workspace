@@ -193,8 +193,31 @@ func LivePID(s state.Session) int {
 	return 0
 }
 
-// LivePair reports a running pair session, which acts for the human.
-func LivePair(s state.Session) bool { return s.Pair && Running(s) }
+// Paired reports whether a session is a pair session, which acts for the human: one the human granted,
+// or, by default, one that started in the owner checkout and is in no lane. A session that started in
+// a lane never becomes one by losing it, and neither does one whose lane was taken from under it: it
+// still believes it is working there.
+func Paired(s state.Session, byDefault bool) bool {
+	if s.Pair {
+		return true
+	}
+	return byDefault && s.Home != state.HomeLane && (s.Released != "" || s.Lane == 0 && s.LaneGeneration == 0)
+}
+
+// LivePair reports a running pair session.
+func LivePair(s state.Session, byDefault bool) bool { return Paired(s, byDefault) && Running(s) }
+
+// LivePairs are the pair sessions still running, newest first. One that is paired only by default
+// counts while a process proves it: nothing else says that it ended.
+func LivePairs(q state.Querier, byDefault bool) ([]state.Session, error) {
+	all, err := state.Sessions(q)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(s state.Session) bool {
+		return !LivePair(s, byDefault) || !s.Pair && LivePID(s) == 0
+	}), nil
+}
 
 // Encloses reports whether one of the session's processes is an ancestor of this process. When the
 // ancestry cannot be read, a live session that Var names counts as enclosing.

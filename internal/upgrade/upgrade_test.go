@@ -76,3 +76,19 @@ func TestShippedChangelogHasEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrateOwnerSessions(t *testing.T) {
+	const head = "[workspace]\nschema = 1\n\n[user]\n"
+	for in, want := range map[string]string{
+		"owner_sessions = \"normal\"\nauto_sweep = true\n": "auto_sweep = true\n",
+		"  owner_sessions='normal' # the default":          "",
+		"owner_sessions = \"lane\"\n":                      "owner_sessions = \"lane\"\n",
+		"owner_sessions = \"pair\"\n":                      "owner_sessions = \"pair\"\n",
+		"# owner_sessions = \"normal\"\n":                  "# owner_sessions = \"normal\"\n",
+	} {
+		got, err := Migrate(head+in, 1)
+		if err != nil || got != head+want {
+			t.Errorf("%q: got %q, %v", in, got, err)
+		}
+	}
+}

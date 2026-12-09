@@ -85,7 +85,7 @@ func pairSessions(m *lanes.Manager) ([]state.Session, error) {
 	if m.Store == nil {
 		return []state.Session{}, nil
 	}
-	out, err := state.PairSessions(m.Store.DB())
+	out, err := sessions.LivePairs(m.Store.DB(), m.Cfg.User.PairByDefault())
 	if out == nil {
 		out = []state.Session{}
 	}

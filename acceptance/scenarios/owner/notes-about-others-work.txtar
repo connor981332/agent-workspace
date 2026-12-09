@@ -1,0 +1,44 @@
+# In the owner checkout aw adds information: once, that another session is changing files there too,
+# and for a file, which lane has changed it. The call goes through either way.
+# req: R60
+# source: plans/agent-trust.md, phase 2 (docs/spec/trust.md, "The owner checkout")
+# milestone: M12
+
+workspace shop --eager --init
+exec aw attach 'add feature flag'
+exec awtest-hook -session lane-1 -cwd $OWNER/.worktrees/01 session-start -
+exec awtest-hook -session lane-1 -cwd $OWNER/.worktrees/01 write $OWNER/.worktrees/01/web/app.ts
+! stdout .
+exec awtest-hook -session lane-1 -cwd $OWNER/.worktrees/01 bash 'echo x > api/main.go'
+! stdout .
+
+# The lane's file, by file tool and by shell; each is said once.
+exec awtest-hook -session s-1 write web/other.ts
+! stdout .
+exec awtest-hook -session s-1 write web/app.ts
+stdout 'lane feature-flag has changed web/app.ts too'
+stdout 'bin/aw recap feature-flag'
+! stdout permissionDecision
+exec awtest-hook -session s-1 write web/app.ts
+! stdout .
+exec awtest-hook -session s-1 bash 'sed -i s/a/b/ api/main.go'
+stdout 'lane feature-flag has changed api/main.go too'
+
+# Another session in the checkout: each is told of the other once. Reading says nothing.
+exec awtest-hook -session s-2 read web/app.ts
+! stdout .
+exec awtest-hook -session s-2 write README.md
+stdout 'another session \(claude:s-1\) is also changing files in this checkout'
+exec awtest-hook -session s-2 write README.md
+! stdout .
+exec awtest-hook -session s-1 write web/third.ts
+stdout 'another session \(claude:s-2\) is also changing files in this checkout, most recently README.md'
+exec awtest-hook -session s-1 write web/fourth.ts
+! stdout .
+
+# A lane's session is not told about the owner checkout's, and a recycled lane's work is forgotten.
+exec awtest-hook -session lane-1 -cwd $OWNER/.worktrees/01 write $OWNER/.worktrees/01/web/other.ts
+! stdout .
+exec aw discard feature-flag --yes --force
+exec awtest-hook -session s-3 write web/app.ts
+! stdout 'feature-flag'

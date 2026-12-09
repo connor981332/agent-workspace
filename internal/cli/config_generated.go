@@ -183,7 +183,7 @@ func generatedTarget(w *app.App, apply bool) (string, error) {
 
 func pairHere(w *app.App) bool {
 	rec, ok := callerRecord(w)
-	return ok && sessions.LivePair(rec)
+	return ok && sessions.LivePair(rec, w.Cfg.User.PairByDefault())
 }
 
 func callerRecord(w *app.App) (rec state.Session, ok bool) {

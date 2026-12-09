@@ -140,6 +140,9 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 	case notes.waiting != "":
 		_ = state.RecordSessionWaiting(notes.stateDir, notes.session, "")
 	}
+	if d.Verdict == policy.Allow {
+		d.Note = strings.Join(append(slices.DeleteFunc([]string{d.Note}, func(s string) bool { return s == "" }), besideNotes(*scope, p, notes)...), "\n")
+	}
 	if d.Verdict == policy.Allow && a.notify != nil && (len(notes.pending) > 0 || d.Note != "") {
 		var text []string
 		if d.Note != "" {
@@ -179,6 +182,9 @@ type pendingNotes struct {
 	// recorded for, or "" when the harness gives no session ID.
 	hintSession string
 	waiting     string // what the session last asked the human
+	// The lane's number and generation, and where its worktrees are, for besideNotes.
+	lane, generation int
+	places           []place
 }
 
 // activityEvery is how often a tool call records activity on the lane's leases.
@@ -189,8 +195,8 @@ const activityEvery = 30 * time.Second
 //
 // A session's scope comes from its record, wherever it runs from (docs/spec/sessions.md): its lane,
 // pair, or unattached. A session with no record yet gets one from where it is now, which is where it
-// started: a lane root gives that lane, and the owner checkout gives unattached (or a pair session,
-// when the individual layer says owner_sessions = "pair"). Only a harness that gives no session ID
+// started: a lane root gives that lane, and the owner checkout gives a pair session, or an unattached
+// one with owner_sessions = "lane". Only a harness that gives no session ID
 // is placed by its directory on every call.
 func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope, pendingNotes, error) {
 	dir := p.Cwd
@@ -237,9 +243,9 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 	if p.Session != "" {
 		scope.Session = p.Harness + ":" + p.Session
 	}
-	if cfg.User.OwnerSessions == "pair" {
-		scope.Role = policy.Pair
-	}
+	// With the configuration unreadable, the default applies: the session that is here is the one that
+	// can repair it.
+	scope.PairDefault = cfg.User.PairByDefault() || broken != ""
 	for name, pr := range cfg.Projects {
 		for _, sec := range pr.Secrets {
 			scope.Secrets = append(scope.Secrets, filepath.Join(ws.Owner, pr.Directory, sec))
@@ -310,6 +316,9 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 		}
 		if at.known && !attached {
 			// Its record says it is not in a lane: where it runs from changes nothing.
+			if sessions.Paired(at.rec, scope.PairDefault) {
+				scope.Role = policy.Pair
+			}
 			scope.PreviousLane = at.previous
 			return scope, own, nil
 		}
@@ -319,6 +328,9 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 		// No record: where the session is now decides, and is recorded as where it started.
 		record = s != nil && p.Session != ""
 		if ws.LaneRoot == "" {
+			if scope.PairDefault {
+				scope.Role = policy.Pair
+			}
 			if record {
 				recordStart(stateDir, p, state.Session{Home: state.HomeUnattached})
 			}
@@ -350,8 +362,15 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 	// A lane's own work: a delegation is the owner checkout's.
 	scope.Delegated, scope.DelegatedCommands = false, nil
 	scope.Housekeeping = false
+	own.lane, own.generation = n, lane.Generation
+	own.places = []place{{scope.LaneDirs[0], "."}}
 	for _, r := range repos {
 		dir := shell.Resolve(r.Path)
+		if pr := cfg.Projects[r.Project]; pr != nil {
+			own.places = append(own.places, place{dir, pr.Directory})
+		} else if r.Project == "" {
+			own.places = append(own.places, place{dir, "."})
+		}
 		scope.LaneDirs = append(scope.LaneDirs, dir)
 		if !slices.Contains(scope.LaneBranches, r.Branch) {
 			scope.LaneBranches = append(scope.LaneBranches, r.Branch)
@@ -633,7 +652,11 @@ func startText(s policy.Scope) string {
 		return fmt.Sprintf("You are working in lane %s, at %s. Change files only inside it; you may read anywhere. If your working directory is elsewhere (your original harness cwd), start every shell command with cd %s && and use absolute paths inside the lane for file tools. Run bin/aw whoami if you are unsure. When you stop, or hand the work off for review, run bin/aw finish --summary \"<what was done, and what to check>\" so that the next session can pick it up.",
 			s.LaneName, shell.Quote(s.LaneRoot), shell.Quote(s.LaneRoot))
 	case policy.Pair:
-		return "This is a pair session in the owner checkout, granted by the human. You act for the human: you may edit here and in the lanes, change the workspace's own configuration, and run the human's aw commands, such as aw upgrade, aw discard and aw sweep --apply. The team's guards and the safeguards it turned on still apply."
+		apart := `bin/aw move-to-lane "<purpose>" moves the changes made here to a lane, with a branch of their own, when the human wants that.`
+		if s.PairDefault {
+			apart = `Other work runs alongside in lanes, each with its own branch, ports and data. When this work should run apart from the human's, bin/aw attach "<what you are working on>" gives you a lane, and bin/aw move-to-lane "<purpose>" takes the changes already made here with it.`
+		}
+		return "This is a pair session: you work in the owner checkout, the human's own, together with them, and their review is the safeguard. You may edit here and in the lanes, change the workspace's own configuration, and run the human's aw commands, such as aw upgrade, aw discard and aw sweep --apply. The team's guards and the safeguards it turned on still apply. " + apart
 	}
 	pair := "aw pair"
 	if s.Session != "" {

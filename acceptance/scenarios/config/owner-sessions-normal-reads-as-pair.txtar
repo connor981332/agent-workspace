@@ -1,0 +1,21 @@
+# owner_sessions = "normal" was an earlier release's default. A file that still has it stays valid and
+# gets today's default; lane is the old behavior, and anything else is refused.
+# req: R10 R60
+# source: plans/agent-trust.md, phase 2 (decision 3)
+# milestone: M12
+
+workspace shop --init
+owner-sessions normal
+exec aw config validate
+exec aw config get user.owner_sessions
+stdout '^pair$'
+exec awtest-hook write web/app.ts
+! stdout .
+rm $XDG_CONFIG_HOME/agent-workspace/shop.toml
+owner-sessions lane
+! exec awtest-hook write web/app.ts
+stderr 'bin/aw attach'
+rm $XDG_CONFIG_HOME/agent-workspace/shop.toml
+owner-sessions alone
+! exec aw config validate
+stdout 'must be one of pair, lane'

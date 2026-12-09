@@ -173,12 +173,17 @@ expected but can follow.
   shared Git configuration, stop the owner's processes, or connect to the owner's data.
 - **R59.** Ref protection is enforced inside Git by a `reference-transaction` hook as well as by the
   guards.
-- **R60.** The human can grant a pair session in the owner checkout. Only the human can grant it, and
-  the grant always succeeds: a session holding a lane releases it, and its work stays there.
+- **R60.** A session started in the owner checkout is a pair session. With `owner_sessions = "lane"` it is
+  not, unless the human grants it, which only the human can. The grant always succeeds: a session
+  holding a lane releases it, and its work stays there. A session that started in a lane, or whose
+  lane was taken from it, does not become a pair session by default. *Amended 2026-12-08
+  (plans/agent-trust.md, phase 2):* pairing was granted only by the human.
 - **R61.** A pair session acts with the owner's seat for resources, and aw's own rules do not apply
   to it: it may change the workspace's own configuration and run the human's commands. The team's
-  guards and enabled safeguards apply to it as well. A pair session does not attach; `aw
-  move-to-lane` gives its work a lane.
+  guards and enabled safeguards apply to it as well. A pair session may take a
+  lane with `aw attach`, or move its work to one with `aw move-to-lane`, and is a pair session again
+  when it releases it. With `owner_sessions = "lane"` it does not attach, since that would give up what
+  the human granted.
 - **R62.** Work can move from the owner checkout to a lane (`aw move-to-lane`) and a lane's head can be
   tried in the owner checkout (`aw try`).
 

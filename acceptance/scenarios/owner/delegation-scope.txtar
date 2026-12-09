@@ -5,6 +5,7 @@
 # milestone: M9
 
 workspace solo --single --init
+owner-sessions lane
 owner-may-change
 ! exec awtest-hook -harness codex bash 'aw park one'
 stderr 'only the human'

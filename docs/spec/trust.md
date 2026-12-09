@@ -104,7 +104,8 @@ A session the human starts in their own checkout works there, with them: it is a
 default. Lanes are for work that runs alongside the human. `aw new` starts a session in one, and an
 agent working in the owner checkout may take one with `aw attach` when it judges that the work
 should run apart. A team or person who wants every session in a lane sets
-`owner_sessions = "lane"`.
+`owner_sessions = "lane"`. A session that started in a lane never becomes a pair session by losing it:
+nobody set it to work in the owner checkout.
 
 What aw adds in the owner checkout is information: a note when another session is also writing
 there, and a note naming the lane when a file the agent is editing is also changed in one.
@@ -130,15 +131,13 @@ it judges that right. Taking another live session's work away stays with the hum
 Until `plans/agent-trust.md` is carried out, these still describe the earlier behavior, and they
 change with the work that changes it:
 
-- [owner-checkout.md](owner-checkout.md): "Sessions with no lane" (writes refused with the attach
-  instructions), the first paragraph (owner-only commands refused to any agent session), and "Pair
-  sessions" (granted only by the human).
-- [requirements.md](requirements.md): R60 (pairing granted only by the human), R11 (`bin/aw setup`
+- [owner-checkout.md](owner-checkout.md): the first paragraph (owner-only commands refused to any agent
+  session).
+- [requirements.md](requirements.md): R11 (`bin/aw setup`
   run by a person), R21 and R25 (a lane's one branch).
 - [lifecycle.md](lifecycle.md) and [owner-checkout.md](owner-checkout.md), "What a lane may
   change": a lane's single branch.
 - [onboarding.md](onboarding.md) and [ux.md](ux.md): `aw onboard` starting its own agent, and the
   command table's "Who" column.
-- `docs/safety.md`'s tier table, `docs/getting-started.md` ("Several commands only work from your
-  own terminal"), and the framework core in `internal/compose/compose.go` ("Before changing
-  anything, run `bin/aw attach`").
+- `docs/safety.md`'s tier table, and `docs/getting-started.md` ("Several commands only work from your
+  own terminal").
