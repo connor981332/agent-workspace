@@ -8,7 +8,10 @@ exec aw attach 'add feature flag'
 cd .worktrees/01
 ! exec awtest-hook bash 'GIT_DIR=../../.git git commit -m x'
 stderr 'is outside lane feature-flag'
-! exec awtest-hook bash 'GIT_WORK_TREE=$HOME/../x GIT_DIR=$OWNER/.git git commit -m x'
+# A value aw cannot determine goes to the human.
+exec awtest-hook bash 'GIT_DIR=$ELSEWHERE/.git git commit -m x'
+stdout '"permissionDecision":"ask"'
+! exec awtest-hook bash 'GIT_WORK_TREE=$ELSEWHERE/x GIT_DIR=../../.git git commit -m x'
 ! exec awtest-hook bash 'env GIT_DIR=../../.git git commit -m x'
 # Only reading through them is allowed, as any read is.
 exec awtest-hook bash 'GIT_DIR=../../.git git log -1'

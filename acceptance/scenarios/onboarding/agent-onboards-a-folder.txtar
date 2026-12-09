@@ -37,15 +37,17 @@ exec awtest-hook -session s-1 write workspace.toml
 exec awtest-hook -session s-1 write docs/workspace-design.md
 ! stdout .
 # A mistake in the configuration is the agent's to fix: while it is invalid, its file tools still reach
-# it, and nothing else.
+# it, and anything else is the human's to approve.
 exec sh -c 'printf "\n[projects.web.servers.app]\nport_env = 1\n" >> workspace.toml'
-! exec awtest-hook -session s-1 read web/README.md
-stderr 'fix workspace.toml with your file tools'
+exec awtest-hook -session s-1 read web/README.md
+stdout '"permissionDecision":"ask"'
+stdout 'fix workspace.toml with your file tools'
 exec awtest-hook -session s-1 read workspace.toml
 exec awtest-hook -session s-1 edit workspace.toml
 ! stdout .
 exec awtest-hook -session s-1 edit .aw/instructions.md
-! exec awtest-hook -session s-1 write .aw/state/state.db
+exec awtest-hook -session s-1 write .aw/state/state.db
+stdout '"permissionDecision":"ask"'
 cp $WORK/proposal.toml workspace.toml
 exec awtest-hook -session s-1 bash 'bin/aw config validate && bin/aw doctor'
 ! stdout .

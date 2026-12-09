@@ -158,7 +158,9 @@ expected but can follow.
   must exist; while one is missing, everything the guard matches is refused. Executable guards are
   not part of the first release, because a process per tool call cannot fit the guard budget.
 - **R55.** Shell commands are parsed into a syntax tree for guard decisions. A command whose effect
-  the guard cannot determine (for example a computed path into another lane) is refused. Values the
+  the guard cannot determine (for example a path computed at run time) goes to the human, and is refused where the harness
+  cannot ask; what the guard can determine of it is still decided. *Amended 2026-12-08
+  (plans/agent-trust.md, phase 3):* it was refused. Values the
   command itself makes known (earlier assignments, loops over literal words, functions it defines
   and calls) are followed, and a command that only reads is not refused for a path it cannot
   determine unless a rule in force depends on it.

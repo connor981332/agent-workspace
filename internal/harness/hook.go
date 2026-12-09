@@ -343,6 +343,13 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 	root, dirName := ws.LaneRoot, workspace.LaneDir(n, cfg.Lanes.Max)
 	if attached || root == "" {
 		root = filepath.Join(ws.Owner, ".worktrees", dirName)
+		if broken != "" {
+			// How wide the number is depends on lanes.max, which could not be read.
+			if wide := workspace.LaneDir(n, 100); dirExists(filepath.Join(ws.Owner, ".worktrees", wide)) {
+				dirName = wide
+				root = filepath.Join(ws.Owner, ".worktrees", dirName)
+			}
+		}
 	}
 	lane, err := state.LaneByNumber(s.DB(), n)
 	if err != nil {
@@ -442,6 +449,11 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 		}
 	}
 	return scope, notes, nil
+}
+
+func dirExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
 }
 
 // attached is a hook call's session's scope, from its record: a lane, a pair session, or neither.

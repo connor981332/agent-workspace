@@ -10,43 +10,51 @@ import (
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
-// decideBroken decides a call while the workspace's configuration cannot be read. The guards fail
-// closed, except for the way back out: aw's diagnostics, Git commands that only read what Git
-// tracks, and, for a pair session acting for the human, fixing the configuration, switching branch
-// and upgrading aw.
-// Anything else is refused with what still works.
+// decideBroken decides a call while the workspace's configuration cannot be read. The way back out is
+// open: aw's diagnostics, Git commands that only read what Git tracks, the session's own copy of the
+// configuration, and, for a pair session acting for the human, switching branch and upgrading aw. What
+// is refused whatever the configuration says still is. The rest goes to the human, because the rules
+// that would decide it, such as the team's guards and its secrets, are in the file aw cannot read.
 func decideBroken(s Scope, c Call, cwd shell.Dir) Decision {
-	refuse := func() Decision {
-		if s.Role == Pair {
-			return deny("config", problem.Errorf("the workspace configuration is invalid, so guards cannot decide: %s", s.Broken).WithFix("fix workspace.toml with your file tools, which may read and edit it and .aw/; bin/aw config validate checks it, and bin/aw doctor, git status, git log, git diff, git switch and bin/aw upgrade work too").Protecting("every lane and the owner checkout, while the guards cannot read their configuration"))
-		}
-		return deny("config", problem.Errorf("the workspace configuration is invalid, so guards cannot decide: %s", s.Broken).WithFix("bin/aw doctor, bin/aw config validate, git status, git log and git diff still work; the human fixes workspace.toml, or runs bin/aw upgrade if it needs a newer aw").Protecting("every lane and the owner checkout, while the guards cannot read their configuration"))
+	const protects = "every lane and the owner checkout, while the guards cannot read their configuration"
+	rewrite := "fix workspace.toml with your file tools, which may read and edit it and .aw/; bin/aw config validate checks it, and bin/aw doctor, git status, git log, git diff, git switch and bin/aw upgrade work too"
+	if s.Role == Lane {
+		rewrite = "bin/aw doctor, bin/aw config validate, git status, git log and git diff still work; workspace.toml in the owner checkout, " + shell.Quote(s.Owner) + ", needs the fix, or bin/aw upgrade if it needs a newer aw, from the human or a session there"
 	}
+	question := ask("config", problem.Errorf("the workspace configuration is invalid, so guards cannot decide, and the human does: %s", s.Broken).WithFix("approve it if you can see that it is safe, or have workspace.toml fixed first").Protecting(protects))
+	question.Rewrite = rewrite
+
 	if c.Tool != Shell {
-		if s.Role == Pair && s.configFiles(c.Paths, cwd) {
+		if s.configFiles(s.Owner, c.Paths, cwd) {
+			if s.Role == Lane && c.Tool == Write {
+				return question // the owner's copy is the broken one, and a lane changes it only with the human
+			}
 			return allow()
 		}
-		return refuse() // the secrets a read could reach are named in the configuration
+		if s.Role == Lane && s.configFiles(s.LaneRoot, c.Paths, cwd) {
+			return allow()
+		}
+	} else if p, err := shell.Parse(c.Command, cwd, &shell.Env{Home: s.Home}); err == nil && len(p.Commands) > 0 &&
+		!slices.ContainsFunc(p.Commands, func(cmd shell.Command) bool { return !recoveryCommand(s, cmd) }) {
+		return allow()
 	}
-	p, err := shell.Parse(c.Command, cwd, &shell.Env{Home: s.Home})
-	if err != nil || len(p.Commands) == 0 {
-		return refuse()
-	}
-	for _, cmd := range p.Commands {
-		if !recoveryCommand(s, cmd) {
-			return refuse()
+	if s.Role != Unattached { // whose refusals name aw attach, which needs the configuration
+		s.Broken = ""
+		if d := decide(s, c, cwd); d.Verdict == Deny {
+			return d
 		}
 	}
-	return allow()
+	return question
 }
 
-// configFiles reports whether paths are all the workspace's own configuration: workspace.toml and what
-// is in .aw, but not aw's state.
-func (s Scope) configFiles(paths []string, cwd shell.Dir) bool {
+// configFiles reports whether paths are all the workspace's own configuration under root, the owner
+// checkout or a lane: workspace.toml and what is in .aw, but not aw's state.
+func (s Scope) configFiles(root string, paths []string, cwd shell.Dir) bool {
+	root = shell.Resolve(root)
 	for _, p := range paths {
 		abs, ok := absolute(p, cwd)
-		if !ok || abs != filepath.Join(s.Owner, "workspace.toml") && !within(abs, filepath.Join(s.Owner, ".aw")) ||
-			within(abs, filepath.Join(s.Owner, filepath.FromSlash(workspace.LocalStateDir))) {
+		if !ok || abs != filepath.Join(root, "workspace.toml") && !within(abs, filepath.Join(root, ".aw")) ||
+			within(abs, filepath.Join(root, filepath.FromSlash(workspace.LocalStateDir))) {
 			return false
 		}
 	}

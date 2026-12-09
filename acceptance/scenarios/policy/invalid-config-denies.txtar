@@ -1,5 +1,7 @@
-# A guard that cannot decide refuses: with the configuration broken (and so its cache stale) every
-# tool call is denied, reads too, with a message naming the problem.
+# A guard that cannot decide does not let the call through: with the configuration broken (and so its
+# cache stale) every tool call goes to the human, reads too, with a message naming the problem, and is
+# refused where the harness cannot ask. What no configuration allows is refused outright.
+# changed: every call was refused (plans/agent-trust.md, phase 3).
 # req: R55
 # source: C1 LauncherTests.test_broken_tool_blocks_with_exit_2; C1 test_guard_hook_fails_closed_and_ignores_the_gate
 # milestone: M3
@@ -10,6 +12,15 @@ exec aw attach 'add feature flag'
 cd .worktrees/01
 exec awtest-hook bash 'ls'
 exec sh -c 'printf "not [valid toml\n" > "$OWNER/workspace.toml"'
-! exec awtest-hook bash 'ls'
+exec awtest-hook bash 'ls'
+stdout '"permissionDecision":"ask"'
+stdout 'the workspace configuration is invalid, so guards cannot decide'
+exec awtest-hook read README.md
+stdout '"permissionDecision":"ask"'
+! exec awtest-hook -harness codex bash 'ls'
 stderr 'the workspace configuration is invalid, so guards cannot decide'
-! exec awtest-hook read README.md
+! exec awtest-hook write $OWNER/README.md
+stderr 'is outside lane feature-flag'
+exec awtest-hook write $OWNER/workspace.toml
+stdout '"permissionDecision":"ask"'
+

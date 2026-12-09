@@ -48,7 +48,9 @@ overwrite the owner's uncommitted change" is.
 
 **Uncertainty costs one tier.** When aw cannot read a call, such as a path computed at run time,
 the call goes to the human, who can see it, instead of being refused. It is refused only where
-the rule at stake is a hard stop, or the harness cannot ask.
+the rule at stake is a hard stop, or the harness cannot ask. A question never hides a refusal: what aw
+can read of the call is still checked. And because a question costs the human's attention, aw tells the
+agent how to write the call so that it can be read, which is also the fix where the harness cannot ask.
 
 **The team's rules are the team's.** Team guards, roles and the opt-in safeguards (`git-safety`,
 `publication`, `secrets`, `processes`, `containers`) keep the tier the team gave them. This

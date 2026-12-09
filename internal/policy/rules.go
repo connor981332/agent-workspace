@@ -25,7 +25,7 @@ var fileChanging = map[string]bool{"rm": true, "rmdir": true, "mv": true, "cp": 
 
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
 
-// computedRule fails closed on what cannot be read (R55): a command whose name is computed, a
+// computedRule puts what cannot be read to the human (R55): a command whose name is computed, a
 // command that changes files named by a value only known when it runs, and commands fed to a shell
 // on its standard input.
 func computedRule(s Scope, c shell.Command) Decision {
@@ -33,25 +33,25 @@ func computedRule(s Scope, c shell.Command) Decision {
 		return allow()
 	}
 	if !c.Args[0].Known {
-		return deny("computed", problem.New("the name of this command depends on a value aw cannot determine, so it is refused", "write the command itself").Protecting("the owner's and other lanes' work, which this command could reach"))
+		return unreadable("computed", "the name of this command depends on a value aw cannot determine", "write the command itself", "the owner's and other lanes' work, which this command could reach")
 	}
 	name := c.Name()
 	if s.Role == Lane && fileChanging[name] {
 		for _, a := range c.Args[1:] {
 			if !a.Known {
-				return deny("computed", problem.Errorf("%s is given a value aw cannot determine, so it could reach outside the lane, and it is refused", name).WithFix("write the path out").Protecting("the owner's and other lanes' work, which this command could reach"))
+				return unreadable("computed", name+" is given a value aw cannot determine, which could reach outside the lane", "write the path out", "the owner's and other lanes' work, which this command could reach")
 			}
 		}
 	}
 	if shells[name] && (len(c.Args) == 1 || (len(c.Args) == 2 && c.Args[1].Text == "-s")) {
-		return deny("computed", problem.Errorf("%s would run whatever is on its standard input, which aw cannot read, so it is refused", name).WithFix("save the script to a file in the lane, read it, and run that").Protecting("the owner's and other lanes' work, which this command could reach"))
+		return unreadable("computed", name+" would run whatever is on its standard input, which aw cannot read", "save the script to a file, read it, and run that", "the owner's and other lanes' work, which this command could reach")
 	}
 	return allow()
 }
 
 // pathsRule is the path boundary for a shell command (R58). What a command writes must stay in the
-// lane, and a written path whose value cannot be known fails closed. What it only reads may be
-// anywhere: reading the owner checkout disturbs nothing, and a read of the owner's copy of a file the
+// lane, and a written path whose value cannot be known goes to the human, unless another path of the
+// command is known to be outside, which is refused. What it only reads may be anywhere: reading the owner checkout disturbs nothing, and a read of the owner's copy of a file the
 // lane has too comes with a note naming the lane's.
 func pathsRule(s Scope, c shell.Command) Decision {
 	if s.Role != Lane {
@@ -60,8 +60,9 @@ func pathsRule(s Scope, c shell.Command) Decision {
 	reads := isReadOnly(c)
 	// An unknown path may name a secret, which the secrets safeguard keeps from being read.
 	unknownReadOK := !s.safeguard("secrets")
+	unsure := allow() // the first question; the rest of the command is still checked
 	if !c.Dir.Known && !(reads && unknownReadOK) {
-		return deny("boundary", problem.New("this command runs after a cd to a directory aw cannot determine, so it is refused", fmt.Sprintf("cd to a literal path inside the lane, %s; a variable set earlier in the same command is fine", shell.Quote(s.LaneRoot))).Protecting("the owner's and other lanes' work"))
+		unsure = unreadable("boundary", "this command runs after a cd to a directory aw cannot determine", fmt.Sprintf("cd to a literal path inside the lane, %s; a variable set earlier in the same command is fine", shell.Quote(s.LaneRoot)), "the owner's and other lanes' work")
 	}
 	// Each command must run in the lane: from the owner checkout, a session starts with cd into it.
 	// cd is that step, and attaching or asking who it is is allowed. A command that only reads may
@@ -88,7 +89,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 	}
 	var notes []string
 	cdTarget := false
-	check := func(w shell.Word, always, write bool) Decision {
+	decide := func(w shell.Word, always, write bool) Decision {
 		text := w.Text
 		if !always {
 			if i := strings.Index(text, "="); i > 0 && !strings.HasPrefix(text, "/") {
@@ -102,7 +103,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 			if !write && unknownReadOK {
 				return allow()
 			}
-			return deny("boundary", problem.Errorf("aw reads %s as a path, and its value depends on something aw cannot determine, so it is refused", shell.Quote(w.Text)).WithFix("write the path literally; a variable set earlier in the same command, or a for loop over literal words, is fine").Protecting("the owner's and other lanes' work"))
+			return unreadable("boundary", fmt.Sprintf("aw reads %s as a path, and its value depends on something aw cannot determine", shell.Quote(w.Text)), "write the path literally; a variable set earlier in the same command, or a for loop over literal words, is fine", "the owner's and other lanes' work")
 		}
 		if harmless[text] {
 			return allow()
@@ -115,7 +116,7 @@ func pathsRule(s Scope, c shell.Command) Decision {
 			if !write && unknownReadOK {
 				return allow()
 			}
-			return deny("boundary", problem.Errorf("the path %s is relative to a directory aw cannot determine", shell.Quote(text)).WithFix("use an absolute path inside the lane").Protecting("the owner's and other lanes' work"))
+			return unreadable("boundary", fmt.Sprintf("the path %s is relative to a directory aw cannot determine", shell.Quote(text)), "use an absolute path inside the lane", "the owner's and other lanes' work")
 		}
 		if project := s.notCheckedOut(abs); project != "" {
 			return s.useRedirect(project)
@@ -130,6 +131,16 @@ func pathsRule(s Scope, c shell.Command) Decision {
 			return allow()
 		}
 		return s.boundary(abs, text)
+	}
+	check := func(w shell.Word, always, write bool) Decision {
+		d := decide(w, always, write)
+		if d.Verdict != Ask {
+			return d
+		}
+		if unsure.Verdict == Allow {
+			unsure = d
+		}
+		return allow()
 	}
 	// An assignment with no command only sets a shell variable, and every use of it is checked. As a
 	// prefix it reaches the command's environment, so it is a path that command may use.
@@ -181,6 +192,9 @@ func pathsRule(s Scope, c shell.Command) Decision {
 		if d := check(r.Target, true, strings.Contains(r.Op, ">")); d.Verdict != Allow {
 			return d
 		}
+	}
+	if unsure.Verdict != Allow {
+		return unsure
 	}
 	return allowNotes(notes)
 }
@@ -649,13 +663,21 @@ func gitRule(s Scope, c shell.Command) Decision {
 		if !shared {
 			return allow()
 		}
-		return deny("git", problem.New("this git command has an option aw cannot determine, so it is refused", "write its options literally").Protecting("history and branches that cannot be taken back"))
+		// An unknown value does not hide which setting it is for: git -ccore.hooksPath=$X.
+		for _, a := range c.Args[1:] {
+			if kv, ok := strings.CutPrefix(a.Text, "-c"); ok && !a.Known {
+				config = append(config, kv)
+			}
+		}
 	}
 	for _, kv := range config {
 		key, _, _ := strings.Cut(strings.ToLower(kv), "=")
 		if shared && (key == "core.hookspath" || key == "core.fsmonitor" || key == "core.sshcommand" || strings.HasPrefix(key, "alias.")) {
 			return deny("git", problem.Errorf("git -c %s changes how Git runs hooks or commands, which bypasses the workspace's protections", key).WithFix("run git without it").Protecting("the workspace's protections, which Git's hooks enforce"))
 		}
+	}
+	if unknown {
+		return unreadable("git", "this git command has an option aw cannot determine", "write its options literally", "history and branches that cannot be taken back")
 	}
 	// The guard tier: what cannot be taken back, or is someone else's, goes to the human, who
 	// approves it in place.
