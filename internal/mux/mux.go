@@ -138,9 +138,14 @@ func openHerdr(ctx context.Context, l Launch, background bool) (string, error) {
 // run (#134).
 var herdrCLIs = []string{"herdr", "hc", "herdr-core"}
 
-// herdrTool is the first of herdrCLIs on PATH, or "".
+// herdrTool is the first of herdrCLIs on PATH, or "". In one of Herdr Core's terminals its own tools come
+// first: with both installed, the herdr CLI talks to another server, which may not be running.
 func herdrTool() string {
-	for _, name := range herdrCLIs {
+	names := herdrCLIs
+	if os.Getenv("HC_TERMINAL_ID") != "" && os.Getenv("HERDR_PANE_ID") == "" {
+		names = []string{"hc", "herdr-core", "herdr"}
+	}
+	for _, name := range names {
 		if _, err := exec.LookPath(name); err == nil {
 			return name
 		}

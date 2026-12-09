@@ -32,6 +32,13 @@ stdout '^hc \[run\] \[--bg\] \[--no-parent\] \[--no-notify\] \[--label\] \[herdr
 stdout '^claude cwd .*/\.worktrees/01$'
 stdout '^claude AW_SESSION=claude:new-'
 
+# With the herdr command installed as well, this terminal's own Herdr is still the one used.
+stubs herdr
+exec aw new 'add feature flag' --mux
+exec cat $STUB_LOG
+stdout 'aw.lane=feature-flag'
+! stdout '^herdr '
+
 -- use.sh --
 mkdir -p "$XDG_CONFIG_HOME/agent-workspace"
 printf '[user]\nmultiplexer = "herdr"\n' > "$XDG_CONFIG_HOME/agent-workspace/shop.toml"

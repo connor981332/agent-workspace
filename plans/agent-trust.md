@@ -163,6 +163,8 @@ The owner settled the open questions on 2026-12-08:
   directory, since tmux refuses a long command. Checked with real tmux and Claude Code 2.1.337 (`-p`), which
   had also passed on its messaging socket and token: those variables are listed by name in the harness's
   descriptor (`PerSession`), so a new Claude Code release may add one to it.
+- **When the multiplexer fails**, the lane is let go and `aw open` is named; before, a session that never ran
+  went on holding it. With both Herdr and Herdr Core installed, aw uses the one this terminal belongs to.
 - **A new session can stop before its first hook call**, at Claude Code's question whether to trust the
   folder. aw then shows the lane as waiting on the human after a minute, rather than as running. **This too
   touches one-prompt onboarding:** the first lane in a folder nobody has trusted needs the person once.

@@ -389,11 +389,13 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName, prompt stri
 	if text, err = app.BriefPrompt(brief, text); err != nil {
 		return err
 	}
-	pid := os.Getpid()
+	pid, taken := os.Getpid(), handoff
 	if in.useMux {
-		pid = 0 // the harness's own process is recorded by its first hook call
+		// The harness's own process is recorded by its first hook call. Until the tab is open, the handoff
+		// stays, so that trying again still has it.
+		pid, taken = 0, nil
 	}
-	session, err := claimForOpen(cmd.Context(), w, l, handoff, harnessName, id, pid)
+	err = claimForOpen(cmd.Context(), w, l, taken, harnessName, id, pid)
 	if err != nil {
 		return err
 	}
@@ -408,10 +410,12 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName, prompt stri
 	}
 	if in.useMux {
 		if _, err := openInMux(cmd, in.mux, l.Name, root, harnessName, id, argv, in.background); err != nil {
-			// Nothing runs, so nothing may hold the lane.
-			return errors.Join(err, w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.InterruptSession(tx, session) }))
+			return notOpened(cmd.Context(), w, harnessName, id, l.Name, err)
 		}
-		return nil
+		if handoff == nil {
+			return nil
+		}
+		return w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.ArchiveHandoff(tx, handoff.ID) })
 	}
 	w.Close()
 	if err := os.Chdir(root); err != nil {
@@ -420,16 +424,16 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName, prompt stri
 	return syscall.Exec(path, argv, env)
 }
 
-func claimForOpen(ctx context.Context, w *app.App, l state.Lane, h *state.Handoff, harnessName, id string, pid int) (session int, err error) {
+func claimForOpen(ctx context.Context, w *app.App, l state.Lane, h *state.Handoff, harnessName, id string, pid int) (err error) {
 	start := ""
 	if pid > 0 {
 		if start, err = app.ProcessStart(pid); err != nil {
-			return 0, err
+			return err
 		}
 	}
 	now := state.Now()
-	err = w.Store.Write(ctx, func(tx *sql.Tx) (err error) {
-		if session, err = state.SaveSession(tx, state.Session{Harness: harnessName, HarnessSession: id, Lane: l.Number, LaneGeneration: l.Generation, Home: state.HomeLane,
+	return w.Store.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := state.SaveSession(tx, state.Session{Harness: harnessName, HarnessSession: id, Lane: l.Number, LaneGeneration: l.Generation, Home: state.HomeLane,
 			Purpose: l.Purpose, State: state.SessionActive, Started: now, LastActivity: now, PID: pid, PIDStart: start}); err != nil {
 			return err
 		}
@@ -442,5 +446,4 @@ func claimForOpen(ctx context.Context, w *app.App, l state.Lane, h *state.Handof
 		}
 		return nil
 	})
-	return session, err
 }

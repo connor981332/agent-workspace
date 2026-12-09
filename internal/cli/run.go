@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -168,7 +170,6 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	t.Mark("claim")
 	w.StartSetup(cmd.ErrOrStderr(), c)
 	t.Mark("setup")
-	w.Close()
 	t.Mark("close")
 	if timing.Debug() {
 		t.Report(cmd.ErrOrStderr(), "new")
@@ -188,11 +189,15 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	}
 	if useMux {
 		opened, err := openInMux(cmd, mx, c.Lane.Name, c.Root, harness, id, append([]string{argv0}, extra...), background)
-		if err == nil && asJSON {
+		if err != nil {
+			return notOpened(cmd.Context(), w, harness, id, c.Lane.Name, err)
+		}
+		if asJSON {
 			err = writeJSON(cmd.OutOrStdout(), newJSON{Number: c.Lane.Number, Lane: c.Dir, Name: c.Lane.Name, Purpose: c.Lane.Purpose, Root: c.Root, Harness: harness, Opened: opened})
 		}
 		return err
 	}
+	w.Close()
 	if err := os.Chdir(c.Root); err != nil {
 		return err
 	}
@@ -201,6 +206,21 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	// The harness replaces this process: it keeps this PID, so the session's process identity
 	// recorded at the claim stays true.
 	return syscall.Exec(path, append([]string{argv0}, extra...), env)
+}
+
+// notOpened ends the session that the multiplexer did not open: nothing runs, so nothing may hold the lane.
+func notOpened(ctx context.Context, w *app.App, harness, id, lane string, cause error) error {
+	err := w.Store.Write(ctx, func(tx *sql.Tx) error {
+		s, err := state.SessionByHarnessID(tx, harness, id)
+		if err != nil {
+			return err
+		}
+		return state.InterruptSession(tx, s.ID)
+	})
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	return problem.Errorf("lane %s is ready, but no session was started in it: %w", lane, cause).WithFix("fix the multiplexer, then aw open " + lane)
 }
 
 // newJSON is what aw new --json prints, once the session is open in the multiplexer.
