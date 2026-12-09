@@ -17,6 +17,7 @@ import (
 	gitrun "github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
@@ -191,8 +192,8 @@ type OpenedChange struct {
 }
 
 // MoveToLane commits the owner checkout's uncommitted work to a new branch in each repository that
-// has some, puts the owner checkout back on its branch, claims a lane on the new branch and moves a
-// live pair session there. It returns the lane, its branch and how many sessions moved.
+// has some, puts the owner checkout back on its branch, claims a lane on the new branch and moves the
+// pair session that asked there, or for the human, the one they granted. It returns the lane, its branch and how many sessions moved.
 func (w *App) MoveToLane(ctx context.Context, purpose string) (*lanes.Claimed, string, int64, error) {
 	name := lanes.Name(purpose)
 	branch := w.Cfg.Lanes.BranchPrefix + name
@@ -233,15 +234,20 @@ func (w *App) MoveToLane(ctx context.Context, purpose string) (*lanes.Claimed, s
 	if err != nil {
 		return nil, "", 0, problem.Errorf("the work is committed on %s, but the lane could not be claimed: %w", branch, err).WithFix(fmt.Sprintf("run aw new with --branch %s", branch))
 	}
-	var sessions int64
+	caller, known := w.callerSession()
+	var movedSessions int64
 	if err := w.Store.Write(ctx, func(tx *sql.Tx) error {
 		var err error
-		sessions, err = state.MovePairSession(tx, c.Lane.Number, c.Lane.Generation)
+		if known && sessions.LivePair(caller, w.Cfg.User.PairByDefault()) {
+			movedSessions, err = state.MoveSession(tx, caller.ID, c.Lane.Number, c.Lane.Generation) // its own work, not another's
+		} else {
+			movedSessions, err = state.MovePairSession(tx, c.Lane.Number, c.Lane.Generation)
+		}
 		return err
 	}); err != nil {
 		return nil, "", 0, err
 	}
-	return c, branch, sessions, nil
+	return c, branch, movedSessions, nil
 }
 
 // commitToBranch commits a repository's uncommitted work to a new branch and goes back to the

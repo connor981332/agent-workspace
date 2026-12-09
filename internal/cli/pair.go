@@ -123,8 +123,9 @@ func newPairCmd() *cobra.Command {
 		Short: "Invite an agent to work with you in the owner checkout",
 		Long: `Start a harness in the owner checkout as a pair session: it may edit there, and no lane is claimed.
 It may edit lanes and aw configuration and run the human's aw commands. Team guards and enabled
-safeguards still apply. With --session, grant a session already running in the owner checkout instead; a
-session that is refused a write prints the exact command. Only you can grant pairing.`,
+safeguards still apply. By default every session started in the owner checkout is a pair session already;
+with owner_sessions = "lane" only those you start here or name are. With --session, grant a session already
+running in the owner checkout instead; a session that is refused a write prints the exact command.`,
 		RunE: run(func(cmd *cobra.Command, args []string) error {
 			stderr := ui.NewOut(cmd.ErrOrStderr())
 			if dash := cmd.ArgsLenAtDash(); dash != 0 && len(args) > 0 {
@@ -138,7 +139,7 @@ session that is refused a write prints the exact command. Only you can grant pai
 			if w.WS.LaneRoot != "" {
 				return fmt.Errorf("aw pair is for the owner checkout, and this is the lane at %s → run it from %s", w.WS.LaneRoot, w.WS.Owner)
 			}
-			others, err := state.PairSessions(w.Store.DB())
+			others, err := sessions.LivePairs(w.Store.DB(), w.Cfg.User.PairByDefault())
 			if err != nil {
 				return err
 			}

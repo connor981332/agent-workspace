@@ -5,14 +5,16 @@
 - **State:** PARTIALLY IMPLEMENTED
 - **Updated:** 2026-12-08
 - **Branches / MRs:** `docs/agent-principles` (#186, merged: the principles, `docs/spec/trust.md` and
-  this plan); `fix/move-to-lane-ignored-worktrees` (#193: a bug found on the way);
-  `feat/agent-trust-1` (Phase 1). The owner merges; check both before starting Phase 2.
+  this plan); `fix/move-to-lane-ignored-worktrees` (#193, merged: a bug found on the way);
+  `feat/agent-trust-1` (#194, merged: Phase 1); `feat/agent-trust-2` (Phase 2). The owner merges;
+  check that Phase 2 is before starting Phase 3.
 - **Done:** principles revised; every default rule and owner-only command sorted; the owner's
-  decisions recorded ("Decisions" below); Phase 1 implemented, with what it found in "Phase 1:
-  findings"
-- **In progress:** Phase 1's review
-- **Next step:** Phase 2, on a new branch from origin/master once Phase 1 is merged; each phase
-  updates this block when it finishes
+  decisions recorded ("Decisions" below); Phases 1 and 2 implemented, with what they found in
+  "Phase 1: findings" and "Phase 2: findings"
+- **In progress:** Phase 2's review
+- **Next step:** Phase 3, on a new branch from origin/master once Phase 2 is merged; each phase
+  updates this block when it finishes. A pull request that touches the hook's packages needs a
+  "Hot path" section in its description, or CI's lint job fails.
 
 The principles are in agent-workspace's `AGENTS.md` (principles 2, 3, 4 and 8) and in
 `docs/spec/trust.md`, which says what earns each tier. This plan applies them to every rule aw
@@ -91,6 +93,25 @@ The owner settled the open questions on 2026-12-08:
   - `aw doctor` says `core.hooksPath was changed` in a workspace reached through a symlink: setup
     records the resolved path, and doctor compares the other. `aw setup`, the fix it names, does not
     clear it.
+
+## Phase 2: findings
+
+- **Pair by default is worked out, not recorded** (`sessions.Paired`): the session started in the owner
+  checkout, and holds no lane. The old `owner_sessions = "pair"` applied to any session without a lane,
+  so an `aw new` session whose lane was recycled would have become one. It no longer does.
+- **The default gives everything a granted pair session has**, as the tables below say ("Pair" runs all
+  of them). Until Phase 4 that includes discarding a lane a live session holds, which `trust.md`
+  ("Coordinating agents") leaves with the human. Phase 4 has to make that a question for pair sessions
+  too, before the release that carries Phases 1 to 4.
+- **`"normal"` is read as `"pair"`** wherever it still stands, since a teammate's individual file is not
+  `aw upgrade`'s to edit. `aw upgrade` removes it from `workspace.toml`. The configuration schema stays 1.
+- **The notes come from a record of writes** (state schema 16, `state.RecordWrites`). A file changed by a
+  program aw cannot read, such as a formatter or a script, is not in it. A write costs the hook about
+  0.5 to 0.7 ms more; a read, nothing.
+- **Left for Phase 4:** `refuseAgent` still refuses a pair session the human's commands where aw's hooks
+  are not installed.
+- **For the release notes** (the changelog is written in the release's pull request): the new default is a
+  breaking change, and `owner_sessions = "lane"` is the way back.
 
 ## The sorting
 

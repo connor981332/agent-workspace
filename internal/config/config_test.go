@@ -41,7 +41,7 @@ func TestDefaults(t *testing.T) {
 	if web.Directory != "web" || web.Runner != "host" || web.Lanes != "worktree" {
 		t.Errorf("project defaults: %+v", web)
 	}
-	if c.User.Harness != "claude" || c.User.OwnerSessions != "normal" {
+	if c.User.Harness != "claude" || c.User.OwnerSessions != "pair" {
 		t.Errorf("user defaults: %+v", c.User)
 	}
 	got, ok := c.Get(Path{"projects", "web", "runner"})

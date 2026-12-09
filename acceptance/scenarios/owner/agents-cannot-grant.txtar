@@ -5,6 +5,7 @@
 # milestone: M9
 
 workspace solo --single --init
+owner-sessions lane
 exec aw delegate --scope maintenance --ttl 1h
 ! exec awtest-hook -harness codex bash 'aw delegate --scope maintenance --ttl 8h'
 stderr 'only the human'

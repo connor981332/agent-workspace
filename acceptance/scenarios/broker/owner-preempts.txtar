@@ -44,9 +44,14 @@ exec aw serve stack
 stdout 'Holding seat 1'
 exec aw stop stack
 
-# An agent in the owner checkout does not get the owner's seat.
+# An agent working in the owner checkout with the human has the owner's seat. One that must attach to
+# a lane first does not.
 cd $OWNER
 env CLAUDE_CODE_SESSION_ID=abc
+exec aw serve stack
+stdout 'Holding seat 0 on stack'
+exec aw stop stack
+owner-sessions lane
 ! exec aw serve stack
 stderr 'agent session with no lane'
 env CLAUDE_CODE_SESSION_ID=

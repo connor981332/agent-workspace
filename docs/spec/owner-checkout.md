@@ -50,6 +50,9 @@ repository whose hooks path has been changed.
 
 ## Sessions with no lane
 
+By default a session started here is a pair session (next section). The rest of this section is about
+`owner_sessions = "lane"`, where a session with no lane must attach before it writes.
+
 A session's scope is set where it starts, and its working directory never changes it afterwards
 ([sessions.md](sessions.md)): a session that started in the owner checkout stays unattached when it
 goes into a lane's directory, until it attaches. One that released its lane with `aw finish` or
@@ -65,17 +68,18 @@ writes elsewhere on the machine are not its concern.
 
 ## Pair sessions
 
-Sometimes the human wants an agent in their own checkout, working alongside them. That is a **pair
-session**.
+An agent working in the human's own checkout, alongside them, is a **pair session**.
 
-- **Starting one.** `aw pair` launches the default harness in the owner checkout with the pair role.
+- **By default, every session started in the owner checkout is one** ([trust.md](trust.md)). It may take a
+  lane with `aw attach`, and is a pair session again when it releases it. A session that started in a
+  lane, or whose lane was discarded or recycled under it, is not.
+- **With `owner_sessions = "lane"`, the human grants it.** `aw pair` launches the default harness in the owner checkout with the pair role.
   For a session already running in the owner checkout, the human runs `aw pair --session
   <harness>:<id>`. A harness alone knows its session's ID, so the refusal an unattached session
   receives spells out that command for it. The grant always succeeds: a session holding a lane
-  releases it, with a warning when the lane has uncommitted work, which stays there. A pair session
-  does not attach: `aw attach` names `aw move-to-lane` instead. Only the human can grant pairing: as with delegations, hooks refuse an agent that tries to
-  grant pairing or edit its record. `owner_sessions = "pair"` in the individual layer makes every
-  directly started session in the owner checkout a pair session. `aw new` still gives lanes.
+  releases it, with a warning when the lane has uncommitted work, which stays there. Such a
+  session does not attach: `aw attach` names `aw move-to-lane` instead. Only the human can grant
+  pairing: as with delegations, hooks refuse an agent that tries to grant pairing or edit its record.
 - **aw's own rules do not apply.** A pair session acts for the human: it may write anywhere in the
   owner checkout and in the lanes, change the workspace's own instructions, hooks and configuration,
   run the human's `aw` commands (`aw upgrade`, `aw discard`, `aw sweep --apply`, granting another
@@ -85,8 +89,10 @@ session**.
 - **Resources.** A pair session acts for the owner: its `aw serve` uses seat 0 and preempts agents.
 - **Still refused:** what the team chose: its guards, and the safeguards it turned on. Those are the
   team's rules, not aw's, and the harness's own permission prompts still apply.
-- **Several pair sessions** are allowed, with a warning, because two agents editing one tree is the
-  collision lanes exist to prevent.
+- **Several pair sessions** are allowed. The hook records the files each session writes, by file tool or
+  by a shell command that names them, and tells a pair session once about each other running session
+  that changed files here in the last 30 minutes. At its first write to a file, it names the lanes in
+  use that changed that file too. These are notes: the call goes through.
 - Pair sessions appear in `aw`, `recap` and `resume`. `aw finish` writes a handoff but protects
   nothing, because the owner checkout is never cleaned up.
 

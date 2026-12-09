@@ -26,7 +26,10 @@ json stdout .pair_session claude:s-1
 exec awtest-hook -session s-1 write README.md
 ! stdout .
 
-# Set up: a later session is not paired by running setup or onboard.
+# Set up: where sessions must attach first, a later one is not paired by running setup or onboard.
+exec sh -c 'printf "owner_sessions = \"lane\"\n" >> "$XDG_CONFIG_HOME/agent-workspace/solo.toml"'
+exec aw config get user.owner_sessions
+stdout lane
 env CLAUDE_CODE_SESSION_ID=s-2
 exec awtest-hook -session s-2 bash 'bin/aw setup'
 stdout 'already set up here'

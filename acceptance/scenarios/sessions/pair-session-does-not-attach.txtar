@@ -6,6 +6,7 @@
 # milestone: M12
 
 workspace solo --single --init
+owner-sessions lane
 exec aw pair --session claude:p-1
 env AW_SESSION=claude:p-1
 ! exec aw attach 'add feature flag'

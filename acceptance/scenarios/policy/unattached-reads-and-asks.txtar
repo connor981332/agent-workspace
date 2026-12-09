@@ -5,6 +5,7 @@
 # milestone: M12
 
 workspace shop --init
+owner-sessions lane
 exec awtest-hook bash 'git -C web worktree list'
 ! stdout .
 exec awtest-hook bash 'git -C web branch --list aw/x'

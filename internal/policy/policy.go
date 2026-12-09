@@ -44,13 +44,15 @@ const (
 	Unattached Role = iota
 	// Lane: a session attached to a lane. It is confined to the lane.
 	Lane
-	// Pair: a pair session in the owner checkout, granted by the human (R60, R61).
+	// Pair: a pair session in the owner checkout, the default there, or granted by the human (R60, R61).
 	Pair
 )
 
 // Scope is everything a decision depends on, resolved by the caller from the configuration and
 // the state.
 type Scope struct {
+	// PairDefault says a session started in the owner checkout is a pair session (owner_sessions).
+	PairDefault bool
 	// NotSetUp says this person has not run aw setup in this checkout yet: it has no state.
 	NotSetUp bool
 	// Broken, when set, says why the workspace's configuration could not be read. Guards cannot

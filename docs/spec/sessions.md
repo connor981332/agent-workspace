@@ -36,8 +36,9 @@ A session's scope is decided once, from:
 1. **The command that launched it.** `aw new` and `aw resume` give lane scope, `aw pair` gives pair
    scope, through `AW_SESSION`, as now.
 2. **Otherwise, the directory its harness started in.** A plain `claude` started in a lane root has
-   that lane's scope and holds it. Started in the owner checkout it is unattached, or pair with
-   `owner_sessions = "pair"`.
+   that lane's scope and holds it. Started in the owner checkout it is pair, or unattached with
+   `owner_sessions = "lane"`. Pair by default is not a mark on the record: it is worked out from the
+   session's home and its lane, so a change to the setting applies at the next call.
 
 The scope is recorded at `SessionStart`. A harness that sends no `SessionStart` gets its record at
 its first tool call, from that call's directory, the nearest thing to where it started. After that,
@@ -51,18 +52,19 @@ The scope changes like a stack one deep. The session's *home* is the scope it st
 
 | Command | From | To | Hold |
 |---|---|---|---|
-| `aw attach "<purpose>"` | unattached | lane | held |
+| `aw attach "<purpose>"` | unattached, or pair by default | lane | held |
 | `aw attach "<purpose>"` | its own lane | the same lane (idempotent) | held again |
-| `aw attach "<purpose>"` | pair | refused, with `aw move-to-lane "<purpose>"` instead; the session stays paired | none |
+| `aw attach "<purpose>"` | pair, with `owner_sessions = "lane"` | refused, with `aw move-to-lane "<purpose>"` instead; the session stays paired | none |
 | `aw attach "<purpose>"` | another lane | refused: `aw detach` first | unchanged |
-| `aw detach` | lane | its home: unattached, or the lane itself if it started there | released |
+| `aw detach` | lane | its home: the owner checkout (pair, or unattached with `owner_sessions = "lane"`), or the lane itself if it started there | released |
 | `aw detach --session <harness:id> [--lane N]` | another session's lane | that session's home | released unless a recorded process proves it alive |
 | `aw finish --summary` | lane | as `aw detach`, after writing the handoff | released |
 | `aw pair --session <h:id>` (the human) | anything | pair. If the lane it leaves has uncommitted work, it warns, since the work stays in the lane | released |
 | session end, process death | any | — | released |
 
-`detach` cannot widen anything: it only returns a session to a scope it already had, and only the
-human grants pair. A session whose home is a lane stays in that lane's scope after it releases it.
+`detach` cannot widen anything: it only returns a session to a scope it already had. A session whose
+lane was discarded or recycled under it is refused until it attaches again, also where pair is the
+default: it still believes it is working in that lane. A session whose home is a lane stays in that lane's scope after it releases it.
 If it goes on working there, it holds nothing, and the lane's derived state shows that its
 heads have moved since the handoff (below).
 

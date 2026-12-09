@@ -9,6 +9,7 @@
 # milestone: M3
 
 workspace shop --init
+owner-sessions lane
 safeguards
 stubs claude
 env STUB_HARNESS_SLEEP=20

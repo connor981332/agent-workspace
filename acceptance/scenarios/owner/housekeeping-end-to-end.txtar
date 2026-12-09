@@ -9,6 +9,7 @@
 # milestone: M12
 owner-may-change
 workspace solo --single --init
+owner-sessions lane
 exec sh -c 'printf "SECRET=1\n" > .env && printf "cypress/screenshots/\ncypress/videos/\n.env\n" >> .gitignore'
 exec sh -c 'awk "{print} /^directory = \".\"\$/{print \"secrets = [\\\".env\\\"]\"}" workspace.toml > ws.tmp && mv ws.tmp workspace.toml'
 exec sh -c 'printf "\n[guards.reviewed]\npaths = [\"cypress/videos/keep/**\"]\naction = \"deny\"\nmessage = \"Reviewed recordings stay\"\n" >> workspace.toml'

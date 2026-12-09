@@ -73,14 +73,15 @@ session ID is recorded from its first hook call. `--harness codex` overrides the
 set's, instead of a new one: the lane's worktrees check it out, tracking the remote branch when there
 is one. The project's lane guards still run against it.
 
-**Start the harness directly** (`claude`, `codex`) in the workspace, as today. The session starts in
-the owner checkout, and reading, searching and planning work at once. **Lanes are claimed lazily, on
-the first write.** The guard refuses the write with a message telling the agent to run
-`aw attach "<purpose>"`, which claims a warm lane in milliseconds. The agent continues in the lane
-root. A session that only reads never costs a lane.
+**Start the harness directly** (`claude`, `codex`) in the workspace, as today. The session works in the
+owner checkout, with the human: it is a pair session ([trust.md](trust.md), "The owner checkout").
+When the work should run apart, the agent runs `aw attach "<purpose>"`, which claims a warm lane in
+milliseconds, and continues in the lane root.
 
-The guard's message also tells the agent that the human can run `aw pair` instead, if they want the
-agent in the owner checkout. An individual who always wants that can set `owner_sessions = "pair"`.
+**With `owner_sessions = "lane"`, lanes are claimed lazily, on the first write.** Reading, searching and
+planning work at once, and a session that only reads never costs a lane. The guard refuses the first
+write with a message telling the agent to run `aw attach "<purpose>"`, and that the human can run
+`aw pair` instead.
 
 ## The session record
 

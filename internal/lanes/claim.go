@@ -319,7 +319,8 @@ func SamePurpose(a, b string) bool {
 	return strings.EqualFold(strings.Join(strings.Fields(a), " "), strings.Join(strings.Fields(b), " "))
 }
 
-// ErrPairAttach refuses aw attach from a pair session, which works with the human instead.
+// ErrPairAttach refuses aw attach from a pair session under owner_sessions = "lane", where attaching
+// would give up what the human granted.
 type ErrPairAttach struct{ Purpose string }
 
 func (e ErrPairAttach) Error() string {
@@ -336,7 +337,8 @@ func (m *Manager) existing(ctx context.Context, who sessions.Identity, purpose s
 	if err != nil {
 		return nil, err
 	}
-	if sessions.LivePair(s) {
+	// Where pairing is the default, a session comes back to it after its lane, so it may take one.
+	if s.Pair && sessions.Running(s) && !m.Cfg.User.PairByDefault() {
 		return nil, ErrPairAttach{purpose}
 	}
 	if s.Lane == 0 || s.State == state.SessionEnded {

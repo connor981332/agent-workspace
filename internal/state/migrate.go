@@ -222,6 +222,18 @@ var migrations = []string{
 	// its next tool call, so that aw can show it as waiting on you (AGENTS.md, "How a protection
 	// should behave").
 	`ALTER TABLE sessions ADD COLUMN waiting TEXT NOT NULL DEFAULT ''`,
+
+	// 16: the files each session wrote, as paths from the workspace root, so that a session in the owner
+	// checkout (lane 0) can be told who else is changing them (RecordWrites).
+	`CREATE TABLE writes (
+		lane       INTEGER NOT NULL,
+		path       TEXT NOT NULL,
+		session    TEXT NOT NULL,
+		generation INTEGER NOT NULL,
+		at         TEXT NOT NULL,
+		PRIMARY KEY (lane, path, session)
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX writes_path ON writes (path)`,
 }
 
 // BackupPath is where the database is copied before migrating from schema version v.

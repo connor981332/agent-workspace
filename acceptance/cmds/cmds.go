@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -133,6 +134,7 @@ func Commands() map[string]func(ts *testscript.TestScript, neg bool, args []stri
 	return map[string]func(ts *testscript.TestScript, neg bool, args []string){
 		"workspace":        cmdWorkspace,
 		"safeguards":       cmdSafeguards,
+		"owner-sessions":   cmdOwnerSessions,
 		"stubs":            cmdStubs,
 		"hide-tools":       cmdHideTools,
 		"json":             cmdJSON,
@@ -525,4 +527,25 @@ func cmdSafeguards(ts *testscript.TestScript, neg bool, args []string) {
 	text := string(data) + "\n[safeguards]\nenable = [\"git-safety\", \"publication\", \"secrets\", \"processes\", \"containers\"]\n"
 	ts.Check(os.WriteFile(path, []byte(text), 0o644))
 	needWorkspace(ts, "safeguards").snap = takeSnapshot(ts)
+}
+
+// owner-sessions <pair|lane>: the developer's individual file says what a session started in the
+// owner checkout is. The default is pair; lane makes it attach to a lane before writing.
+func cmdOwnerSessions(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 1 {
+		ts.Fatalf("usage: owner-sessions <pair|lane>")
+	}
+	data, err := os.ReadFile(ts.MkAbs("workspace.toml"))
+	ts.Check(err)
+	m := regexp.MustCompile(`(?m)^namespace\s*=\s*"([^"]+)"`).FindSubmatch(data)
+	if m == nil {
+		ts.Fatalf("workspace.toml has no namespace")
+	}
+	path := filepath.Join(ts.Getenv("XDG_CONFIG_HOME"), "agent-workspace", string(m[1])+".toml")
+	ts.Check(os.MkdirAll(filepath.Dir(path), 0o755))
+	old, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		ts.Check(err)
+	}
+	ts.Check(os.WriteFile(path, append(old, "[user]\nowner_sessions = \""+args[0]+"\"\n"...), 0o644))
 }

@@ -3,6 +3,7 @@
 # source: issues #164 #166, plans/owner-housekeeping.md phase 1
 # milestone: M9
 workspace solo --single --init
+owner-sessions lane
 owner-may-change
 exec aw setup --harness claude
 exec awtest-hook -session owner session-start ''

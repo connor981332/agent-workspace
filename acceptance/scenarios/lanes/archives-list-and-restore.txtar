@@ -6,6 +6,7 @@
 # milestone: M12
 
 workspace shop --eager --init
+owner-sessions lane
 exec aw archives
 stdout 'Nothing is archived'
 exec aw attach 'add feature flag'

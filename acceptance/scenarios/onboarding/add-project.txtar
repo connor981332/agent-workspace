@@ -6,6 +6,7 @@
 
 owner-may-change
 workspace shop --init
+owner-sessions lane
 exec git init -q --bare -b main $WORK/remotes/jobs.git
 exec git clone -q $WORK/remotes/jobs.git $WORK/seed
 exec sh -c 'cd $WORK/seed && git checkout -q -b main 2>/dev/null; echo jobs > README.md; git add -A; git -c user.name=t -c user.email=t@t commit -q -m one; git push -q origin HEAD:main'

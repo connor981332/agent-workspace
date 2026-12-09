@@ -1,0 +1,25 @@
+# A session that moves its work to a lane goes with it; another session in the owner checkout stays.
+# req: R60 R62
+# source: plans/agent-trust.md, phase 2
+# milestone: M12
+
+owner-may-change
+workspace solo --single --init
+exec aw setup --harness claude
+exec git add -A
+exec git commit -q -m 'aw setup'
+exec awtest-hook -session s-1 session-start -
+exec awtest-hook -session s-2 session-start -
+exec aw pair --session claude:granted
+exec sh -c 'echo work > feature.txt'
+exec awtest-hook -session s-1 bash 'bin/aw move-to-lane "add feature flag"'
+! stdout .
+env CLAUDE_CODE_SESSION_ID=s-1
+exec aw move-to-lane 'add feature flag'
+stdout 'The pair session moved with it'
+env CLAUDE_CODE_SESSION_ID=
+! exec awtest-hook -session s-1 write $OWNER/README.md
+stderr 'is outside lane feature-flag'
+exec awtest-hook -session s-1 write $OWNER/.worktrees/01/feature.txt
+exec awtest-hook -session s-2 write $OWNER/README.md
+exec awtest-hook -session granted write $OWNER/README.md

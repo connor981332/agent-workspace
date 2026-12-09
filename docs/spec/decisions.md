@@ -131,6 +131,11 @@ A session started directly in the workspace claims a lane on its first write, no
 **Alternative:** claim at session start. **Cost of this choice:** the first edit in each session hits a
 guard message and the agent must run `aw attach`.
 
+*Superseded 2026-12-08 (plans/agent-trust.md, phase 2):* a session started in the owner checkout works
+there with the human, and takes a lane when the work should run apart. Lazy claiming is what
+`owner_sessions = "lane"` gives. **Cost:** two agents can edit one tree, so aw tells each of them about
+the other.
+
 ## One active framework version per workspace
 
 Lanes run the owner checkout's pin. C1 let each lane run the `bin/aw` on its own branch, which could

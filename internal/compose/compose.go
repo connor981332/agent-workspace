@@ -51,10 +51,11 @@ const LegacyPersonalPath = "CLAUDE.local.md"
 // (plans/agent-context.md, Phase 3). The guards enforce the core either way.
 const framework = `## Working in this workspace
 
-This workspace runs several agents in parallel, each in its own lane.
+Several agents can work here at once: with the human in their checkout, and alongside in lanes.
 
 - What the human tells you in the conversation comes first, then the team's instructions, then aw's.
-- The checkout you start in belongs to the human. Reading needs nothing, here or from a lane. Before changing anything, run ` + "`bin/aw attach \"<what you are working on>\"`" + ` and work in the lane root it prints. In a pair session, which only the human grants (` + "`aw pair`" + `), you work in the owner checkout with them instead.
+- Work where the human started you. In the owner checkout, their own, you work in place with them, and their review is the safeguard. In a lane, change files only in that lane. Reading needs nothing, anywhere.
+- A lane helps when work should run apart from the human's: it is long, another session is changing the same files, or it needs its own branch, servers or data. From the owner checkout, ` + "`bin/aw attach \"<what you are working on>\"`" + ` gives you one, and ` + "`bin/aw move-to-lane \"<purpose>\"`" + ` takes the changes already made there with it.
 - When aw refuses something, its message says what to do instead.`
 
 // skillPointer names the daily skill, and where its files are for an agent whose harness loads no
