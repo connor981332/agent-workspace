@@ -11,10 +11,10 @@ exec aw attach 'add feature flag'
 cd .worktrees/01
 exec sh $WORK/table.sh
 ! stdout DIFFERS
-stdout 'all harnesses agree on 12 calls'
+stdout 'all harnesses agree on 10 calls'
 exec sh $WORK/asks.sh
 ! stdout DIFFERS
-stdout 'all harnesses ask or refuse 4 calls'
+stdout 'all harnesses ask or refuse 6 calls'
 
 -- table.sh --
 n=0
@@ -31,9 +31,7 @@ check 0 bash 'ls -la && git status'
 check 0 bash 'cat web/README.md'
 check 2 bash 'touch ../../README.md'
 check 2 bash 'cd ../.. && touch x'
-check 2 bash 'cat "$(git rev-parse --show-toplevel)/x"'
 check 2 bash 'printenv'
-check 2 bash 'echo unterminated "'
 check 0 read web/README.md
 check 0 read ../../README.md
 check 0 edit web/README.md
@@ -42,7 +40,7 @@ check 2 edit "$OWNER/README.md"
 echo "all harnesses agree on $n calls"
 -- asks.sh --
 n=0
-for call in 'git push --force origin x' 'git branch -D main' 'docker compose down' 'pkill node'; do
+for call in 'git push --force origin x' 'git branch -D main' 'docker compose down' 'pkill node' 'cat "$(git rev-parse --show-toplevel)/x"' 'echo unterminated "'; do
 	n=$((n + 1))
 	for h in claude grok; do
 		out=$(awtest-hook -harness "$h" bash "$call" 2>/dev/null) || echo "DIFFERS: $h $call: exit $?, want 0"

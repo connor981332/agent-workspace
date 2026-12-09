@@ -1,4 +1,5 @@
-# With the configuration unreadable, the guards still fail closed, except on the way back out:
+# With the configuration unreadable, calls go to the human (refused here, where the harness cannot
+# ask), except on the way back out:
 # aw's diagnostics and Git commands that only read what Git tracks work for every session, and a
 # pair session, acting for the human, may also fix the configuration, switch branch and upgrade aw. The
 # refusal says what still works.
@@ -13,19 +14,19 @@ exec aw pair --session claude:pair-1
 exec sh -c 'printf "not [valid toml\n" > "$OWNER/workspace.toml"'
 
 cd .worktrees/01
-! exec awtest-hook bash 'echo hi > notes.txt'
+! exec awtest-hook -harness codex bash 'echo hi > notes.txt'
 stderr 'guards cannot decide'
-stderr 'bin/aw doctor, bin/aw config validate, git status, git log and git diff still work'
-! exec awtest-hook bash 'cat web/.env'
+stderr '→ bin/aw doctor, bin/aw config validate, git status, git log and git diff still work'
+! exec awtest-hook -harness codex bash 'cat web/.env'
 exec awtest-hook bash 'git status'
 ! stdout .
 exec awtest-hook bash 'cd web && git log --oneline -1 && git diff HEAD'
 ! stdout .
 exec awtest-hook bash 'bin/aw doctor'
 ! stdout .
-! exec awtest-hook bash 'git diff --no-index a b'
-! exec awtest-hook bash 'git switch main'
-! exec awtest-hook bash 'git status > out.txt'
+! exec awtest-hook -harness codex bash 'git diff --no-index a b'
+! exec awtest-hook -harness codex bash 'git switch main'
+! exec awtest-hook -harness codex bash 'git status > out.txt'
 
 cd $OWNER
 # A session in the owner checkout is paired by default, and which setting the file had is unreadable.
@@ -33,11 +34,11 @@ exec awtest-hook -session by-default write workspace.toml
 ! stdout .
 exec awtest-hook -session pair-1 bash 'git switch -c fix'
 ! stdout .
-! exec awtest-hook -session pair-1 bash 'git checkout -f main'
-! exec awtest-hook -session pair-1 bash 'git checkout -- workspace.toml'
+! exec awtest-hook -harness codex -session pair-1 bash 'git checkout -f main'
+! exec awtest-hook -harness codex -session pair-1 bash 'git checkout -- workspace.toml'
 exec awtest-hook -session pair-1 bash 'bin/aw upgrade --to 0.3.0'
 ! stdout .
 exec awtest-hook -session pair-1 write workspace.toml
 ! stdout .
-! exec awtest-hook -session pair-1 write web/app.ts
+! exec awtest-hook -harness codex -session pair-1 write web/app.ts
 stderr 'fix workspace.toml with your file tools'

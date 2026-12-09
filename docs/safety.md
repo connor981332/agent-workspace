@@ -48,17 +48,20 @@ enable = ["git-safety", "publication", "secrets", "processes", "containers"]
 | `processes` | Asks you before `kill`, `pkill` and the like. |
 | `containers` | Asks you before commands that create, restart or remove containers. |
 
-**Guards fail closed where a rule depends on the answer.** That covers an invalid configuration, a
-state database it cannot read, a payload it does not recognize and a missing binary. A command or path
-`aw` cannot read is refused in a lane or when a safeguard or team guard is on, unless the command
-only reads (with the `secrets` safeguard on, even then). With `owner_sessions = "lane"`, a session in
+**Guards fail closed, or ask you, where a rule depends on the answer.** A state database `aw` cannot read, a payload it
+does not recognize and a missing binary are refused. A command or path `aw` cannot read goes to you in
+a lane, or when a safeguard or team guard is on, unless the command only reads (with the `secrets`
+safeguard on, even then). What `aw` can read of the same command is still refused when a rule refuses it,
+and the agent is told how to write it so that you are not asked. A write that could be to a file a team
+guard denies stays refused. With `owner_sessions = "lane"`, a session in
 your own checkout that has no lane is asked instead.
 
 **An invalid configuration still leaves the way back out.** While the configuration cannot be
 read, every session may still run `aw doctor`, `aw config validate` and the Git commands that only
 read what Git tracks (`git status`, `git log`, `git diff`, `git show`). A session in your own checkout
-may also read and edit `workspace.toml` and `.aw/` with its file tools, switch branch (without forcing) and run `aw upgrade`. Everything else is refused, with a message
-saying what still works.
+may also read and edit `workspace.toml` and `.aw/` with its file tools, switch branch (without forcing) and run `aw upgrade`, and a lane's session may edit its own copy of them. What is
+refused under any configuration still is, such as a lane writing outside itself. Everything else goes to
+you.
 
 **Pair sessions** are agents working with you in your own checkout: by default every session you start
 there, and with `owner_sessions = "lane"` only those you invite with `aw pair`. A session that started
@@ -77,8 +80,8 @@ A harness that cannot ask (Codex and OpenCode today) refuses what would be asked
 | Silent | nobody | Reads anywhere; edits inside the session's own lane; a pair session's work |
 | Warn | nobody | A lane session reading from the owner checkout, through a relative path or a command run there: it goes through, with a note naming the lane's copy. A command run directly in a project the lane has not set up yet (lazy setup). A pair session changing a file a lane has changed too, or working while another session changes files in the owner checkout. |
 | Redirect | the agent | A lane writing outside itself, or from the owner checkout by a relative path or command; with `owner_sessions = "lane"`, a session with no lane writing in the owner checkout (`aw attach`); a new or renamed branch in a lane; `git worktree`; starting a configured server directly (`aw serve`); printing the environment; a pre-authorized push or merge that is not the lane's own; a team role's limits; a team guard set to deny; a path in a project the lane has not checked out yet (`aw use`) |
-| Guard | the human | `git-safety`'s force pushes, deleted branches and discarded work; `git config` and `git remote` changes; stopping processes; changing shared containers; reading or changing a secret file; publishing beyond `[publication] allow`; the human's own commands (`aw discard`, `aw sweep --apply`, …); with `owner_sessions = "lane"`, a command aw cannot classify from a session with no lane; a team guard set to ask |
-| Hard stop | nobody | Turning the guards off (`git -c core.hooksPath=…`, `core.fsmonitor`, `core.sshcommand`, aliases); running a command in a multiplexer pane outside the lane; a call aw could not check: an unreadable payload, a command, path, directory or option whose value aw cannot determine, a team guard's missing file, and anything but the way back out while the configuration is invalid |
+| Guard | the human | `git-safety`'s force pushes, deleted branches and discarded work; `git config` and `git remote` changes; stopping processes; changing shared containers; reading or changing a secret file; publishing beyond `[publication] allow`; the human's own commands (`aw discard`, `aw sweep --apply`, …); with `owner_sessions = "lane"`, a command aw cannot classify from a session with no lane; a command, path, directory or option whose value aw cannot determine; anything but the way back out while the configuration is invalid; a team guard set to ask |
+| Hard stop | nobody | Turning the guards off (`git -c core.hooksPath=…`, `core.fsmonitor`, `core.sshcommand`, aliases); running a command in a multiplexer pane outside the lane; a call aw could not check at all: an unreadable payload, a team guard's missing file |
 
 While a guard's question is open, `aw` shows the lane under *needs you* as waiting on you, until the
 session's next tool call.

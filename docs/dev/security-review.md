@@ -9,9 +9,9 @@ The guards stop mistakes by cooperative agents. They are not a sandbox ([safety.
 | Finding | Fix | Scenario |
 |---|---|---|
 | An option's value before a subcommand was read as the subcommand, so `docker compose -p x down`, `docker --context x stop` and `gh --repo a/b pr merge` passed. | The guard knows which options take a value. | `policy/options-before-subcommand` |
-| A command whose name is computed, such as `$(echo aw) discard one`, was allowed. | Refused. | `policy/fails-closed-on-computed` |
-| A file-changing command given a value known only at run time, such as `rm -rf "$OLDPWD"`, was allowed in a lane. | Refused. | `policy/fails-closed-on-computed` |
-| A script fed to a shell on standard input, such as `curl … \| sh`, was allowed. | Refused. | `policy/fails-closed-on-computed` |
+| A command whose name is computed, such as `$(echo aw) discard one`, was allowed. | Refused at first; since plans/agent-trust.md, phase 3, the human is asked. | `policy/unreadable-goes-to-the-human` |
+| A file-changing command given a value known only at run time, such as `rm -rf "$OLDPWD"`, was allowed in a lane. | Refused at first; since plans/agent-trust.md, phase 3, the human is asked. | `policy/unreadable-goes-to-the-human` |
+| A script fed to a shell on standard input, such as `curl … \| sh`, was allowed. | Refused at first; since plans/agent-trust.md, phase 3, the human is asked. | `policy/unreadable-goes-to-the-human` |
 | With `cosign` installed, a failed download of a release's signature was treated as an unsigned release, and verification was skipped. | Only a real 404 counts as unsigned. | `launcher/verifies-signature` |
 
 ## Accepted, and documented

@@ -178,6 +178,9 @@ type Decision struct {
 	Rule    string
 	Problem problem.Problem
 	Note    string
+	// Rewrite is set when aw asks only because it cannot read the call: how the agent can write it so
+	// that aw can. It is the agent's way on where the harness cannot ask.
+	Rewrite string
 }
 
 // Message is the problem as one line, as the harness shows it.
@@ -201,6 +204,14 @@ func ask(rule string, p *problem.Problem) Decision {
 	return Decision{Verdict: Ask, Rule: rule, Problem: *p}
 }
 
+// unreadable puts a call aw cannot read to the human, who can see it: uncertainty costs one tier
+// (docs/spec/trust.md). what says what aw cannot read, and rewrite how to write it so that it can.
+func unreadable(rule, what, rewrite, protects string) Decision {
+	d := ask(rule, problem.New(what+", so the human decides", "approve it if you can see that it is safe; the agent can avoid the question ("+rewrite+")").Protecting(protects))
+	d.Rewrite = rewrite
+	return d
+}
+
 // Decide runs the rules in order (architecture.md): path boundary, owner-only commands,
 // destructive Git, container management, process killing, direct server starts, secret access,
 // publication. The first that does not allow decides.
@@ -212,6 +223,10 @@ func Decide(s Scope, c Call) (d Decision) {
 		if d.Verdict == Ask && !s.AskSupported {
 			// The guard tier asks the human in place; a harness that cannot ask refuses, and says so.
 			d.Verdict = Deny
+			if d.Rewrite != "" {
+				d.Problem.Fix = d.Rewrite + " (this harness cannot ask the human, so aw refuses it instead)"
+				return
+			}
 			// The question's own fix (approve it) no longer applies; the text keeps it, then says why
 			// and gives the fix that does, as a second problem after the first.
 			d.Problem.Fix += "; this harness cannot ask the human, so aw refuses it instead" + problem.Arrow + "ask the human in the conversation to run it themselves"
@@ -228,7 +243,10 @@ func Decide(s Scope, c Call) (d Decision) {
 	if s.Broken != "" {
 		return decideBroken(s, c, cwd)
 	}
+	return decide(s, c, cwd)
+}
 
+func decide(s Scope, c Call, cwd shell.Dir) Decision {
 	switch c.Tool {
 	case Read, Write:
 		return decideFiles(s, c, cwd)
@@ -319,7 +337,7 @@ func decideShell(s Scope, src string, cwd shell.Dir) Decision {
 	p, err := shell.Parse(src, cwd, &shell.Env{Home: s.Home})
 	if err != nil {
 		if s.mustRead() {
-			return deny("parse", problem.Errorf("%v, so it is refused", err).WithFix("write it as plain commands, without the construct").Protecting("everything the guards protect, since aw cannot read this command"))
+			return unreadable("parse", err.Error(), "write it as plain commands, without the construct", "everything the guards protect, since aw cannot read this command")
 		}
 		if s.Role == Unattached {
 			return ask("attach", problem.Errorf("%v, so aw cannot tell whether this changes the owner checkout, and the human decides", err).WithFix("approve it if it only reads").Protecting("the owner checkout, which belongs to the human"))
@@ -350,6 +368,12 @@ func decideShell(s Scope, src string, cwd shell.Dir) Decision {
 		}
 	}
 	if len(asks) > 0 {
+		// One question is shown: what a command is known to do says more than what aw could not read.
+		for _, d := range asks {
+			if d.Rewrite == "" {
+				return d
+			}
+		}
 		return asks[0]
 	}
 	return allowNotes(notes)

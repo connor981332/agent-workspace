@@ -216,9 +216,12 @@ func replyClaude(p Payload, d policy.Decision, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "aw: %s\n", d.Message())
 		return Deny
 	case policy.Ask:
-		out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
-			"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "aw: " + d.Message(),
-		}})
+		reply := map[string]any{"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "aw: " + d.Message()}
+		if d.Rewrite != "" {
+			// The reason is shown to the human. The agent can save them the next question.
+			reply["additionalContext"] = "aw asked the human about this call, because " + d.Problem.What + ". To avoid the question next time: " + d.Rewrite + "."
+		}
+		out, _ := json.Marshal(map[string]any{"hookSpecificOutput": reply})
 		fmt.Fprintln(stdout, string(out))
 	}
 	return Allow

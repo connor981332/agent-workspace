@@ -6,13 +6,14 @@
 - **Updated:** 2026-12-08
 - **Branches / MRs:** `docs/agent-principles` (#186, merged: the principles, `docs/spec/trust.md` and
   this plan); `fix/move-to-lane-ignored-worktrees` (#193, merged: a bug found on the way);
-  `feat/agent-trust-1` (#194, merged: Phase 1); `feat/agent-trust-2` (Phase 2). The owner merges;
-  check that Phase 2 is before starting Phase 3.
+  `feat/agent-trust-1` (#194, merged: Phase 1); `feat/agent-trust-2` (#195, merged:
+  Phase 2); `feat/agent-trust-3` (Phase 3). The owner merges; check that Phase 3 is before starting
+  Phase 4.
 - **Done:** principles revised; every default rule and owner-only command sorted; the owner's
-  decisions recorded ("Decisions" below); Phases 1 and 2 implemented, with what they found in
-  "Phase 1: findings" and "Phase 2: findings"
-- **In progress:** Phase 2's review
-- **Next step:** Phase 3, on a new branch from origin/master once Phase 2 is merged; each phase
+  decisions recorded ("Decisions" below); Phases 1 to 3 implemented, with what they found in
+  "Phase 1: findings", "Phase 2: findings" and "Phase 3: findings"
+- **In progress:** Phase 3's review
+- **Next step:** Phase 4, on a new branch from origin/master once Phase 3 is merged; each phase
   updates this block when it finishes. A pull request that touches the hook's packages needs a
   "Hot path" section in its description, or CI's lint job fails.
 
@@ -112,6 +113,27 @@ The owner settled the open questions on 2026-12-08:
   are not installed.
 - **For the release notes** (the changelog is written in the release's pull request): the new default is a
   breaking change, and `owner_sessions = "lane"` is the way back.
+
+## Phase 3: findings
+
+- **A question must not hide a refusal.** The rules stopped at the first value they could not read, which
+  was safe while that refused. Now the rest of the command is checked too: `rm $X <the owner's file>` and
+  `git -ccore.hooksPath=$X` are still refused.
+- **Questions cost attention**, most of all from lanes working alone, which used to rewrite a refused
+  command by themselves. So the agent is told how to avoid the question. Claude Code 2.1.337 passes a
+  hook's `additionalContext` to the agent along with an `ask` (checked with `-p`, where an `ask` is a
+  refusal). Grok's contract has no such field. Worth watching once lanes are in daily use: if `$VAR` paths
+  ask too often, reading more of them is the fix, not a lower tier.
+- **Codex and OpenCode** get the rewrite as the fix, not "ask the human to run it themselves", so for
+  these rows Phase 5 has no relay left to remove.
+- **Team guards that deny** still refuse a write aw cannot read, since it could be to a guarded file and
+  the tier is the team's.
+- **The hook is close to its 8 ms p99 budget**, so CI's `bench (ubuntu-24.04)` job fails on slower machines
+  without a regression: on #195 `hook` had a p50 of 7.58 ms against master's 7.47 ms, and `ref-hook` 7.38
+  against 7.41. Compare the p50s before treating a failure as real. The benchmark does not cover a call
+  that writes a file, which costs 0.5 to 0.7 ms more since Phase 2.
+- **A broken configuration, from a lane:** the broken file is the owner checkout's, so a lane's fix to it is
+  a question, approved in place. Its own copy is free to edit.
 
 ## The sorting
 
