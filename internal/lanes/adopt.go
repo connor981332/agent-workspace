@@ -31,7 +31,7 @@ func (m *Manager) Adopt(ctx context.Context, l state.Lane, remote string, only [
 	if _, err := run.In(m.WS.Owner).Run(ctx, "check-ref-format", "--branch", remote); err != nil || strings.HasPrefix(remote, "-") {
 		return nil, fmt.Errorf("%q is not a valid branch name → name the branch as it is on origin", remote)
 	}
-	repos, err := state.LaneRepos(m.Store.DB(), l.Number)
+	repos, err := m.laneRepos(ctx, m.Store.DB(), l.Number)
 	if err != nil {
 		return nil, err
 	}
@@ -82,15 +82,16 @@ func (m *Manager) Adopt(ctx context.Context, l state.Lane, remote string, only [
 		if workspace.WithoutMaterialized(r.Path, status) != "" {
 			problems = append(problems, key+" has uncommitted changes")
 		}
-		if n := ownCommits(ctx, g, r); n > 0 {
+		if n := ownCommits(ctx, g, r, "HEAD"); n > 0 {
 			if ok, _ := g.OK(ctx, "merge-base", "--is-ancestor", "HEAD", head); !ok {
 				problems = append(problems, fmt.Sprintf("%s has %d commit(s) of the lane's own that %s does not hold", key, n, remote))
 			}
 		}
-		if branch, _ := g.Line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD"); branch != r.Branch {
+		on, err := currentBranch(ctx, r)
+		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s is not on the lane's branch, %s", key, r.Branch))
 		}
-		todo = append(todo, plan{r, head})
+		todo = append(todo, plan{on, head})
 	}
 	if len(only) > 0 && len(missing) > 0 {
 		problems = append(problems, fmt.Sprintf("origin has no branch %s in %s", remote, strings.Join(missing, ", ")))
@@ -119,7 +120,7 @@ func (m *Manager) Adopt(ctx context.Context, l state.Lane, remote string, only [
 		if remote == p.r.Branch {
 			published = ""
 		}
-		if err := m.Store.Write(ctx, func(tx *sql.Tx) error { return state.SetPublished(tx, l.Number, p.r.Project, published) }); err != nil {
+		if err := m.Store.Write(ctx, func(tx *sql.Tx) error { return state.SetPublished(tx, l.Number, p.r.Project, p.r.Branch, published) }); err != nil {
 			return out, fmt.Errorf("%s now continues %s, but that could not be recorded (%v) → run aw adopt again", key, remote, err)
 		}
 		out = append(out, Adopted{Repo: key, Branch: p.r.Branch, Remote: remote, Head: p.head})

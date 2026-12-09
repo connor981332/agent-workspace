@@ -174,6 +174,9 @@ func generatedTarget(w *app.App, apply bool) (string, error) {
 	if !apply {
 		return w.WS.ConfigDir(), nil
 	}
+	if unguardedAgent() == "" {
+		return w.WS.Owner, nil // the hook asked the human, who approved it
+	}
 	fix := "run it without --apply to show the human the diff; the human can apply it, or make this a pair session"
 	if ids, _ := sessions.IssuedBy(os.Getenv); len(ids) == 1 {
 		fix += " with aw pair --session " + ids[0].Harness + ":" + ids[0].ID

@@ -1,6 +1,7 @@
 # aw move-to-lane commits the owner's uncommitted work to a new branch, restores the owner checkout
 # to its branch, and claims a lane on that branch.
 # req: R62
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: owner-checkout.md
 # milestone: M9
 
@@ -19,6 +20,13 @@ stdout '^main$'
 exists .worktrees/01/feature.txt
 exec git -C .worktrees/01 rev-parse --abbrev-ref HEAD
 stdout '^aw/feature-flag$'
+# A pair session may, with or without aw's hooks; with owner_sessions = "lane" it is the human's.
+rm -f .claude/settings.json .codex/hooks.json
+env CLAUDE_CODE_SESSION_ID=s-1
+! exec aw move-to-lane 'x'
+stderr 'no uncommitted work'
+env CLAUDE_CODE_SESSION_ID=
+owner-sessions lane
 env CLAUDE_CODE_SESSION_ID=s-1
 ! exec aw move-to-lane 'x'
 stderr 'only for the human'

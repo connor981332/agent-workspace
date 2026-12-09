@@ -281,6 +281,16 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 			if err != nil {
 				return err
 			}
+			if why := unguardedAgent(); why != "" && m.CallerLane() != l.Number {
+				// Nothing asked the human about this call, so what they decide is not decided.
+				var self sessions.Issued
+				if ids, err := sessions.IssuedBy(os.Getenv); err == nil && len(ids) == 1 {
+					self = ids[0]
+				}
+				if s, held := sessions.HeldByAnother(w.Store.DB(), l.Name, self.Harness, self.ID); held {
+					return problem.Errorf("a running session (%s) holds lane %s, and discarding it would take that work away, which is the human's decision; this looks like an agent session (%s)", ui.Clean(s.Harness), l.Name, why).WithFix("let that session finish, or ask the human")
+				}
+			}
 			if !yes {
 				// Say what would go, so the next call can decide: the lane's own commits are archived,
 				// and those no remote has exist nowhere else afterwards.
@@ -331,14 +341,23 @@ func printDiscardPreview(cmd *cobra.Command, m *lanes.Manager, l state.Lane, for
 	}
 	errOut := ui.NewOut(cmd.ErrOrStderr())
 	any := false
-	for _, r := range ss[0].Repos {
-		if r.Ahead == 0 && r.Dirty == 0 {
-			continue
-		}
+	heading := func() {
 		if !any {
 			errOut.Printf("Lane %s has work of its own; its branches would be archived under refs/aw/archive/%s/<time>:\n", l.Name, l.Name)
 			any = true
 		}
+	}
+	for _, r := range ss[0].Repos {
+		for _, o := range r.Others {
+			if o.Ahead > 0 {
+				heading()
+				errOut.Printf("  %s (%s): %d commit%s, %s\n", ui.Clean(r.Project), ui.Clean(o.Branch), o.Ahead, ui.Plural(o.Ahead), o.Push)
+			}
+		}
+		if r.Ahead == 0 && r.Dirty == 0 {
+			continue
+		}
+		heading()
 		line := fmt.Sprintf("  %s: %d commit%s, %s", ui.Clean(r.Project), r.Ahead, ui.Plural(r.Ahead), r.Push)
 		if r.Dirty > 0 {
 			if force {
@@ -464,7 +483,7 @@ and its seats and servers are given back. The lane is then ready for review, and
 until its work is proven merged. A session that came to the lane from the owner checkout returns
 there; one that started in the lane may go on working in it, and the lane then shows that it
 changed since its handoff. It refuses, listing every problem, when a repository has uncommitted
-work, is not on the lane's branch, or changes while it runs.`,
+work, is on a branch that is not the lane's, or changes while it runs.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
 			stderr := ui.NewOut(cmd.ErrOrStderr())

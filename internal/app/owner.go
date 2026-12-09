@@ -14,6 +14,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/forge"
+	"github.com/connor981332/agent-workspace/internal/gitx/branches"
 	gitrun "github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/problem"
@@ -187,6 +188,7 @@ func changeOrder(c *config.Config, changed []string) ([]string, error) {
 // OpenedChange is one merge request aw changeset opened.
 type OpenedChange struct {
 	Project string `json:"project"`
+	Branch  string `json:"branch"`
 	URL     string `json:"url"`
 	Order   int    `json:"order"`
 }
@@ -382,41 +384,48 @@ func (w *App) Try(ctx context.Context, name string) (state.Lane, int, error) {
 	return l, len(aside), nil
 }
 
-// Changeset pushes lane n's branch in each repository that has commits, and opens a merge request
-// for each, linked to the others and stating the merge order (R69).
+// Changeset pushes each of lane n's branches that has commits, and opens a merge request for each,
+// linked to the others and stating the merge order (R69).
 func (w *App) Changeset(ctx context.Context, n int, title string) ([]OpenedChange, error) {
-	repos, err := state.LaneRepos(w.Store.DB(), n)
+	work, err := w.Lanes().ChangedBranches(ctx, n)
 	if err != nil {
 		return nil, err
 	}
-	byProject := map[string]state.LaneRepo{}
+	byProject := map[string][]state.LaneRepo{}
 	var changed []string
-	for _, r := range repos {
-		count, err := gitrun.In(r.Path).Run(ctx, "rev-list", "--count", r.BaseSHA+"..HEAD")
-		if err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(count) != "0" {
+	for _, r := range work {
+		if byProject[r.Project] == nil {
 			changed = append(changed, r.Project)
-			byProject[r.Project] = r
 		}
+		byProject[r.Project] = append(byProject[r.Project], r)
 	}
 	if len(changed) == 0 {
 		return nil, problem.New("this lane has no commits to open a merge request for", "commit your work first")
 	}
-	order, err := changeOrder(w.Cfg, changed)
+	projects, err := changeOrder(w.Cfg, changed)
 	if err != nil {
 		return nil, err
 	}
-	label := func(p string) string {
+	project := func(p string) string {
 		if p == "" {
 			return "workspace"
 		}
 		return p
 	}
+	var order []state.LaneRepo
+	for _, p := range projects {
+		order = append(order, byProject[p]...)
+	}
+	// A project with one change is named by itself, and one with several by the branch too.
+	label := func(r state.LaneRepo) string {
+		if len(byProject[r.Project]) > 1 {
+			return project(r.Project) + " (" + r.RemoteBranch() + ")"
+		}
+		return project(r.Project)
+	}
 	plan := make([]string, len(order))
-	for i, p := range order {
-		plan[i] = fmt.Sprintf("%d. %s", i+1, label(p))
+	for i, r := range order {
+		plan[i] = fmt.Sprintf("%d. %s", i+1, label(r))
 	}
 	body := func(links []string) string {
 		text := "Part of a change set. Merge in this order:\n\n" + strings.Join(plan, "\n")
@@ -431,35 +440,38 @@ func (w *App) Changeset(ctx context.Context, n int, title string) ([]OpenedChang
 		repo   state.LaneRepo
 	}
 	targets := make([]target, len(order))
-	for i, p := range order {
-		r := byProject[p]
+	for i, r := range order {
 		raw, err := gitrun.In(r.Path).Line(ctx, "config", "--get", "remote.origin.url")
 		if err != nil {
-			return nil, fmt.Errorf("%s has no origin remote: %w", label(p), err)
+			return nil, fmt.Errorf("%s has no origin remote: %w", project(r.Project), err)
 		}
-		host, project, ok := forge.ParseRemote(raw)
+		host, path, ok := forge.ParseRemote(raw)
 		client := forge.For(w.Cfg.Workspace.Forge, host, time.Now().Add(time.Minute))
 		if !ok || client == nil {
-			return nil, problem.Errorf("%s's remote is not on a forge aw knows", label(p)).WithFix("set [workspace] forge, or open the merge request by hand")
+			return nil, problem.Errorf("%s's remote is not on a forge aw knows", project(r.Project)).WithFix("set [workspace] forge, or open the merge request by hand")
 		}
-		targets[i] = target{client, forge.Identity{Host: host, Project: project, Target: strings.TrimPrefix(r.BaseRef, "origin/")}, r}
+		targets[i] = target{client, forge.Identity{Host: host, Project: path, Target: branches.BaseName(r)}, r}
 	}
 	var opened []OpenedChange
 	var links []string
 	for i, t := range targets {
-		if _, err := gitrun.In(t.repo.Path).Run(ctx, "push", "-u", "origin", t.repo.Branch); err != nil {
+		if _, err := gitrun.In(t.repo.Path).Run(ctx, "push", "-u", "origin", "refs/heads/"+t.repo.Branch+":refs/heads/"+t.repo.RemoteBranch()); err != nil {
 			return nil, problem.Errorf("pushing %s: %w", label(order[i]), err).WithFix("what is already open stays open; fix this and open the rest by hand")
 		}
-		url, err := t.client.Open(ctx, t.id, t.repo.Branch, title, body(nil))
+		name := title
+		if len(byProject[t.repo.Project]) > 1 {
+			name += " (" + t.repo.RemoteBranch() + ")"
+		}
+		url, err := t.client.Open(ctx, t.id, t.repo.RemoteBranch(), name, body(nil))
 		if err != nil {
 			return nil, err
 		}
-		opened = append(opened, OpenedChange{Project: label(order[i]), URL: url, Order: i + 1})
+		opened = append(opened, OpenedChange{Project: project(t.repo.Project), Branch: t.repo.RemoteBranch(), URL: url, Order: i + 1})
 		links = append(links, fmt.Sprintf("%s: %s", label(order[i]), url))
 	}
 	// Linked once every URL is known.
 	for i, t := range targets {
-		if err := t.client.Describe(ctx, t.id, opened[i].URL, t.repo.Branch, body(links)); err != nil {
+		if err := t.client.Describe(ctx, t.id, opened[i].URL, t.repo.RemoteBranch(), body(links)); err != nil {
 			return nil, err
 		}
 	}

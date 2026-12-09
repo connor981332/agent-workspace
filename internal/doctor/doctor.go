@@ -91,6 +91,7 @@ type LaneChecks interface {
 	OwnerConfigDrift(ctx context.Context) []string
 	CheckReadiness(ctx context.Context) []lanes.Readiness
 	FindOrphans(ctx context.Context, recorded []state.LaneRepo) []lanes.Orphan
+	OwnWorktrees(ctx context.Context, recorded []state.LaneRepo) []string
 }
 
 // Options are what aw doctor does beyond its usual checks.
@@ -288,6 +289,9 @@ func checkLanes(ctx context.Context, ws *workspace.Workspace, c *config.Config, 
 				recorded = append(recorded, repos...)
 			}
 		}
+	}
+	if own := m.OwnWorktrees(ctx, recorded); len(own) > 0 {
+		add(Check{Name: "other worktrees", Status: OK, Message: "made with git worktree, not by aw, which leaves them alone: " + strings.Join(own, ", ")})
 	}
 	orphans := m.FindOrphans(ctx, recorded)
 	if len(orphans) == 0 {

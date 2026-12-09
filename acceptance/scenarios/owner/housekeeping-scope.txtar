@@ -1,5 +1,6 @@
 # One session-bound housekeeping grant covers repeated eligible commands and no arbitrary writes.
 # req: R23 R25 R60 R61 R62 R63 R64 R77 R80
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: issues #164 #166, plans/owner-housekeeping.md phase 1
 # milestone: M9
 workspace solo --single --init
@@ -7,7 +8,7 @@ owner-sessions lane
 owner-may-change
 exec aw setup --harness claude
 exec awtest-hook -session owner session-start ''
-exec awtest-hook -session owner bash 'aw sweep --apply 01'
+exec awtest-hook -session owner bash 'aw sweep --clean-ignored 01 --apply'
 stdout '"permissionDecision":"ask"'
 exec awtest-hook -session owner bash 'aw delegate --scope housekeeping --session claude:owner --ttl 1h'
 stdout '"permissionDecision":"ask"'
@@ -38,7 +39,7 @@ stdout '"permissionDecision":"ask"'
 ! exec awtest-hook -session owner write product.txt
 stderr 'not attached to a lane'
 ! exec awtest-hook -session owner bash 'rm product.txt'
-exec awtest-hook -session another bash 'aw sweep --apply'
+exec awtest-hook -session another bash 'aw sweep --clean-ignored 01 --apply'
 stdout '"permissionDecision":"ask"'
 # Installed hooks cannot manufacture a fresh grant without an exact offered command.
 ! exec aw delegate --scope housekeeping --session claude:owner --ttl 2h

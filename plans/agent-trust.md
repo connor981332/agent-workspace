@@ -7,13 +7,13 @@
 - **Branches / MRs:** `docs/agent-principles` (#186, merged: the principles, `docs/spec/trust.md` and
   this plan); `fix/move-to-lane-ignored-worktrees` (#193, merged: a bug found on the way);
   `feat/agent-trust-1` (#194, merged: Phase 1); `feat/agent-trust-2` (#195, merged:
-  Phase 2); `feat/agent-trust-3` (Phase 3). The owner merges; check that Phase 3 is before starting
-  Phase 4.
+  Phase 2); `feat/agent-trust-3` (#196, merged: Phase 3); `feat/agent-trust-4` (#197: Phase 4). Nothing is
+  merged without the owner's word; check that Phase 4 is before starting Phase 5.
 - **Done:** principles revised; every default rule and owner-only command sorted; the owner's
-  decisions recorded ("Decisions" below); Phases 1 to 3 implemented, with what they found in
-  "Phase 1: findings", "Phase 2: findings" and "Phase 3: findings"
-- **In progress:** Phase 3's review
-- **Next step:** Phase 4, on a new branch from origin/master once Phase 3 is merged; each phase
+  decisions recorded ("Decisions" below); Phases 1 to 4 implemented, with what they found in
+  "Phase 1: findings" to "Phase 4: findings"
+- **In progress:** Phase 4's review
+- **Next step:** Phase 5, on a new branch from origin/master once Phase 4 is merged; each phase
   updates this block when it finishes. A pull request that touches the hook's packages needs a
   "Hot path" section in its description, or CI's lint job fails.
 
@@ -134,6 +134,42 @@ The owner settled the open questions on 2026-12-08:
   that writes a file, which costs 0.5 to 0.7 ms more since Phase 2.
 - **A broken configuration, from a lane:** the broken file is the owner checkout's, so a lane's fix to it is
   a question, approved in place. Its own copy is free to edit.
+
+## Phase 4: findings
+
+- **Which branches are a lane's** is recorded by the ref hook (state schema 17, `lane_branches`), before Git
+  commits a new one. The hook never sees a rename's new name, so that comes from the branch's reflog; with
+  the reftable backend a rename shows no branch update at all, and aw reads it when it next looks. A copy
+  shows the hook nothing, so `git branch --copy` in a lane is redirected to `git switch -c`.
+- **Older Git (2.34, 2.39) deletes a packed branch in two transactions**, and asks the hook about each. The
+  lane no longer owns the branch after the first, so deleting a branch that is not there is allowed.
+- **A refused forced rename** (`git branch -M own theirs`) makes Git stop halfway, with the lane's branch
+  gone. It is redirected before Git runs, and the hook's own refusal names the command that restores it.
+- **The pair default and discard:** a pair session is now asked before it discards a lane that a running
+  session holds, as Phase 2 left for this phase. That is its only new question.
+- **Rows the table did not settle**, kept as they were: `aw sweep --retry`, and `aw discard --force` outside a
+  pair session. The table's reason for a silent discard is the archive, and `--force` loses uncommitted
+  work, which no archive has.
+- **`aw containers up` is always a note.** The hook cannot ask Docker who uses a container, and need not: the
+  command leaves one in use alone and replaces only an idle one.
+- **Without aw's hooks** nobody could be asked, so a pair session runs the human's commands there except
+  `aw delegate`, `aw pair` and discarding a held lane.
+- **Starting a session from an agent** always uses the multiplexer: the configured one, or the one the agent
+  already runs inside. With neither it refuses. The plan's other option, a headless harness, is not built:
+  nobody could see it or answer its questions. **This touches one-prompt onboarding:** a person with no
+  multiplexer cannot have an agent start lanes for them, so Phase 7's guide should offer to set one.
+- **The new session must not inherit the caller's identity.** A multiplexer's server may carry the harness's
+  session variables, so they are unset for it. A brief over 6,000 bytes goes in a file in the lane's state
+  directory, since tmux refuses a long command. Checked with real tmux and Claude Code 2.1.337 (`-p`), which
+  had also passed on its messaging socket and token: those variables are listed by name in the harness's
+  descriptor (`PerSession`), so a new Claude Code release may add one to it.
+- **When the multiplexer fails**, the lane is let go and `aw open` is named; before, a session that never ran
+  went on holding it. With both Herdr and Herdr Core installed, aw uses the one this terminal belongs to.
+- **A new session can stop before its first hook call**, at Claude Code's question whether to trust the
+  folder. aw then shows the lane as waiting on the human after a minute, rather than as running. **This too
+  touches one-prompt onboarding:** the first lane in a folder nobody has trusted needs the person once.
+- **Already wrong before this phase, and fixed:** a finished lane read "changed since its handoff" while
+  `aw setup`'s files were uncommitted.
 
 ## The sorting
 

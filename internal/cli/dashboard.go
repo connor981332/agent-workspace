@@ -184,22 +184,17 @@ func printSections(out *ui.Out, all []*lanes.LaneStatus, width int, detail bool)
 					line(fmt.Sprintf("  %17s%s: %s", "", r.Project, r.Error))
 					continue
 				}
+				for _, o := range r.Others {
+					line(fmt.Sprintf("  %17s%s (%s) %s: %s%s", "", r.Project, ui.Clean(o.Branch), short(o.Head), pushText(o.Push, o.Published), o.Remote.Text()))
+				}
 				if r.Dirty == 0 && r.Ahead == 0 && r.Remote == nil {
+					if len(r.Others) > 0 {
+						continue
+					}
 					untouched = append(untouched, r.Project) // where the lane started holds none of its work
 					continue
 				}
-				remote := ""
-				if r.Remote != nil {
-					remote = ", remote: " + r.Remote.Availability
-					if r.Remote.State != "" {
-						remote = fmt.Sprintf(", remote: !%d %s", r.Remote.IID, r.Remote.State)
-					}
-				}
-				push := r.Push
-				if r.Published != "" && push == "pushed" {
-					push = "pushed as " + r.Published
-				}
-				line(fmt.Sprintf("  %17s%s %s: %s%s", "", r.Project, short(r.Head), push, remote))
+				line(fmt.Sprintf("  %17s%s %s: %s%s", "", r.Project, short(r.Head), pushText(r.Push, r.Published), r.Remote.Text()))
 			}
 			if len(untouched) > 0 {
 				line(fmt.Sprintf("  %17sno changes: %s", "", strings.Join(untouched, ", ")))
@@ -233,6 +228,13 @@ func printSections(out *ui.Out, all []*lanes.LaneStatus, width int, detail bool)
 	}
 }
 
+func pushText(push, published string) string {
+	if published != "" && push == "pushed" {
+		return "pushed as " + ui.Clean(published)
+	}
+	return push
+}
+
 func repoSummary(ls *lanes.LaneStatus) string {
 	var parts []string
 	for _, r := range ls.Repos {
@@ -248,6 +250,11 @@ func repoSummary(ls *lanes.LaneStatus) string {
 				bits = append(bits, fmt.Sprintf("%d ahead", r.Ahead))
 			}
 			parts = append(parts, r.Project+": "+strings.Join(bits, ", "))
+		}
+		for _, o := range r.Others {
+			if o.Ahead > 0 {
+				parts = append(parts, fmt.Sprintf("%s (%s): %d ahead", r.Project, ui.Clean(o.Branch), o.Ahead))
+			}
 		}
 	}
 	return strings.Join(parts, "; ")

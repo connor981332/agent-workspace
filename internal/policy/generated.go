@@ -33,11 +33,7 @@ func generatedConfigRule(s Scope, c shell.Command) Decision {
 	case s.Role == Pair:
 		target = filepath.Join(s.Owner, "workspace.toml")
 	default:
-		fix := "run it without --apply to show the human the diff; the human can apply it, or make this a pair session"
-		if s.Session != "" {
-			fix += " with aw pair --session " + s.Session
-		}
-		return deny("owner-only", problem.New("aw config generated add --apply changes the team's workspace.toml, which needs the human's review; housekeeping does not cover it", fix).Protecting("the team's configuration"))
+		return ask("owner-only", problem.New("aw config generated add --apply changes the team's workspace.toml, which needs the human's review; housekeeping does not cover it", "approve it if you have seen the diff; without --apply, it shows it").Protecting("the team's configuration"))
 	}
 	return s.guardsOnPath(shell.Resolve(target))
 }

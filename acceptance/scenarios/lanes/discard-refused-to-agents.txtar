@@ -1,13 +1,51 @@
-# Only the human abandons work: aw discard, and the other commands that are the human's, are refused to agents wherever they appear.
+# An agent may abandon its own lane, or one nobody is working in: the branches are archived first. A lane
+# that a running session holds is the human's to discard, for a pair session too, with or without aw's
+# hooks; so is losing uncommitted work.
 # req: R27
-# source: spec (no candidate source)
+# changed: every discard was the human's (plans/agent-trust.md, phase 4).
+# source: docs/spec/trust.md, "Coordinating agents"
 # milestone: M3
 
-workspace shop --init
-exec aw attach 'add feature flag'
+workspace shop --eager --init
+session worker claude
+exec aw attach 'held work'
+env AW_SESSION=
+env AW_SESSION_PID=
+exec aw attach 'idle work'
+
+# The foreman, in the owner checkout.
+exec awtest-hook -session boss bash 'bin/aw discard idle-work --yes'
+! stdout .
+exec awtest-hook -session boss bash 'bin/aw discard held-work --yes'
+stdout '"permissionDecision":"ask".*a running session holds lane held-work'
+exec awtest-hook -session boss bash 'bin/aw discard 1 --yes'
+stdout '"permissionDecision":"ask"'
+exec awtest-hook -session boss bash 'bin/aw discard held --yes'
+stdout '"permissionDecision":"ask"'
+! exec awtest-hook -harness codex -session boss bash 'bin/aw discard held-work --yes'
+stderr 'cannot ask the human'
+
+# The worker, in its lane: its own work is its own, with a note.
 cd .worktrees/01
-! exec awtest-hook -harness codex bash 'bin/aw discard feature-flag --yes'
-stderr 'aw discard abandons a lane''s work, which only the human does'
-! exec awtest-hook -harness codex bash 'bin/aw sweep --apply'
-stderr 'aw sweep --apply removes lanes'
-exec awtest-hook bash 'bin/aw sweep'
+exec awtest-hook -session worker bash 'bin/aw discard held-work --yes'
+! stdout permissionDecision
+stdout 'directs other work'
+exec awtest-hook -session worker bash 'bin/aw discard held-work --force --yes'
+stdout '"permissionDecision":"ask".*uncommitted work'
+exec awtest-hook -session worker bash 'bin/aw sweep --apply'
+! stdout permissionDecision
+exec awtest-hook -session worker bash 'bin/aw sweep'
+! stdout .
+
+# Without aw's hooks nobody was asked, so the command itself refuses.
+cd $OWNER
+rm -f .claude/settings.json .codex/hooks.json
+env CLAUDE_CODE_SESSION_ID=boss
+! exec aw discard held-work --yes
+stderr 'holds lane held-work'
+! exec aw delegate --scope maintenance --ttl 1h
+stderr 'only for the human'
+exec aw discard idle-work --yes
+stdout 'Discarded lane idle-work'
+env CLAUDE_CODE_SESSION_ID=
+end-session worker

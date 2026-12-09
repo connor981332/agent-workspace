@@ -1,6 +1,7 @@
 # A team role adds or removes a fixed set of abilities. Only the human can assign one that adds. No
 # role reaches past path confinement, destructive Git or owner-only commands.
 # req: R65
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: spec owner decision 2026-11-09
 # milestone: M9
 
@@ -22,7 +23,7 @@ exec awtest-hook bash 'docker compose restart db'
 ! exec awtest-hook -harness codex bash 'touch ../../README.md'
 stderr 'outside lane'
 ! exec awtest-hook -harness codex bash 'git push --force origin aw/one'
-! exec awtest-hook -harness codex bash 'aw discard one --yes'
+! exec awtest-hook -harness codex bash 'aw upgrade'
 stderr 'only the human'
 exec awtest-hook session-start x
 stdout 'infra role'

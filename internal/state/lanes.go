@@ -54,6 +54,59 @@ type LaneRepo struct {
 	BaseSHA string `json:"base_sha"`
 	// Published is the remote branch aw push --as pushed Branch to, or "" when it has the same name.
 	Published string `json:"published,omitempty"`
+	// Others are the other branches the lane made in this repository.
+	Others []LaneBranch `json:"other_branches,omitempty"`
+}
+
+// LaneBranch is a branch a lane made besides the one aw gave it.
+type LaneBranch struct {
+	Branch    string `json:"branch"`
+	Published string `json:"published,omitempty"`
+	// Gone is one the lane deleted or renamed. Its name is kept to recognize the renamed branch by: a
+	// branch someone makes under it later is not the lane's.
+	Gone bool `json:"gone,omitempty"`
+}
+
+// Owned is the repository once for each branch the lane has in it, aw's own first, with Branch and
+// Published set to that branch's. A repository with no branch yet has none.
+func (r LaneRepo) Owned() []LaneRepo {
+	if r.Branch == "" {
+		return nil
+	}
+	others := r.Others
+	r.Others = nil
+	out := []LaneRepo{r}
+	for _, b := range others {
+		if !b.Gone && b.Branch != r.Branch {
+			one := r
+			one.Branch, one.Published = b.Branch, b.Published
+			out = append(out, one)
+		}
+	}
+	return out
+}
+
+// On is the repository with Branch and Published set to the branch given, if the lane owns it.
+func (r LaneRepo) On(branch string) (LaneRepo, bool) {
+	for _, o := range r.Owned() {
+		if o.Branch == branch {
+			return o, true
+		}
+	}
+	return LaneRepo{}, false
+}
+
+// Record is what is recorded of a branch of the lane's, one that is gone included.
+func (r LaneRepo) Record(branch string) (LaneBranch, bool) {
+	if branch != "" && branch == r.Branch {
+		return LaneBranch{Branch: r.Branch, Published: r.Published}, true
+	}
+	for _, b := range r.Others {
+		if b.Branch == branch {
+			return b, true
+		}
+	}
+	return LaneBranch{}, false
 }
 
 // RemoteBranch is the name the lane's branch has on the remote: what a forge knows it by.
@@ -273,7 +326,13 @@ func DeleteLane(tx *sql.Tx, n int) error {
 
 // LaneRepos returns a lane's repositories, the workspace repository first.
 func LaneRepos(q Querier, lane int) ([]LaneRepo, error) {
-	rows, err := q.Query(`SELECT lane, project, path, branch, base_ref, base_sha, published FROM lane_repos WHERE lane = ? ORDER BY project`, lane)
+	// One statement, since the hook reads this on every call: a row for each other branch, or one without.
+	rows, err := q.Query(`SELECT r.lane, r.project, r.path, r.branch, r.base_ref, r.base_sha, r.published, coalesce(b.branch, ''), coalesce(b.published, ''), coalesce(b.gone, 0)
+		FROM lane_repos r LEFT JOIN lane_branches b ON b.lane = r.lane AND b.project = r.project WHERE r.lane = ? ORDER BY r.project, b.branch`, lane)
+	if err != nil && strings.Contains(err.Error(), "no such table: lane_branches") {
+		// A state from before schema 17, which the hook reads until a command migrates it.
+		rows, err = q.Query(`SELECT lane, project, path, branch, base_ref, base_sha, published, '', '', 0 FROM lane_repos WHERE lane = ? ORDER BY project`, lane)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -281,21 +340,54 @@ func LaneRepos(q Querier, lane int) ([]LaneRepo, error) {
 	var out []LaneRepo
 	for rows.Next() {
 		var r LaneRepo
-		if err := rows.Scan(&r.Lane, &r.Project, &r.Path, &r.Branch, &r.BaseRef, &r.BaseSHA, &r.Published); err != nil {
+		var b LaneBranch
+		if err := rows.Scan(&r.Lane, &r.Project, &r.Path, &r.Branch, &r.BaseRef, &r.BaseSHA, &r.Published, &b.Branch, &b.Published, &b.Gone); err != nil {
 			return nil, err
 		}
-		out = append(out, r)
+		if len(out) == 0 || out[len(out)-1].Project != r.Project {
+			out = append(out, r)
+		}
+		if b.Branch != "" {
+			last := &out[len(out)-1]
+			last.Others = append(last.Others, b)
+		}
 	}
 	return out, rows.Err()
 }
 
-// SetPublished records the remote branch a lane's repository was pushed under.
-func SetPublished(tx *sql.Tx, lane int, project, name string) error {
-	_, err := tx.Exec(`UPDATE lane_repos SET published = ? WHERE lane = ? AND project = ?`, name, lane, project)
+// SetPublished records the remote branch that a branch of a lane's was pushed under.
+func SetPublished(tx *sql.Tx, lane int, project, branch, name string) error {
+	res, err := tx.Exec(`UPDATE lane_repos SET published = ? WHERE lane = ? AND project = ? AND branch = ?`, name, lane, project, branch)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return AddLaneBranch(tx, lane, project, LaneBranch{Branch: branch, Published: name})
+}
+
+// AddLaneBranch records a branch a lane made, or renamed one of its own to.
+func AddLaneBranch(tx *sql.Tx, lane int, project string, b LaneBranch) error {
+	_, err := tx.Exec(`INSERT INTO lane_branches (lane, project, branch, published, gone) VALUES (?, ?, ?, ?, 0)
+		ON CONFLICT (lane, project, branch) DO UPDATE SET published = excluded.published, gone = 0`, lane, project, b.Branch, b.Published)
 	return err
 }
 
-// SetLaneRepos replaces a lane's repositories.
+// LaneBranchGone records that a branch the lane made is no longer there.
+func LaneBranchGone(tx *sql.Tx, lane int, project, branch string) error {
+	_, err := tx.Exec(`UPDATE lane_branches SET gone = 1 WHERE lane = ? AND project = ? AND branch = ?`, lane, project, branch)
+	return err
+}
+
+// ForgetLaneBranches drops the branches a lane made in a repository, once they are removed.
+func ForgetLaneBranches(tx *sql.Tx, lane int, project string) error {
+	_, err := tx.Exec(`DELETE FROM lane_branches WHERE lane = ? AND project = ?`, lane, project)
+	return err
+}
+
+// SetLaneRepos replaces a lane's repositories. The other branches it made are recorded by themselves
+// (AddLaneBranch), so that writing this back cannot lose one made meanwhile.
 func SetLaneRepos(tx *sql.Tx, lane int, repos []LaneRepo) error {
 	if _, err := tx.Exec(`DELETE FROM lane_repos WHERE lane = ?`, lane); err != nil {
 		return err

@@ -22,6 +22,7 @@ const BackupPrefix = "refs/aw/backup/"
 type Backup struct {
 	Label   string `json:"label"`
 	Repo    string `json:"repo"`
+	Branch  string `json:"branch"`
 	Ref     string `json:"ref"`
 	Head    string `json:"head"`
 	Subject string `json:"subject"`
@@ -29,9 +30,21 @@ type Backup struct {
 
 func backupRef(lane, label string) string { return BackupPrefix + lane + "/" + label }
 
+// backupBranches ends the directory, next to a backup's own ref, that holds the tips of the other
+// branches the lane made: refs/aw/backup/<lane>/<label>.branches/<branch>.
+const backupBranches = ".branches"
+
+// refFor is where the backup of one of the lane's branches in r is kept.
+func refFor(lane, label string, r state.LaneRepo, branch string) string {
+	if branch == r.Branch {
+		return backupRef(lane, label)
+	}
+	return backupRef(lane, label) + backupBranches + "/" + branch
+}
+
 // checkLabel refuses a label Git would not take as one ref component.
 func (m *Manager) checkLabel(ctx context.Context, lane, label string) error {
-	if label == "" || strings.Contains(label, "/") || strings.HasPrefix(label, "-") {
+	if label == "" || strings.Contains(label, "/") || strings.HasPrefix(label, "-") || strings.HasSuffix(label, backupBranches) {
 		return fmt.Errorf("%q is not a backup label → use letters, digits, dots, dashes and underscores, with no slash", label)
 	}
 	if _, err := run.In(m.WS.Owner).Run(ctx, "check-ref-format", backupRef(lane, label)); err != nil {
@@ -51,7 +64,7 @@ func branchRepos(repos []state.LaneRepo) []state.LaneRepo {
 	return out
 }
 
-// SaveBackup saves the tip of the lane's branch in every repository it has, under label (a time
+// SaveBackup saves the tip of each of the lane's branches in every repository it has, under label (a time
 // when ""), before a rebase, a squash or a rebuild. A label in use is never overwritten.
 func (m *Manager) SaveBackup(ctx context.Context, l state.Lane, label string, now time.Time) ([]Backup, error) {
 	if label == "" {
@@ -60,15 +73,16 @@ func (m *Manager) SaveBackup(ctx context.Context, l state.Lane, label string, no
 	if err := m.checkLabel(ctx, l.Name, label); err != nil {
 		return nil, err
 	}
-	repos, err := state.LaneRepos(m.Store.DB(), l.Number)
+	repos, err := m.laneRepos(ctx, m.Store.DB(), l.Number)
 	if err != nil {
 		return nil, err
 	}
 	repos = branchRepos(repos)
 	type tip struct {
-		r    state.LaneRepo
-		g    run.Git
-		head string
+		r      state.LaneRepo
+		g      run.Git
+		branch string
+		head   string
 	}
 	var tips []tip
 	for _, r := range repos {
@@ -76,11 +90,13 @@ func (m *Manager) SaveBackup(ctx context.Context, l state.Lane, label string, no
 		if ok, _ := g.OK(ctx, "rev-parse", "--verify", "--quiet", backupRef(l.Name, label)); ok {
 			return nil, fmt.Errorf("lane %s already has a backup %s in %s; nothing was saved → choose another label", l.Name, label, repoLabel(r))
 		}
-		head, err := g.Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+r.Branch)
-		if err != nil {
-			continue // not made yet: nothing to save
+		for _, b := range r.Owned() {
+			head, err := g.Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+b.Branch)
+			if err != nil {
+				continue // not there: nothing to save
+			}
+			tips = append(tips, tip{r, g, b.Branch, head})
 		}
-		tips = append(tips, tip{r, g, head})
 	}
 	if len(tips) == 0 {
 		return nil, fmt.Errorf("lane %s has no branch to back up yet", l.Name)
@@ -91,19 +107,19 @@ func (m *Manager) SaveBackup(ctx context.Context, l state.Lane, label string, no
 	}
 	var out []Backup
 	for _, t := range tips {
-		ref := backupRef(l.Name, label)
+		ref := refFor(l.Name, label, t.r, t.branch)
 		if _, err := t.g.Run(ctx, "update-ref", ref, t.head, ""); err != nil {
 			return out, fmt.Errorf("saving %s: %w", repoLabel(t.r), err)
 		}
 		subject, _ := t.g.Line(ctx, "log", "-1", "--format=%s", t.head)
-		out = append(out, Backup{Label: label, Repo: repoLabel(t.r), Ref: ref, Head: t.head, Subject: subject})
+		out = append(out, Backup{Label: label, Repo: repoLabel(t.r), Branch: t.branch, Ref: ref, Head: t.head, Subject: subject})
 	}
 	return out, nil
 }
 
 // Backups lists a lane's backups, by label, then repository. It only reads.
 func (m *Manager) Backups(ctx context.Context, l state.Lane) ([]Backup, error) {
-	repos, err := state.LaneRepos(m.Store.DB(), l.Number)
+	repos, err := m.laneRepos(ctx, m.Store.DB(), l.Number)
 	if err != nil {
 		return nil, err
 	}
@@ -119,14 +135,19 @@ func (m *Manager) Backups(ctx context.Context, l state.Lane) ([]Backup, error) {
 			if len(f) != 3 {
 				continue
 			}
-			out = append(out, Backup{Label: strings.TrimPrefix(f[0], BackupPrefix+l.Name+"/"), Repo: repoLabel(r), Ref: f[0], Head: f[1], Subject: f[2]})
+			label, branch := strings.TrimPrefix(f[0], BackupPrefix+l.Name+"/"), r.Branch
+			if at, b, ok := strings.Cut(label, backupBranches+"/"); ok {
+				label, branch = at, b
+			}
+			out = append(out, Backup{Label: label, Repo: repoLabel(r), Branch: branch, Ref: f[0], Head: f[1], Subject: f[2]})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Backup) int { return strings.Compare(a.Label, b.Label) })
 	return out, nil
 }
 
-// RestoreBackup moves the lane's branch back to a backup, in every repository that has it. The work
+// RestoreBackup moves the lane's branches back to a backup, in every repository that has it. A branch
+// made since is left as it is. The work
 // it moves away from is saved first, as a backup of its own, so restoring loses nothing; uncommitted
 // work is refused, since a reset would lose it.
 func (m *Manager) RestoreBackup(ctx context.Context, l state.Lane, label string, now time.Time) (saved []Backup, restored []Backup, err error) {
@@ -146,7 +167,7 @@ func (m *Manager) RestoreBackup(ctx context.Context, l state.Lane, label string,
 	if len(want) == 0 {
 		return nil, nil, fmt.Errorf("lane %s has no backup %s → aw backup --list lists them", l.Name, label)
 	}
-	repos, err := state.LaneRepos(m.Store.DB(), l.Number)
+	repos, err := m.laneRepos(ctx, m.Store.DB(), l.Number)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -155,8 +176,12 @@ func (m *Manager) RestoreBackup(ctx context.Context, l state.Lane, label string,
 		byLabel[repoLabel(r)] = r
 	}
 	var dirty []string
+	current := map[string]string{} // each repository's checked-out branch
 	for _, b := range want {
 		r := byLabel[b.Repo]
+		if _, seen := current[b.Repo]; seen {
+			continue
+		}
 		if _, err := os.Stat(r.Path); err != nil {
 			return nil, nil, fmt.Errorf("%s has no worktree in lane %s; nothing was changed → aw use %s, then restore again", b.Repo, l.Name, b.Repo)
 		}
@@ -167,9 +192,11 @@ func (m *Manager) RestoreBackup(ctx context.Context, l state.Lane, label string,
 		if workspace.WithoutMaterialized(r.Path, status) != "" {
 			dirty = append(dirty, b.Repo)
 		}
-		if branch, _ := run.In(r.Path).Line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD"); branch != r.Branch {
+		on, err := currentBranch(ctx, r)
+		if err != nil {
 			return nil, nil, fmt.Errorf("%s is not on the lane's branch, %s; nothing was changed → git switch %s, then restore again", b.Repo, r.Branch, r.Branch)
 		}
+		current[b.Repo] = on.Branch
 	}
 	if len(dirty) > 0 {
 		return nil, nil, fmt.Errorf("lane %s has uncommitted work in %s, which a restore would lose; nothing was changed → commit it (aw backup keeps it), then restore again", l.Name, strings.Join(dirty, ", "))
@@ -178,7 +205,7 @@ func (m *Manager) RestoreBackup(ctx context.Context, l state.Lane, label string,
 	moved := false
 	for _, b := range want {
 		r := byLabel[b.Repo]
-		if head, _ := run.In(r.Path).Line(ctx, "rev-parse", "HEAD"); head != b.Head {
+		if head, _ := run.In(r.Path).Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+b.Branch); head != b.Head {
 			moved = true
 		}
 	}
@@ -194,7 +221,11 @@ func (m *Manager) RestoreBackup(ctx context.Context, l state.Lane, label string,
 	}
 	for _, b := range want {
 		r := byLabel[b.Repo]
-		if _, err := run.In(r.Path).Run(ctx, "reset", "--quiet", "--hard", b.Head); err != nil {
+		restore := []string{"update-ref", "refs/heads/" + b.Branch, b.Head}
+		if current[b.Repo] == b.Branch {
+			restore = []string{"reset", "--quiet", "--hard", b.Head}
+		}
+		if _, err := run.In(r.Path).Run(ctx, restore...); err != nil {
 			return saved, restored, fmt.Errorf("restoring %s: %w; the work before it is saved as backup %s", b.Repo, err, saved[0].Label)
 		}
 		restored = append(restored, b)
@@ -202,10 +233,10 @@ func (m *Manager) RestoreBackup(ctx context.Context, l state.Lane, label string,
 	return saved, restored, nil
 }
 
-// releaseBackups, when a lane is removed, drops each backup whose commit the base or the lane's
-// final tip already holds, and archives the rest under refs/aw/archive/<lane>-backup-<label>, so
+// releaseBackups, when a lane is removed, drops each backup whose commit one of into, the base
+// and the lane's final tips, already holds, and archives the rest under refs/aw/archive/<lane>-backup-<label>, so
 // that aw archives lists them and no work is lost.
-func releaseBackups(ctx context.Context, g run.Git, lane, base, tip string, now time.Time) error {
+func releaseBackups(ctx context.Context, g run.Git, lane string, into []string, now time.Time) error {
 	list, err := g.Run(ctx, "for-each-ref", "--format=%(refname) %(objectname)", BackupPrefix+lane+"/")
 	if err != nil || strings.TrimSpace(list) == "" {
 		return nil
@@ -216,13 +247,13 @@ func releaseBackups(ctx context.Context, g run.Git, lane, base, tip string, now 
 			continue
 		}
 		held := false
-		for _, into := range []string{base, tip} {
-			if into != "" && ok(g.OK(ctx, "merge-base", "--is-ancestor", sha, into)) {
+		for _, tip := range into {
+			if tip != "" && ok(g.OK(ctx, "merge-base", "--is-ancestor", sha, tip)) {
 				held = true
 			}
 		}
 		if !held {
-			if err := archiveTip(ctx, g, lane+"-backup-"+strings.TrimPrefix(ref, BackupPrefix+lane+"/"), sha, now); err != nil {
+			if err := archiveTip(ctx, g, lane+"-backup-"+strings.ReplaceAll(strings.TrimPrefix(ref, BackupPrefix+lane+"/"), "/", "-"), sha, now); err != nil {
 				return err
 			}
 		}

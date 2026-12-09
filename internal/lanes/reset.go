@@ -35,7 +35,7 @@ func (m *Manager) ResetBranch(ctx context.Context, l state.Lane, only []string, 
 	if l.State != state.LaneClaimed {
 		return nil, fmt.Errorf("lane %s is %s, so it has no branch to reset", l.Name, l.State)
 	}
-	repos, err := state.LaneRepos(m.Store.DB(), l.Number)
+	repos, err := m.laneRepos(ctx, m.Store.DB(), l.Number)
 	if err != nil {
 		return nil, err
 	}
@@ -61,9 +61,13 @@ func (m *Manager) ResetBranch(ctx context.Context, l state.Lane, only []string, 
 			continue
 		}
 		g := run.In(r.Path)
-		own := ownCommits(ctx, g, r)
+		own := ownCommits(ctx, g, r, "HEAD")
 		if own == 0 {
 			continue
+		}
+		r, err := currentBranch(ctx, r) // the lane's other branches stay as they are
+		if err != nil {
+			return nil, fmt.Errorf("nothing was changed: %w", err)
 		}
 		status, err := g.Run(ctx, "status", "--porcelain=v1", "-uall")
 		if err != nil {

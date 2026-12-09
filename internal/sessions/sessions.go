@@ -204,6 +204,38 @@ func Paired(s state.Session, byDefault bool) bool {
 	return byDefault && s.Home != state.HomeLane && (s.Released != "" || s.Lane == 0 && s.LaneGeneration == 0)
 }
 
+// HeldByAnother is the running session, other than the one given, that holds the lane ref names: by
+// name, number or unique prefix, as the commands take it. State that cannot be read counts as held.
+func HeldByAnother(q state.Querier, ref, harness, session string) (state.Session, bool) {
+	lanes, err := state.Lanes(q)
+	if err != nil {
+		return state.Session{}, true
+	}
+	number, numErr := strconv.Atoi(ref)
+	var named []state.Lane
+	for _, l := range lanes {
+		if numErr == nil && l.Number == number || numErr != nil && l.Name == ref {
+			named = []state.Lane{l}
+			break
+		}
+		if numErr != nil && ref != "" && strings.HasPrefix(l.Name, ref) {
+			named = append(named, l)
+		}
+	}
+	all, err := state.Sessions(q)
+	if err != nil {
+		return state.Session{}, true
+	}
+	for _, l := range named {
+		for _, s := range all {
+			if s.Holds(l) && !(s.Harness == harness && s.HarnessSession == session) {
+				return s, true
+			}
+		}
+	}
+	return state.Session{}, false
+}
+
 // LivePair reports a running pair session.
 func LivePair(s state.Session, byDefault bool) bool { return Paired(s, byDefault) && Running(s) }
 

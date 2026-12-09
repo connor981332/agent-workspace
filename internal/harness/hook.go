@@ -246,6 +246,17 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 	// With the configuration unreadable, the default applies: the session that is here is the one that
 	// can repair it.
 	scope.PairDefault = cfg.User.PairByDefault() || broken != ""
+	scope.LaneHeld = func(ref string) bool {
+		s, err := state.Open(stateDir, state.ReadOnly)
+		if errors.Is(err, state.ErrNoState) {
+			return false // no lanes yet
+		} else if err != nil {
+			return true
+		}
+		defer s.Close()
+		_, held := sessions.HeldByAnother(s.DB(), ref, p.Harness, p.Session)
+		return held
+	}
 	for name, pr := range cfg.Projects {
 		for _, sec := range pr.Secrets {
 			scope.Secrets = append(scope.Secrets, filepath.Join(ws.Owner, pr.Directory, sec))
@@ -379,11 +390,13 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 			own.places = append(own.places, place{dir, "."})
 		}
 		scope.LaneDirs = append(scope.LaneDirs, dir)
-		if !slices.Contains(scope.LaneBranches, r.Branch) {
-			scope.LaneBranches = append(scope.LaneBranches, r.Branch)
-		}
-		if r.Published != "" && !slices.Contains(scope.PublishedBranches, r.Published) {
-			scope.PublishedBranches = append(scope.PublishedBranches, r.Published)
+		for _, b := range r.Owned() {
+			if !slices.Contains(scope.LaneBranches, b.Branch) {
+				scope.LaneBranches = append(scope.LaneBranches, b.Branch)
+			}
+			if b.Published != "" && !slices.Contains(scope.PublishedBranches, b.Published) {
+				scope.PublishedBranches = append(scope.PublishedBranches, b.Published)
+			}
 		}
 		if pr := cfg.Projects[r.Project]; pr != nil && len(pr.Publication) > 0 {
 			if scope.ProjectPublication == nil {

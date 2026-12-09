@@ -1,7 +1,9 @@
 package harness
 
 import (
-	"bytes"
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +15,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/connor981332/agent-workspace/internal/gitx/branches"
 	"github.com/connor981332/agent-workspace/internal/gitx/gitenv"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -41,6 +45,9 @@ func GitHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "aw git-hook: %q is not a Git hook aw dispatches, so it is refused → run aw setup again\n", name)
 		return Deny
 	}
+	if name == "post-checkout" {
+		noteForeignBranch(rest, stderr)
+	}
 	if name != "reference-transaction" {
 		if teamHook(name) != "" {
 			if project, lane := unpreparedHere(); project != "" {
@@ -65,11 +72,104 @@ func GitHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return Deny
 		}
 	}
+	if rest[0] == "committed" || rest[0] == "aborted" {
+		settleRefs(rest[0], input)
+	}
 	return runTeamHook(name, rest, input, stdout, stderr)
 }
 
 // worktreePrivate are refs that belong to one worktree, under refs/.
 var worktreePrivate = []string{"refs/bisect/", "refs/worktree/", "refs/rewritten/"}
+
+// laneRefs is what a ref update made from a lane is judged by.
+type laneRefs struct {
+	stateDir string
+	lane     int
+	repos    []state.LaneRepo
+	here     *state.LaneRepo // the repository this is, or nil when it is none of the lane's
+	git      branches.Repo
+}
+
+// readLaneRefs reads the lane this runs in. It returns nil in the owner checkout, reached with GIT_DIR
+// set, and for aw's own ref updates.
+func readLaneRefs() (*laneRefs, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	ws, err := workspace.Find(cwd)
+	if err != nil {
+		return nil, fmt.Errorf("this ref update is refused: %v", err)
+	}
+	if ws.LaneRoot == "" {
+		return nil, nil
+	}
+	stateDir, err := ws.StateDir()
+	if err != nil {
+		return nil, err
+	}
+	s, err := state.Open(stateDir, state.ReadOnly)
+	if err != nil {
+		return nil, fmt.Errorf("the state cannot be read (%v), so this ref update is refused → run aw doctor", err)
+	}
+	defer s.Close()
+	if tok := os.Getenv("AW_REF_TOKEN"); tok != "" && validRefToken(s, tok) {
+		return nil, nil // aw's own operation
+	}
+	l := &laneRefs{stateDir: stateDir}
+	if l.lane, err = strconv.Atoi(filepath.Base(ws.LaneRoot)); err != nil {
+		return nil, fmt.Errorf("%s is not a lane directory, so this ref update is refused", ws.LaneRoot)
+	}
+	if l.repos, err = state.LaneRepos(s.DB(), l.lane); err != nil {
+		return nil, err
+	}
+	if len(l.repos) == 0 {
+		return nil, fmt.Errorf("lane %s has no record in the state, so this ref update is refused → run aw doctor", filepath.Base(ws.LaneRoot))
+	}
+	if l.git.Common, err = workspace.GitCommonDir(cwd); err != nil {
+		return nil, err
+	}
+	l.git.Git = hookGit
+	// The innermost: a project's worktree may be inside the workspace repository's.
+	for i := range l.repos {
+		if samePath(l.repos[i].Path, cwd) && (l.here == nil || len(l.repos[i].Path) > len(l.here.Path)) {
+			l.here = &l.repos[i]
+		}
+	}
+	return l, nil
+}
+
+// own are the refs the lane may change: aw's branches for it, and those it made in this repository.
+func (l *laneRefs) own() []string {
+	var out []string
+	if l.here != nil {
+		for _, r := range l.here.Owned() {
+			out = append(out, headsPrefix+r.Branch)
+		}
+	}
+	for _, r := range l.repos {
+		if r.Branch != "" && !slices.Contains(out, headsPrefix+r.Branch) {
+			out = append(out, headsPrefix+r.Branch)
+		}
+	}
+	return out
+}
+
+const headsPrefix = "refs/heads/"
+
+// claims decides a ref update that is not of a branch recorded as the lane's: a branch that does not
+// exist yet becomes the lane's, and so does one of the lane's under a new name, since Git never shows
+// this hook the new name of a rename. It returns the record to make.
+func (l *laneRefs) claims(new, ref string) (state.LaneBranch, bool) {
+	name, ok := strings.CutPrefix(ref, headsPrefix)
+	if !ok || l.here == nil || l.here.Branch == "" || name == branches.BaseName(*l.here) {
+		return state.LaneBranch{}, false
+	}
+	if l.git.Exists(ref) {
+		return l.git.Renamed(*l.here, name)
+	}
+	return state.LaneBranch{Branch: name}, !isZero(new)
+}
 
 func checkRefs(input []byte) error {
 	cwd, err := os.Getwd()
@@ -79,89 +179,222 @@ func checkRefs(input []byte) error {
 	if os.Getenv("GIT_DIR") == "." {
 		// git receive-pack: a push into this repository, such as git push . HEAD:main from a lane. It
 		// runs in the Git directory, so nothing here says which checkout it came from.
-		return checkLines(input, nil, cwd, func(refused []string) error {
-			return fmt.Errorf("a push into this repository cannot be traced to a checkout, so it is refused: %s → update the branch from the owner checkout, with git merge or git branch", strings.Join(refused, ", "))
-		})
+		refused, err := refusedLines(input, nil, cwd)
+		if err != nil || len(refused) == 0 {
+			return err
+		}
+		return fmt.Errorf("a push into this repository cannot be traced to a checkout, so it is refused: %s → update the branch from the owner checkout, with git merge or git branch", strings.Join(refNames(refused), ", "))
 	}
-	ws, err := workspace.Find(cwd)
-	if err != nil {
-		return fmt.Errorf("this ref update is refused: %v", err)
+	l, err := readLaneRefs()
+	if err != nil || l == nil {
+		return err
 	}
-	if ws.LaneRoot == "" {
-		return nil // the owner checkout, reached with GIT_DIR set
-	}
-	stateDir, err := ws.StateDir()
+	lines, err := refusedLines(input, l.own(), l.git.Common)
 	if err != nil {
 		return err
 	}
-	s, err := state.Open(stateDir, state.ReadOnly)
-	if err != nil {
-		return fmt.Errorf("the state cannot be read (%v), so this ref update is refused → run aw doctor", err)
-	}
-	defer s.Close()
-	if tok := os.Getenv("AW_REF_TOKEN"); tok != "" && validRefToken(s, tok) {
-		return nil // aw's own operation
-	}
-	n, err := strconv.Atoi(filepath.Base(ws.LaneRoot))
-	if err != nil {
-		return fmt.Errorf("%s is not a lane directory, so this ref update is refused", ws.LaneRoot)
-	}
-	repos, err := state.LaneRepos(s.DB(), n)
-	if err != nil {
-		return err
-	}
-	if len(repos) == 0 {
-		return fmt.Errorf("lane %s has no record in the state, so this ref update is refused → run aw doctor", filepath.Base(ws.LaneRoot))
-	}
-	var own []string
-	for _, r := range repos {
-		if r.Branch != "" {
-			own = append(own, "refs/heads/"+r.Branch)
+	var made []state.LaneBranch
+	var refused []string
+	for _, u := range lines {
+		if isZero(u.new) && strings.HasPrefix(u.ref, headsPrefix) && !l.git.Exists(u.ref) {
+			// Deleting what is not there changes nothing. Older Git (2.34 and 2.39 do) deletes a packed branch in
+			// two transactions, and after the first the branch is no longer recorded as the lane's.
+			continue
+		}
+		if b, ok := l.claims(u.new, u.ref); ok {
+			made = append(made, b)
+		} else {
+			refused = append(refused, u.ref)
 		}
 	}
-	common, err := workspace.GitCommonDir(cwd)
+	if len(refused) > 0 {
+		return l.refusal(refused)
+	}
+	if len(made) == 0 {
+		return nil
+	}
+	// Recorded before Git commits it, so that no branch of a lane's exists that aw does not know of.
+	err = l.write(func(tx *sql.Tx) error {
+		for _, b := range made {
+			if err := state.AddLaneBranch(tx, l.lane, l.here.Project, b); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return problem.Errorf("the lane's new branch %s could not be recorded (%w), so this ref update is refused", made[0].Branch, err).WithFix("try again")
+	}
+	return nil
+}
+
+func (l *laneRefs) write(fn func(*sql.Tx) error) error {
+	s, err := state.Open(l.stateDir, state.ReadWrite)
 	if err != nil {
 		return err
 	}
-	return checkLines(input, own, common, func(refused []string) error { return refusal(refused, own, common) })
+	defer s.Close()
+	return s.Write(context.Background(), fn)
 }
 
-// checkLines applies the rule to each line of a transaction: <old> <new> <ref>.
-func checkLines(input []byte, own []string, common string, fail func([]string) error) error {
-	var refused []string
+// settleRefs runs after a transaction. A branch the lane made that is no longer there, deleted,
+// renamed or never made after all, stops being the lane's, so that one made later under its name is
+// not taken for it. Nothing can be refused here, and a record left behind only protects.
+func settleRefs(phase string, input []byte) {
+	updates, err := refUpdates(input)
+	if err != nil {
+		return
+	}
+	updates = slices.DeleteFunc(updates, func(u refUpdate) bool {
+		return !strings.HasPrefix(u.ref, headsPrefix) || (phase == "committed" && !isZero(u.new))
+	})
+	if len(updates) == 0 || os.Getenv("GIT_DIR") == "." {
+		return
+	}
+	l, err := readLaneRefs()
+	if err != nil || l == nil || l.here == nil {
+		return
+	}
+	var gone []string
+	for _, u := range updates {
+		name := strings.TrimPrefix(u.ref, headsPrefix)
+		if slices.ContainsFunc(l.here.Others, func(b state.LaneBranch) bool { return b.Branch == name && !b.Gone }) && !l.git.Exists(u.ref) {
+			gone = append(gone, name)
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	_ = l.write(func(tx *sql.Tx) error {
+		for _, name := range gone {
+			if err := state.LaneBranchGone(tx, l.lane, l.here.Project, name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// noteForeignBranch says, after a checkout in a lane, that the branch is not one of the lane's: looking
+// at it is fine, and a commit on it would be refused.
+func noteForeignBranch(args []string, stderr io.Writer) {
+	if len(args) != 3 || args[2] != "1" || os.Getenv("AW_REF_TOKEN") != "" {
+		return
+	}
+	head, err := os.ReadFile(filepath.Join(os.Getenv("GIT_DIR"), "HEAD"))
+	ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: ")
+	if err != nil || !ok || ref == headsPrefix+".invalid" { // the reftable backend's placeholder
+		return
+	}
+	l, err := readLaneRefs()
+	if err != nil || l == nil || l.here == nil || slices.Contains(l.own(), ref) {
+		return
+	}
+	name := strings.TrimPrefix(ref, headsPrefix)
+	if _, ok := l.git.Renamed(*l.here, name); ok {
+		return
+	}
+	fmt.Fprintf(stderr, "aw: note: %s is not a branch this lane made, so it can be read here but not committed to. To work from it: git switch -c <new-name>\n", name)
+}
+
+// refUpdate is one line of a transaction.
+type refUpdate struct{ old, new, ref string }
+
+func refUpdates(input []byte) ([]refUpdate, error) {
+	var out []refUpdate
 	for _, line := range strings.Split(strings.TrimSpace(string(input)), "\n") {
 		if line == "" {
 			continue
 		}
 		f := strings.Fields(line)
 		if len(f) != 3 {
-			return fmt.Errorf("the ref update %q cannot be read, so it is refused", line)
+			return nil, fmt.Errorf("the ref update %q cannot be read, so it is refused", line)
 		}
-		if !refAllowed(f[0], f[1], f[2], own, common) {
-			refused = append(refused, f[2])
-		}
+		out = append(out, refUpdate{f[0], f[1], f[2]})
 	}
-	if len(refused) > 0 {
-		return fail(refused)
-	}
-	return nil
+	return out, nil
 }
 
-func refusal(refs, own []string, common string) error {
-	hint := "work on the lane's own branch"
-	if len(own) > 0 {
-		branch := strings.TrimPrefix(own[0], "refs/heads/")
-		hint = "work on the lane's branch, " + branch
-		if common != "" && !refExists(common, own[0]) {
-			// Renamed, most likely: Git's rename never shows this hook the new name.
+func refNames(updates []refUpdate) []string {
+	var out []string
+	for _, u := range updates {
+		out = append(out, u.ref)
+	}
+	return out
+}
+
+// refusedLines are the updates of a transaction that the rule does not allow.
+func refusedLines(input []byte, own []string, common string) ([]refUpdate, error) {
+	updates, err := refUpdates(input)
+	return slices.DeleteFunc(updates, func(u refUpdate) bool { return refAllowed(u.old, u.new, u.ref, own, common) }), err
+}
+
+func (l *laneRefs) refusal(refs []string) error {
+	hint := "git switch -c <new-name> starts a branch of the lane's own from here"
+	if l.here != nil && l.here.Branch != "" {
+		branch := l.here.Branch
+		// Refusing the second half of git branch -M, replacing someone else's branch, makes Git stop with
+		// the first half done: the lane's branch is gone, and only the log it set aside says where it was.
+		if at := l.git.Renaming(); at != "" {
+			for _, r := range l.here.Owned() {
+				if !l.git.Exists(headsPrefix + r.Branch) {
+					return problem.Errorf("a lane may change only its own branches, so replacing %s is refused, and Git stopped halfway through the rename", strings.Join(refs, ", ")).
+						WithFix(fmt.Sprintf("git branch %s %s brings the lane's branch back as it was; then rename it to a name that is free", r.Branch, at))
+				}
+			}
+		}
+		if base := branches.BaseName(*l.here); slices.Contains(refs, headsPrefix+base) && !l.git.Exists(headsPrefix+base) {
+			hint = fmt.Sprintf("%s is the branch lanes are merged into, so choose another name; to look at it, git switch --detach %s", base, strings.TrimPrefix(l.here.BaseRef, "refs/remotes/"))
+		} else if len(l.here.Owned()) == 1 && !l.git.Exists(headsPrefix+branch) {
+			// Renamed, most likely, with no reflog to tell by.
 			return fmt.Errorf("a lane may change only its own branches, so this ref update is refused: %s. The lane's branch, %s, does not exist (renamed?) → git branch %s HEAD && git switch %s; to publish under another name, run bin/aw push --as <name>",
 				strings.Join(refs, ", "), branch, branch, branch)
 		}
 	}
 	if slices.Contains(refs, "refs/stash") {
 		hint = "the stash is shared by every worktree, so commit to the lane's branch instead"
+	} else if !slices.ContainsFunc(refs, func(r string) bool { return strings.HasPrefix(r, headsPrefix) }) {
+		hint = "leave them to the human: they are shared with the owner checkout and every lane"
 	}
 	return fmt.Errorf("a lane may change only its own branches, so this ref update is refused: %s → %s", strings.Join(refs, ", "), hint)
+}
+
+// hookGit runs Git where the hook runs, for a repository whose refs aw cannot read itself.
+func hookGit(args ...string) (string, error) {
+	path := ""
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if info, err := os.Stat(filepath.Join(dir, "git")); err == nil && filepath.IsAbs(dir) && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			path = filepath.Join(dir, "git")
+			break
+		}
+	}
+	if path == "" {
+		return "", errors.New("git is not on PATH")
+	}
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		return "", err
+	}
+	defer null.Close()
+	r, w, err := os.Pipe()
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	proc, err := os.StartProcess(path, append([]string{"git"}, args...), &os.ProcAttr{Files: []*os.File{null, w, null}, Env: os.Environ()})
+	w.Close()
+	if err != nil {
+		return "", err
+	}
+	out, readErr := io.ReadAll(r)
+	st, err := proc.Wait()
+	if err != nil {
+		return "", err
+	}
+	if !st.Success() {
+		return "", fmt.Errorf("git %s: %s", args[0], st)
+	}
+	return string(out), readErr
 }
 
 // refAllowed is the rule for a ref update made from a lane (S3 and docs/dev/spikes.md).
@@ -187,12 +420,12 @@ func refAllowed(old, new, ref string, own []string, common string) bool {
 // copy (value → zero). Neither changes what the ref resolves to. A real deletion of a packed ref
 // has no loose copy, and -f to a new value does not match the current one.
 func unchangedByPacking(old, new, ref, common string) bool {
-	loose := looseRef(common, ref)
+	loose := branches.Loose(common, ref)
 	switch {
 	case isZero(old) && !isZero(new):
-		return new == loose || (loose == "" && new == packedRef(common, ref))
+		return new == loose || (loose == "" && new == branches.Packed(common, ref))
 	case !isZero(old) && isZero(new):
-		return loose == old && packedRef(common, ref) == old
+		return loose == old && branches.Packed(common, ref) == old
 	}
 	return false
 }
@@ -200,37 +433,6 @@ func unchangedByPacking(old, new, ref, common string) bool {
 var zeroOID = regexp.MustCompile(`^0+$`)
 
 func isZero(oid string) bool { return zeroOID.MatchString(oid) }
-
-// refExists reports whether a branch exists, loose or packed. A repository on the reftable backend
-// keeps neither file, so there it is assumed to exist.
-func refExists(common, ref string) bool {
-	if _, err := os.Stat(filepath.Join(common, "reftable")); err == nil {
-		return true
-	}
-	return looseRef(common, ref) != "" || packedRef(common, ref) != ""
-}
-
-func looseRef(common, ref string) string {
-	data, err := os.ReadFile(filepath.Join(common, filepath.FromSlash(ref)))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(data))
-}
-
-func packedRef(common, ref string) string {
-	data, err := os.ReadFile(filepath.Join(common, "packed-refs"))
-	if err != nil {
-		return ""
-	}
-	suffix := []byte(" " + ref)
-	for _, line := range bytes.Split(data, []byte("\n")) {
-		if bytes.HasSuffix(line, suffix) && !bytes.HasPrefix(line, []byte("#")) && !bytes.HasPrefix(line, []byte("^")) {
-			return string(line[:len(line)-len(suffix)])
-		}
-	}
-	return ""
-}
 
 // validRefToken checks a token aw recorded in state for its own ref updates (S3).
 func validRefToken(s *state.Store, token string) bool {

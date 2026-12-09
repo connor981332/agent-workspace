@@ -2,6 +2,7 @@
 # refuses, force pushes and deleting branches included (the guard tier). A new workspace lets lanes
 # publish their own work, while a pre-approved merge can only be the lane's own.
 # req: R60 R72
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: dogfooding RideTracker: agents kept being refused work the human had asked for
 # milestone: M12
 
@@ -15,7 +16,7 @@ exec aw attach 'add feature flag'
 cd .worktrees/01
 exec awtest-hook bash 'git reset --hard'
 stdout '"permissionDecision":"ask"'
-exec awtest-hook bash 'aw discard other --yes'
+exec awtest-hook bash 'aw upgrade'
 stdout '"permissionDecision":"ask"'
 stdout 'only the human does'
 

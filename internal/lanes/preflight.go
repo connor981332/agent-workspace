@@ -90,26 +90,64 @@ func canonical(p string) string {
 	return filepath.Clean(p)
 }
 
-// FindOrphans lists the leftovers, given every repository the state records. It only reads.
-func (m *Manager) FindOrphans(ctx context.Context, recorded []state.LaneRepo) []Orphan {
-	branches, paths := map[string]bool{}, map[string]bool{}
-	for _, r := range recorded {
-		branches[repoKey(r)+"\x00"+r.Branch] = true
-		paths[canonical(r.Path)] = true
-	}
-	type repo struct{ key, label, dir string }
-	var repos []repo
+type ownerRepo struct{ key, label, dir string }
+
+// ownerRepos are the owner's checkouts of the repositories lanes have worktrees of.
+func (m *Manager) ownerRepos() []ownerRepo {
+	var repos []ownerRepo
 	if workspace.IsGitRepo(m.WS.Owner) {
-		repos = append(repos, repo{".", "the workspace repository", m.WS.Owner})
+		repos = append(repos, ownerRepo{".", "the workspace repository", m.WS.Owner})
 	}
 	for _, name := range sortedKeys(m.Cfg.Projects) {
 		p := m.Cfg.Projects[name]
 		if dir := filepath.Join(m.WS.Owner, p.Directory); p.Directory != "." && p.Lanes != "shared" && workspace.IsGitRepo(dir) {
-			repos = append(repos, repo{name, "project " + name, dir})
+			repos = append(repos, ownerRepo{name, "project " + name, dir})
 		}
 	}
+	return repos
+}
+
+// OwnWorktrees lists the worktrees someone made with Git, not aw, given every repository the state
+// records. aw leaves them alone: no lane has them, and nothing cleans them up.
+func (m *Manager) OwnWorktrees(ctx context.Context, recorded []state.LaneRepo) []string {
+	ours := map[string]bool{}
+	for _, r := range recorded {
+		ours[canonical(r.Path)] = true
+	}
+	var out []string
+	for _, r := range m.ownerRepos() {
+		trees, err := worktreeGit(ctx, run.In(r.dir), "", "worktree", "list", "--porcelain")
+		if err != nil {
+			continue
+		}
+		lanes, main := canonical(filepath.Join(r.dir, ".worktrees")), true
+		for _, line := range strings.Split(trees, "\n") {
+			p, ok := strings.CutPrefix(line, "worktree ")
+			if !ok {
+				continue
+			}
+			// Git lists the main worktree first. A numbered directory is a lane's, or its leftover.
+			numbered := filepath.Dir(canonical(p)) == lanes && strings.Trim(filepath.Base(p), "0123456789") == ""
+			if !main && !ours[canonical(p)] && !numbered && canonical(p) != canonical(r.dir) {
+				out = append(out, p)
+			}
+			main = false
+		}
+	}
+	return out
+}
+
+// FindOrphans lists the leftovers, given every repository the state records. It only reads.
+func (m *Manager) FindOrphans(ctx context.Context, recorded []state.LaneRepo) []Orphan {
+	branches, paths := map[string]bool{}, map[string]bool{}
+	for _, r := range recorded {
+		for _, b := range m.followRenames(ctx, r).Owned() {
+			branches[repoKey(r)+"\x00"+b.Branch] = true
+		}
+		paths[canonical(r.Path)] = true
+	}
 	var out []Orphan
-	for _, r := range repos {
+	for _, r := range m.ownerRepos() {
 		g := run.In(r.dir)
 		listed, err := g.Run(ctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
 		if err != nil {
@@ -117,7 +155,7 @@ func (m *Manager) FindOrphans(ctx context.Context, recorded []state.LaneRepo) []
 		}
 		seen := map[string]int{}
 		for _, b := range strings.Fields(listed) {
-			single := r.key == "." && slices.ContainsFunc(recorded, func(x state.LaneRepo) bool { return x.Branch == b })
+			single := r.key == "." && slices.ContainsFunc(recorded, func(x state.LaneRepo) bool { _, owned := x.On(b); return owned })
 			if strings.HasPrefix(b, m.Cfg.Lanes.BranchPrefix) && !branches[r.key+"\x00"+b] && !single {
 				seen[b] = len(out)
 				out = append(out, Orphan{Repo: r.dir, Label: r.label, Branch: b})

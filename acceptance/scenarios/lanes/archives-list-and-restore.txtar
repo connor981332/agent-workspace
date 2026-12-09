@@ -1,7 +1,8 @@
 # aw archives lists what discard archived, newest first, with each repository's tip, so the safety
 # net can be found without knowing ref names. --restore makes a branch from an archive in every
-# repository it holds, which a new lane can start from; it is the human's, as is retrying a sweep.
+# repository it holds, which a new lane can start from. An agent may, and is told what it does; retrying a sweep is the human's.
 # req: R27 R34 R60
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: dogfood of 0.3.0 (plans/dogfood-0.3.md 2.3, 2.4)
 # milestone: M12
 
@@ -22,12 +23,11 @@ json stdout .archives[0].name feature-flag
 json stdout .archives[0].repos[2].repo web
 
 exec awtest-hook bash 'bin/aw archives --restore feature-flag'
-stdout '"permissionDecision":"ask".*only the human does'
+stdout 'removes nothing; tell the human where it went'
+! stdout permissionDecision
 exec awtest-hook bash 'bin/aw archives'
 ! stdout .
 env CLAUDE_CODE_SESSION_ID=agent-1
-! exec aw archives --restore feature-flag
-stderr 'only for the human'
 ! exec aw sweep --retry 1
 stderr 'only for the human'
 env CLAUDE_CODE_SESSION_ID=

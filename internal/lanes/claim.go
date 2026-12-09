@@ -943,7 +943,7 @@ func (m *Manager) branchTaken(p repoPlan) error {
 	lanes, _ := state.Lanes(m.Store.DB())
 	for _, l := range lanes {
 		repos, _ := state.LaneRepos(m.Store.DB(), l.Number)
-		if slices.ContainsFunc(repos, func(r state.LaneRepo) bool { return r.Branch == p.branch && r.Project == p.project }) {
+		if slices.ContainsFunc(repos, func(r state.LaneRepo) bool { _, owned := r.On(p.branch); return owned && r.Project == p.project }) {
 			return fmt.Errorf("no lane was created: %s already has a branch %s, used by lane %s → finish or discard lane %s, or use another purpose", label(p), p.branch, l.Name, l.Name)
 		}
 	}

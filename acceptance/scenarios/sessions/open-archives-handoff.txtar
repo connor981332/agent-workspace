@@ -1,6 +1,7 @@
 # aw open starts a new session on existing work with the latest handoff as its first prompt. The
 # lane goes back to work, the handoff stops describing it, and it stays on record.
 # req: R77 R78
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: C1 test_local_handoff_reader_versions_and_resume_archive
 # milestone: M3
 
@@ -35,10 +36,11 @@ exec aw open feature-flag --harness opencode
 exec cat $STUB_LOG
 stdout '^opencode \[--prompt\]'
 
-# Only the human, and not on a lane someone is working in.
+# An agent's shell is no place for another agent, so there it needs a multiplexer; and never on a lane
+# someone is working in.
 env AW_SESSION=claude:s-2
 ! exec aw open feature-flag
-stderr 'only for the human'
+stderr 'no terminal multiplexer is set; nothing was started'
 env AW_SESSION=
 env STUB_HARNESS_SLEEP=20
 exec sh -c 'aw open feature-flag > /dev/null 2>&1 & echo started'

@@ -500,20 +500,17 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 			return allow()
 		}
 	}
+	if d, ok := foremanRule(s, sub, c); ok {
+		return d
+	}
+	if sub == "discard" && hasArg(c.Args[1:], "--force") {
+		return forcedDiscard(where)
+	}
 	if why, ok := ownerOnly[sub]; ok {
 		return ask("owner-only", problem.Errorf("aw %s %s, which only the human does%s", sub, why, where).WithFix("approve it if you asked for this"+s.grantOffer(sub, rest)).Protecting("the human's decisions about lanes and branches"))
 	}
-	if sub == "archives" && hasArg(rest, "--files") && hasArg(rest, "--restore") {
-		return ask("owner-only", problem.Errorf("aw archives --files --restore writes archived ignored files back into a lane or a directory, which only the human does%s", where).WithFix("approve it if you asked for this"+s.housekeepingOffer()).Protecting("the human's decisions about lanes and their files"))
-	}
 	if sub == "sweep" && hasArg(rest, "--clean-ignored") && hasArg(rest, "--apply") {
 		return ask("owner-only", problem.Errorf("aw sweep --clean-ignored --apply archives and removes ignored files from a lane, which only the human does%s", where).WithFix("approve it if you asked for this"+s.housekeepingOffer()).Protecting("the human's decisions about lanes and their files"))
-	}
-	if sub == "archives" && hasArg(rest, "--restore") {
-		return ask("owner-only", problem.Errorf("aw archives --restore makes branches in the owner's repositories, which only the human does%s", where).WithFix("approve it if you asked for this; aw archives, without --restore, lists them").Protecting("the human's decisions about lanes and branches"))
-	}
-	if sub == "sweep" && hasArg(rest, "--refresh") && !hasArg(rest, "--apply") && !hasArg(rest, "--retry") {
-		return ask("owner-only", problem.Errorf("aw sweep --refresh fetches the lanes' bases and asks the forge, which only the human starts%s", where).WithFix("approve it if you asked for this; aw sweep, without it, reports offline from what was last recorded"+s.grantOffer(sub, rest)).Protecting("the human's decisions about network access and lanes"))
 	}
 	if sub == "sweep" && (hasArg(rest, "--apply") || hasArg(rest, "--retry")) {
 		// A maintenance delegation was allowed above; --pushed removes unmerged work, which none covers.
@@ -742,10 +739,11 @@ func gitRule(s Scope, c shell.Command) Decision {
 		if hasArg(args, "--force", "--discard-changes") || hasShortFlag(args, 'f') {
 			return destructive("discards uncommitted work")
 		}
-		// The ref hook refuses this too, but only after Git has moved the files, which leaves the
-		// worktree full of staged changes. Refusing here leaves it untouched.
-		if s.Role == Lane && hasArg(args, "-c", "-C", "--create", "--force-create", "--orphan", "-b", "-B") && !s.recreatesLaneBranch(args) {
-			return deny("git", problem.Errorf("git %s here would make a new branch, and a lane works only on its own branch", sub).WithFix("commit on this one, or run bin/aw attach from a new session for separate work; to publish under another name, run bin/aw push --as <name>").Protecting("the lane's branch, which aw tracks its work by"))
+		// Over a branch that is not the lane's, the ref hook refuses this too, but only after Git has
+		// moved the files, which leaves the worktree full of staged changes.
+		if s.Role == Lane && hasArg(args, "-C", "--force-create", "-B") && !s.forcesOwnBranch(args) {
+			create := map[string]string{"switch": "-c", "checkout": "-b"}[sub]
+			return deny("git", problem.Errorf("git %s here could replace a branch this lane did not make", sub).WithFix(fmt.Sprintf("git %s %s <new-name> makes a new one, which becomes the lane's", sub, create)).Protecting("the owner's and other lanes' branches"))
 		}
 	case "stash":
 		if st, _ := subcommand(args); st == "drop" || st == "clear" {
@@ -762,7 +760,8 @@ func gitRule(s Scope, c shell.Command) Decision {
 	case "filter-branch", "filter-repo", "replace":
 		return destructive("rewrites history")
 	case "worktree":
-		if st, _ := subcommand(args); st != "list" {
+		// In the owner checkout, worktrees are the human's own affair; aw leaves those it did not make alone.
+		if st, _ := subcommand(args); st != "list" && s.Role == Lane {
 			return deny("git", problem.Errorf("git worktree %s changes the workspace's worktrees, which aw manages", st).WithFix("use aw attach for a lane").Protecting("the worktrees aw manages"))
 		}
 	case "config":
@@ -781,37 +780,29 @@ func gitRule(s Scope, c shell.Command) Decision {
 	return allow()
 }
 
-// laneBranchChange refuses, in a lane, renaming or copying a branch and making a new one. The lane's
-// branch is how aw knows the lane's work, and Git's ref hook never sees the new name of a rename, so
-// a renamed lane branch would leave the lane unable to commit. This is aw's own, so it holds whatever
-// safeguards are on. The lane's own branch may be made again, to recover.
+// laneBranchChange redirects, in a lane, the two forms of git branch that aw cannot let through. A lane
+// owns every branch it makes, but Git's ref hook never sees a copy being made, so aw would not know it is
+// the lane's. And the ref hook refuses a rename over someone else's branch only once Git has removed the
+// old name, which leaves the lane without its branch.
 func (s Scope) laneBranchChange(args []shell.Word) Decision {
 	if s.Role != Lane {
 		return allow()
 	}
-	own := "aw/<lane>"
-	if len(s.LaneBranches) > 0 {
-		own = s.LaneBranches[0]
+	if hasArg(args, "--copy") || hasShortFlag(args, 'c') || hasShortFlag(args, 'C') {
+		return deny("git", problem.New("git branch --copy makes a branch that aw cannot tell is this lane's", "run git branch <new-name> <branch> instead, which makes the same branch").Protecting("the lane's branches, which aw tracks its work by"))
 	}
-	publish := fmt.Sprintf("to publish it under another name, run bin/aw push --as <name>, which pushes %s to that name", own)
-	if hasArg(args, "--move", "--copy") || hasShortFlag(args, 'm') || hasShortFlag(args, 'M') || hasShortFlag(args, 'c') || hasShortFlag(args, 'C') {
-		return deny("git", problem.Errorf("git branch would rename or copy a branch, and a lane keeps its branch, %s, which aw tracks its work by", own).WithFix(publish).Protecting("the lane's branch, which aw tracks its work by"))
-	}
-	listing := hasArg(args, "--list", "--delete", "--set-upstream-to", "--unset-upstream", "--edit-description", "--contains", "--no-contains",
-		"--merged", "--no-merged", "--points-at", "--show-current", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose") ||
-		hasShortFlag(args, 'l') || hasShortFlag(args, 'd') || hasShortFlag(args, 'D') || hasShortFlag(args, 'u')
+	forced := hasShortFlag(args, 'M') || ((hasArg(args, "--move") || hasShortFlag(args, 'm')) && (hasArg(args, "--force") || hasShortFlag(args, 'f')))
 	names := nonOptions(args)
-	if listing || len(names) == 0 || slices.Contains(s.LaneBranches, names[0]) {
-		return allow()
+	if forced && (len(names) == 0 || !args[len(args)-1].Known || !slices.Contains(s.LaneBranches, names[len(names)-1])) {
+		return deny("git", problem.New("git branch here could replace a branch this lane did not make", "git branch -m <new-name> renames it to a name that is free").Protecting("the owner's and other lanes' branches"))
 	}
-	return deny("git", problem.Errorf("git branch %s would make a new branch, and a lane works only on its own branch, %s", names[0], own).WithFix(fmt.Sprintf("commit on that one; %s", publish)).Protecting("the lane's branch, which aw tracks its work by"))
+	return allow()
 }
 
-// recreatesLaneBranch reports whether git switch -c or checkout -b names the lane's own branch,
-// which recovers a lane whose branch went missing.
-func (s Scope) recreatesLaneBranch(args []shell.Word) bool {
+// forcesOwnBranch reports whether git switch -C or checkout -B names a branch of the lane's own.
+func (s Scope) forcesOwnBranch(args []shell.Word) bool {
 	for i, a := range args {
-		if (a.Text == "-c" || a.Text == "-C" || a.Text == "--create" || a.Text == "-b" || a.Text == "-B") && i+1 < len(args) {
+		if (a.Text == "-C" || a.Text == "--force-create" || a.Text == "-B") && i+1 < len(args) {
 			return args[i+1].Known && slices.Contains(s.LaneBranches, args[i+1].Text)
 		}
 	}

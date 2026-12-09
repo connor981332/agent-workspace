@@ -105,8 +105,7 @@ func (m *Manager) checkCleanupRepos(ctx context.Context, repos []state.LaneRepo)
 		if err != nil || locked {
 			return problem.New("a repository is locked or its lock cannot be read", "aw doctor identifies the lock; inspect it before retrying")
 		}
-		branch, err := run.In(r.Path).Line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
-		if err != nil || branch != r.Branch || r.Branch == "" {
+		if _, err := currentBranch(ctx, m.followRenames(ctx, r)); err != nil || r.Branch == "" {
 			return problem.New("a worktree is not on its recorded lane branch", "aw doctor checks the repository")
 		}
 		status, err := run.In(r.Path).Run(ctx, "status", "--porcelain=v1", "-uall")

@@ -1,0 +1,94 @@
+# An agent in the owner checkout starts lanes for other agents, with a brief, and follows them. The new
+# session gets a background tab and an identity of its own: the agent's process is never replaced, and
+# without a multiplexer nothing is started.
+# req: R77
+# source: docs/spec/trust.md, "Coordinating agents"; plans/agent-trust.md, phase 4
+# milestone: M3
+
+workspace shop --init
+stubs tmux claude
+env TMUX=
+env HC_TERMINAL_ID=
+env CLAUDE_CODE_SESSION_ID=boss
+env CLAUDECODE=1
+env CLAUDE_CODE_MESSAGING_TOKEN=boss-only
+
+! exec aw new 'fix checkout tax' --prompt 'Round half up.'
+stderr 'no terminal multiplexer is set; nothing was started'
+stderr 'multiplexer = "tmux"'
+exec aw lanes
+stdout 'No lanes'
+
+exec sh $WORK/use.sh tmux
+! exec aw new 'fix checkout tax' --here
+stderr 'nothing was started'
+exec aw new 'fix checkout tax' --prompt 'Round half up.' --json
+json stdout .name checkout-tax
+json stdout .harness claude
+exec cat $STUB_LOG
+stdout '^tmux \[new-session\] \[-d\] '
+stdout '^claude \[Round half up\.\]$'
+stdout '^claude AW_SESSION=claude:new-[0-9a-f]{16}$'
+stdout ' -u CLAUDE_CODE_SESSION_ID -u CLAUDECODE '
+stdout ' -u CLAUDE_CODE_MESSAGING_TOKEN '
+
+# Inside tmux the new window does not take the human's focus. A brief may start with a dash.
+env TMUX=/tmp/tmux-1000/default,1,0
+stdin $WORK/brief.txt
+exec aw new 'add webhook retries' --prompt -
+exec cat $STUB_LOG
+stdout '^tmux \[new-window\] \[-d\] \[-n\] \[webhook-retries\] '
+stdout '^claude \[ - retry three times'
+
+# A long brief goes in a file that the session is pointed to.
+exec sh -c 'head -c 20000 /dev/zero | tr "\0" x | aw new "long brief" --prompt -'
+exec cat $STUB_LOG
+stdout '^claude \[Your instructions are in .*/brief\.md\. Read all of that file first'
+
+# What a foreman follows: who waits on the human, and who finished.
+exec aw --json
+json stdout .lanes[0].finished false
+! stdout waiting_on_human
+# A tab whose harness never started, such as one asking to trust the folder, needs the human.
+exec awtest-sqlite .git/aw/state.db 'UPDATE sessions SET started = ''2026-01-01T00:00:00Z'' WHERE lane = 1'
+exec aw --json
+json stdout .lanes[0].section 'needs you'
+stdout '"waiting_on_human": "its claude session has not started'
+env CLAUDE_CODE_SESSION_ID=
+env CLAUDECODE=
+session worker claude
+exec aw attach 'done soon'
+cd .worktrees/04
+exec aw finish --summary 'Done.'
+cd $OWNER
+end-session worker
+exec aw recap done-soon --json
+json stdout .lanes[0].finished true
+
+# Picking finished work up again, with what the review asked for.
+env CLAUDE_CODE_SESSION_ID=boss
+# A tab that fails to open keeps the handoff for the next try.
+exec sh -c 'cp $XDG_CONFIG_HOME/agent-workspace/shop.toml $WORK/tmux.toml; printf "[user]\nmultiplexer = { command = \"false {name} {cmd}\" }\n" > $XDG_CONFIG_HOME/agent-workspace/shop.toml'
+! exec aw open done-soon
+stderr 'no session was started in it'
+exec sh -c 'cp $WORK/tmux.toml $XDG_CONFIG_HOME/agent-workspace/shop.toml'
+exec aw open done-soon --prompt 'Rename the flag.'
+stderr 'opened claude in a new tmux window, done-soon'
+exec cat $STUB_LOG
+stdout 'Done\.'
+stdout 'Rename the flag\.'
+
+# A multiplexer that fails leaves a lane that nothing holds, and the way on.
+env CLAUDE_CODE_SESSION_ID=boss
+exec sh -c 'printf "[user]\nmultiplexer = { command = \"false {name} {cmd}\" }\n" > $XDG_CONFIG_HOME/agent-workspace/shop.toml'
+! exec aw new 'broken tab' --prompt x
+stderr 'no session was started in it'
+stderr 'then aw open broken-tab'
+exec aw recap broken-tab --json
+json stdout .lanes[0].state recyclable
+
+-- brief.txt --
+- retry three times
+-- use.sh --
+mkdir -p "$XDG_CONFIG_HOME/agent-workspace"
+printf '[user]\nmultiplexer = "%s"\n' "$1" > "$XDG_CONFIG_HOME/agent-workspace/shop.toml"

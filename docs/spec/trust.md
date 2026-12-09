@@ -128,18 +128,21 @@ the same commands are a warning there, so it asks the human in the conversation,
 it judges that right. Taking another live session's work away stays with the human.
 (Decided by the spec owner, 2026-12-08.)
 
+- **Starting a session.** `aw new "<purpose>" --prompt "<instructions>"`, or `aw open <lane> --prompt` on
+  existing work. From an agent's shell it opens in the background of the multiplexer, and with none it
+  refuses and names the setting: a session nobody can see or answer is no use to the human.
+- **Following it.** `aw --json` and `aw recap --json` say for each lane what it waits on the human for
+  (`waiting_on_human`) and whether it was handed off with nothing changed since (`finished`).
+- **Winding it down.** `aw park`, `aw sweep --apply` for what is proven merged, and `aw discard` for a lane
+  no running session holds, which archives its branches. Discarding a held lane is a question, for a pair
+  session too.
+
 ## Where the other documents still describe the earlier behavior
 
 Until `plans/agent-trust.md` is carried out, these still describe the earlier behavior, and they
 change with the work that changes it:
 
-- [owner-checkout.md](owner-checkout.md): the first paragraph (owner-only commands refused to any agent
-  session).
 - [requirements.md](requirements.md): R11 (`bin/aw setup`
-  run by a person), R21 and R25 (a lane's one branch).
-- [lifecycle.md](lifecycle.md) and [owner-checkout.md](owner-checkout.md), "What a lane may
-  change": a lane's single branch.
+  run by a person).
 - [onboarding.md](onboarding.md) and [ux.md](ux.md): `aw onboard` starting its own agent, and the
-  command table's "Who" column.
-- `docs/safety.md`'s tier table, and `docs/getting-started.md` ("Several commands only work from your
-  own terminal").
+  command table's "Who" column for setup and onboarding.

@@ -26,7 +26,7 @@ var leaves = []string{
 var (
 	hotPath = []string{
 		"internal/harness", "internal/policy", "internal/shell", "internal/config", "internal/state",
-		"internal/sessions", "internal/workspace", "internal/gitx/gitenv", "internal/problem",
+		"internal/sessions", "internal/workspace", "internal/gitx/gitenv", "internal/gitx/branches", "internal/problem",
 	}
 	hotPathExcluded = []string{"internal/harness/launch"}
 )

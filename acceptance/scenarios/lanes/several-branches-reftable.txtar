@@ -1,0 +1,32 @@
+# The same on Git's reftable backend, where there is no file per ref and a rename shows the ref hook
+# nothing at all. A Git too old to have it runs this on the files backend.
+# req: R59
+# source: plans/agent-trust.md, decision 1
+# milestone: M12
+
+workspace shop --eager --init --repos web,api
+exec aw setup
+exec git -C web branch keep
+owner-may-change
+exec sh -c 'git -C web refs migrate --ref-format=reftable || echo files'
+exec aw attach 'one'
+cd web/.worktrees/01
+exec sh -c 'echo 1 > one.txt && git add one.txt && git commit -q -m one'
+exec git switch -q -c second
+exec sh -c 'echo 2 > two.txt && git add two.txt && git commit -q -m two'
+exec git branch -m renamed
+exec git commit -q --allow-empty -m 'after the rename'
+exec git branch -m aw/one first
+exec aw recap --json
+json stdout .lanes[0].repos[2].branch renamed
+json stdout .lanes[0].repos[2].other_branches[0].branch first
+! exec git branch -f keep HEAD
+stderr 'refs/heads/keep'
+! exec git branch -D keep
+exec git branch -D first
+exec git -C $OWNER/web branch first
+! exec git branch -f first HEAD
+cd $OWNER
+exec aw discard one --yes
+stdout 'web \(renamed\)'
+exec git -C web rev-parse --verify refs/heads/first

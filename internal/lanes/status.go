@@ -16,6 +16,8 @@ import (
 	"github.com/connor981332/agent-workspace/internal/evidence"
 	"github.com/connor981332/agent-workspace/internal/forge"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
+	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
@@ -59,6 +61,11 @@ type LaneStatus struct {
 	// RootFiles are the files only the lane's root has, in a workspace kept as plain files.
 	RootFiles []string `json:"root_files,omitempty"`
 
+	// For a session that coordinates others: what the lane waits on the human for, and whether its
+	// work was finished with a handoff that still describes it, with nobody working in it since.
+	WaitingOnHuman string `json:"waiting_on_human,omitempty"`
+	Finished       bool   `json:"finished"`
+
 	held, unfinished bool // a session holds it; a session that held it ended without releasing it
 	waiting          string
 	// Problem names what needs the human when other lanes may need them for the same thing: an
@@ -85,12 +92,24 @@ type RepoStatus struct {
 	Dirty   int           `json:"dirty"`
 	Ahead   int           `json:"ahead"`  // of the base
 	Push    string        `json:"push"`   // pushed, N ahead of <upstream>, not pushed, unknown
-	Proven  bool          `json:"proven"` // proven merged; false is not proven, or not tried (see Status)
+	Proven  bool          `json:"proven"` // every branch proven merged; false is not proven, or not tried (see Status)
 	Error   string        `json:"error,omitempty"`
 	Remote  *forge.Change `json:"remote,omitempty"`
 	// Published is the remote branch aw push --as pushed it under, if not the lane's own name.
 	Published string `json:"published,omitempty"`
-	upstream  string
+	// Others are the lane's other branches here. Head, Ahead and Push above are the checked-out one's.
+	Others   []BranchStatus `json:"other_branches,omitempty"`
+	upstream string
+}
+
+// BranchStatus is a branch of a lane's that is not checked out.
+type BranchStatus struct {
+	Branch    string        `json:"branch"`
+	Head      string        `json:"head"`
+	Ahead     int           `json:"ahead"`
+	Push      string        `json:"push"`
+	Published string        `json:"published,omitempty"`
+	Remote    *forge.Change `json:"remote,omitempty"`
 }
 
 // HandoffStatus is a lane's latest handoff.
@@ -106,6 +125,17 @@ type HandoffStatus struct {
 type StatusOptions struct {
 	Only   int  // one lane's number, or 0 for all
 	Remote bool // also ask the forge (aw recap --remote)
+}
+
+// startGrace is how long a session opened in a multiplexer may take to make its first hook call.
+const startGrace = time.Minute
+
+// notStarted reports a session aw opened in a multiplexer whose harness has made no hook call since: it
+// is asking something first, or has ended. OpenCode's plugin never ties itself to the session aw opened.
+func notStarted(s state.Session, now time.Time) bool {
+	d, ok := descriptor.Get(s.Harness)
+	started, err := time.Parse(time.RFC3339Nano, s.Started)
+	return ok && d.Plugin == "" && s.PID == 0 && len(s.Joined) == 0 && sessions.MadeUp(s.HarnessSession) && err == nil && now.Sub(started) > startGrace
 }
 
 // Status computes every lane's status, reading only: Git is asked for each repository in
@@ -140,6 +170,9 @@ func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, e
 				ls.held = true
 				if s.Waiting != "" {
 					ls.waiting = s.Waiting
+				} else if notStarted(s, time.Now()) {
+					ls.waiting = problem.Errorf("its %s session has not started", ui.Clean(s.Harness)).
+						WithFix(fmt.Sprintf("look at its tab, which may be asking to trust the folder; if it is closed, aw detach --session %s:%s", ui.Clean(s.Harness), s.HarnessSession)).Text()
 				}
 			case s.Released != "":
 				st = "released"
@@ -162,7 +195,7 @@ func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, e
 		if ls.State == state.LanePool || ls.State == state.LaneClaiming {
 			continue
 		}
-		repos, err := state.LaneRepos(m.Store.DB(), ls.Number)
+		repos, err := m.laneRepos(ctx, m.Store.DB(), ls.Number)
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +215,11 @@ func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, e
 		rs := m.repoStatus(ctx, j.r)
 		if o.Remote && rs.Error == "" {
 			mu.Lock()
-			rs.Remote = m.remoteStatus(ctx, j.r, rs.Head, clients, deadline)
+			rs.Remote = m.remoteStatus(ctx, onBranch(j.r, rs.Branch), rs.Head, clients, deadline)
+			for i := range rs.Others {
+				o := &rs.Others[i]
+				o.Remote = m.remoteStatus(ctx, onBranch(j.r, o.Branch), o.Head, clients, deadline)
+			}
 			mu.Unlock()
 		}
 		j.ls.Repos[j.i] = rs
@@ -220,7 +257,11 @@ func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, e
 	parallel(laneJobs, func(c laneJob) {
 		for _, j := range c.jobs {
 			ev := evidence.Check(ctx, j.r.Path, j.r.BaseRef, m.evidenceOptions(j.r))
-			if j.ls.Repos[j.i].Proven = ev.Clean && ev.Proof != ""; !j.ls.Repos[j.i].Proven {
+			proven := ev.Clean && ev.Proof != ""
+			for _, o := range j.ls.Repos[j.i].Others {
+				proven = proven && evidence.CheckRemoved(ctx, filepath.Join(m.WS.Owner, m.relOf(j.r)), j.r.Path, o.Branch, j.r.BaseRef).Proof != ""
+			}
+			if j.ls.Repos[j.i].Proven = proven; !proven {
 				return
 			}
 		}
@@ -252,17 +293,21 @@ func parallel[T any](items []T, f func(T)) {
 // repoStatus reads one worktree with one git status call: branch, head, upstream, ahead and dirty.
 func (m *Manager) repoStatus(ctx context.Context, r state.LaneRepo) RepoStatus {
 	rs := RepoStatus{Project: repoKey(r), Push: "unknown", Published: r.Published}
-	out, err := run.In(r.Path).Run(ctx, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "-unormal")
+	// Copies aw made when it built the lane, still as it wrote them, are not the lane's work. They are
+	// files, so a directory of them must be listed file by file.
+	var copies []string
+	untracked := "-unormal"
+	if r.Project == "" || m.relOf(r) == "." {
+		if copies = workspace.UnchangedMaterialized(r.Path); len(copies) > 0 {
+			untracked = "-uall"
+		}
+	}
+	out, err := run.In(r.Path).Run(ctx, "--no-optional-locks", "status", "--porcelain=v2", "--branch", untracked)
 	if err != nil {
 		rs.Error = "cannot be read"
 		return rs
 	}
 	ab := ""
-	// Copies aw made when it built the lane, still as it wrote them, are not the lane's work.
-	var copies []string
-	if r.Project == "" || m.relOf(r) == "." {
-		copies = workspace.UnchangedMaterialized(r.Path)
-	}
 	for _, line := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(line, "1 .M ") && slices.Contains(copies, statusPath(line)),
@@ -283,7 +328,13 @@ func (m *Manager) repoStatus(ctx context.Context, r state.LaneRepo) RepoStatus {
 		}
 	}
 	g := run.In(r.Path)
-	rs.Ahead = ownCommits(ctx, g, r)
+	rs.Published = onBranch(r, rs.Branch).Published
+	for _, b := range m.branchesOf(ctx, r) {
+		if b.Branch != rs.Branch {
+			rs.Others = append(rs.Others, branchStatus(ctx, g, b))
+		}
+	}
+	rs.Ahead = ownCommits(ctx, g, r, "HEAD")
 	switch {
 	case rs.upstream == "" && rs.Ahead == 0:
 		// Nothing of the lane's own: what it has is where it started or the base's, which are not
@@ -308,11 +359,29 @@ func (m *Manager) repoStatus(ctx context.Context, r state.LaneRepo) RepoStatus {
 	return rs
 }
 
-// ownCommits counts the lane's own commits: those on its head that are neither where it started nor
+// branchStatus reads one branch that is not checked out.
+func branchStatus(ctx context.Context, g run.Git, r state.LaneRepo) BranchStatus {
+	ref := "refs/heads/" + r.Branch
+	b := BranchStatus{Branch: r.Branch, Published: r.Published, Push: "unknown", Ahead: ownCommits(ctx, g, r, ref)}
+	b.Head, _ = g.Line(ctx, "rev-parse", "--verify", "--quiet", ref)
+	remote := "refs/remotes/origin/" + r.RemoteBranch()
+	if b.Ahead == 0 {
+		b.Push = "pushed" // nothing of the lane's own to push
+	} else if n, err := g.Line(ctx, "rev-list", "--count", ref, "--not", "--remotes"); err == nil && n == "0" {
+		b.Push = "pushed"
+	} else if !ok(g.OK(ctx, "rev-parse", "--verify", "--quiet", remote)) {
+		b.Push = "not pushed"
+	} else if n, err := g.Line(ctx, "rev-list", "--count", remote+".."+ref); err == nil {
+		b.Push = pushState(n, "origin/"+r.RemoteBranch())
+	}
+	return b
+}
+
+// ownCommits counts the lane's own commits at rev: those that are neither where it started nor
 // on the base branch. Commits the starting point already had, such as ones the owner had not pushed,
 // are not the lane's, and neither are the base's commits the lane merged in since.
 // One Git call in the usual case; a base ref that is gone, such as a pruned upstream, costs a retry.
-func ownCommits(ctx context.Context, g run.Git, r state.LaneRepo) int {
+func ownCommits(ctx context.Context, g run.Git, r state.LaneRepo, rev string) int {
 	var refs []string
 	for _, ref := range []string{r.BaseSHA, r.BaseRef} {
 		if ref != "" {
@@ -320,7 +389,7 @@ func ownCommits(ctx context.Context, g run.Git, r state.LaneRepo) int {
 		}
 	}
 	for len(refs) > 0 {
-		if out, err := g.Line(ctx, append([]string{"rev-list", "--count", "HEAD"}, refs...)...); err == nil {
+		if out, err := g.Line(ctx, append([]string{"rev-list", "--count", rev}, refs...)...); err == nil {
 			n, _ := strconv.Atoi(out)
 			return n
 		}
@@ -411,7 +480,12 @@ func (m *Manager) classify(ls *LaneStatus, l state.Lane) {
 			hs.Invalid = true
 		} else {
 			for _, r := range ls.Repos {
-				if (r.Head != "" && heads[r.Project] != r.Head) || r.Dirty > 0 {
+				now, others := map[string]string{}, map[string]string{}
+				for _, o := range r.Others {
+					others[o.Branch] = o.Head
+				}
+				handoffHeads(now, r.Project, r.Branch, r.Head, others)
+				if (r.Head != "" && headsMoved(heads, now, r.Project)) || r.Dirty > 0 {
 					hs.Stale = true
 				}
 			}
@@ -444,6 +518,11 @@ func (m *Manager) classify(ls *LaneStatus, l state.Lane) {
 			}
 		}
 	}
+	ls.WaitingOnHuman = waitingOn
+	if waitingOn == "" && ls.held {
+		ls.WaitingOnHuman = ls.waiting
+	}
+	ls.Finished = !ls.held && ls.Handoff != nil && !ls.Handoff.Stale && !ls.Handoff.Invalid
 	switch {
 	case ls.State == state.LanePool:
 		ls.Section, ls.Why = Pool, "warm"

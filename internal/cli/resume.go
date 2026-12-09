@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
+	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
@@ -23,6 +24,12 @@ import (
 // resumeGrace is how soon a harness must fail for aw to conclude it could not resume the session,
 // and open a new one instead. A later failure is the session's own, and is the human's to see.
 const resumeGrace = 5 * time.Second
+
+// launchPlace is where a session starts, as launchIn decided.
+type launchPlace struct {
+	mux                config.Multiplexer
+	useMux, background bool
+}
 
 // candidate is a session that can be reopened: the newest one of its lane, or a pair session.
 type candidate struct {
@@ -141,16 +148,16 @@ With --shell, it starts your own shell in the lane instead, with the lane's envi
 			if err != nil {
 				return err
 			}
-			if useMux {
-				if err := app.CheckMux(w.Cfg.User.Multiplexer); err != nil {
-					return err
-				}
+			mx, useMux, background, err := launchIn(w, useMux, false)
+			if err != nil {
+				return err
 			}
+			in := launchPlace{mx, useMux, background}
 			if all {
 				if !useMux || len(args) > 0 {
 					return &usageError{errors.New("--all opens several sessions, so it needs --mux and no name")}
 				}
-				return resumeAll(cmd, w, allOf)
+				return resumeAll(cmd, w, allOf, in)
 			}
 			var c candidate
 			if len(args) == 1 {
@@ -168,9 +175,9 @@ With --shell, it starts your own shell in the lane instead, with the lane's envi
 				if c.lane == nil || useMux || all {
 					return &usageError{errors.New("--shell opens one lane in this terminal: name a lane, without --mux")}
 				}
-				return open(cmd, w, *c.lane, app.ShellHarness)
+				return open(cmd, w, *c.lane, app.ShellHarness, "", in)
 			}
-			return resume(cmd, w, c, useMux)
+			return resume(cmd, w, c, in)
 		}),
 	}
 	cmd.Flags().BoolVar(&shell, "shell", false, "start your own shell in the lane, instead of resuming the harness")
@@ -180,7 +187,7 @@ With --shell, it starts your own shell in the lane instead, with the lane's envi
 }
 
 // resumeAll reopens every interrupted session in the background of the multiplexer.
-func resumeAll(cmd *cobra.Command, w *app.App, all []candidate) error {
+func resumeAll(cmd *cobra.Command, w *app.App, all []candidate, in launchPlace) error {
 	stderr := ui.NewOut(cmd.ErrOrStderr())
 	opened := 0
 	for _, c := range all {
@@ -192,7 +199,7 @@ func resumeAll(cmd *cobra.Command, w *app.App, all []candidate) error {
 			stderr.Printf("aw: %s cannot be resumed: %s never reported its session ID → aw open %s\n", ui.Clean(c.label), ui.Clean(c.session.Harness), ui.Clean(c.label))
 			continue
 		}
-		if err := resumeInMux(cmd, w, c, args, true); err != nil {
+		if err := resumeInMux(cmd, w, c, args, launchPlace{in.mux, true, true}); err != nil {
 			return err
 		}
 		opened++
@@ -205,15 +212,15 @@ func resumeAll(cmd *cobra.Command, w *app.App, all []candidate) error {
 
 // resumeInMux reopens a session in the multiplexer. Whether the harness managed it cannot be seen
 // from here, so there is no fallback to aw open.
-func resumeInMux(cmd *cobra.Command, w *app.App, c candidate, args []string, background bool) error {
+func resumeInMux(cmd *cobra.Command, w *app.App, c candidate, args []string, in launchPlace) error {
 	stderr := ui.NewOut(cmd.ErrOrStderr())
 	s := c.session
 	dir := w.WS.Owner
 	if c.lane != nil {
 		dir = w.Lanes().Root(c.lane.Number)
 	}
-	where, err := app.OpenInMux(cmd.Context(), w.Cfg.User.Multiplexer, c.label, dir,
-		sessions.Env(s.Harness, s.HarnessSession, 0), append([]string{s.Harness}, args...), background)
+	where, err := app.OpenInMux(cmd.Context(), in.mux, c.label, dir,
+		sessions.Env(s.Harness, s.HarnessSession, 0), append([]string{s.Harness}, args...), in.background)
 	if err != nil {
 		return err
 	}
@@ -230,7 +237,7 @@ func resumeInMux(cmd *cobra.Command, w *app.App, c candidate, args []string, bac
 	return nil
 }
 
-func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
+func resume(cmd *cobra.Command, w *app.App, c candidate, in launchPlace) error {
 	errOut := ui.NewOut(cmd.ErrOrStderr())
 	s := c.session
 	args, known := app.ResumeArgs(s.Harness, s.HarnessSession)
@@ -239,10 +246,10 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 			return fmt.Errorf("this pair session cannot be resumed, because %s never reported its session ID → aw pair starts a new one", ui.Clean(s.Harness))
 		}
 		errOut.Printf("aw: %s cannot resume this session, so this opens a new one on lane %s\n", ui.Clean(s.Harness), ui.Clean(c.lane.Name))
-		return open(cmd, w, *c.lane, s.Harness)
+		return open(cmd, w, *c.lane, s.Harness, "", in)
 	}
-	if useMux {
-		return resumeInMux(cmd, w, c, args, false)
+	if in.useMux {
+		return resumeInMux(cmd, w, c, args, in)
 	}
 	if !app.Installed(s.Harness) {
 		return fmt.Errorf("the harness %s is not installed (not on PATH) → install it, or aw open starts a session with the default harness", ui.Clean(s.Harness))
@@ -272,7 +279,7 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 		if err := w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.InterruptSession(tx, s.ID) }); err != nil {
 			return err
 		}
-		return open(cmd, w, *c.lane, s.Harness)
+		return open(cmd, w, *c.lane, s.Harness, "", in)
 	}
 	if code != 0 {
 		return &exitStatus{code}
@@ -281,12 +288,15 @@ func resume(cmd *cobra.Command, w *app.App, c candidate, useMux bool) error {
 }
 
 func newOpenCmd() *cobra.Command {
-	var harnessName string
+	var harnessName, prompt string
+	var useMux bool
 	cmd := &cobra.Command{
-		Use:   "open <name> [--harness h]",
+		Use:   `open <name> [--prompt "<instructions>"] [--harness h] [--mux]`,
 		Short: "Start a fresh session on existing work, with the handoff injected",
 		Long: `Start a new session on an existing lane, and give it the latest handoff as its first prompt, so that
-it picks up from the written record. The lane goes back to work, and the handoff stays on record.`,
+it picks up from the written record. The lane goes back to work, and the handoff stays on record.
+--prompt adds instructions of your own, such as what a review asked for; --prompt - reads them from
+standard input. From an agent's shell it opens in the multiplexer, in the background.`,
 		Args: cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
 			w, err := openForWrite()
@@ -305,9 +315,18 @@ it picks up from the written record. The lane goes back to work, and the handoff
 			if harnessName == "" {
 				harnessName = w.Cfg.User.Harness
 			}
-			return open(cmd, w, l, harnessName)
+			if prompt, err = readPrompt(cmd, prompt); err != nil {
+				return err
+			}
+			mx, useMux, background, err := launchIn(w, useMux, false)
+			if err != nil {
+				return err
+			}
+			return open(cmd, w, l, harnessName, prompt, launchPlace{mx, useMux, background})
 		}),
 	}
+	cmd.Flags().StringVar(&prompt, "prompt", "", "instructions to add to the handoff (- reads them from standard input)")
+	cmd.Flags().BoolVar(&useMux, "mux", false, "open it in your terminal multiplexer")
 	cmd.Flags().StringVar(&harnessName, "harness", "", "the harness to launch (default: [user] harness)")
 	return cmd
 }
@@ -328,7 +347,7 @@ func openPrompt(l state.Lane, h *state.Handoff) string {
 	return b.String()
 }
 
-func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) error {
+func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName, prompt string, in launchPlace) error {
 	stderr := ui.NewOut(cmd.ErrOrStderr())
 	if l.State == state.LaneParked {
 		return fmt.Errorf("lane %s is parked → aw unpark %s first", l.Name, l.Name)
@@ -359,17 +378,44 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) erro
 		return err
 	}
 	id := sessions.NewID(sessions.Open)
-	if err := claimForOpen(cmd.Context(), w, l, handoff, harnessName, id); err != nil {
+	text := openPrompt(l, handoff)
+	if prompt != "" {
+		text += "\n\nWhat to do now:\n\n" + prompt
+	}
+	brief, err := w.Lanes().StateDir(l.Number)
+	if err != nil {
+		return err
+	}
+	if text, err = app.BriefPrompt(brief, text); err != nil {
+		return err
+	}
+	pid, taken := os.Getpid(), handoff
+	if in.useMux {
+		// The harness's own process is recorded by its first hook call. Until the tab is open, the handoff
+		// stays, so that trying again still has it.
+		pid, taken = 0, nil
+	}
+	err = claimForOpen(cmd.Context(), w, l, taken, harnessName, id, pid)
+	if err != nil {
 		return err
 	}
 	root := w.Lanes().Root(l.Number)
 	stderr.Printf("aw: opening lane %s with %s\n", ui.Clean(l.Name), harnessLabel(harnessName))
 	m := w.Lanes()
 	env := append(append(os.Environ(), sessions.Env(harnessName, id, os.Getpid())...), "PWD="+root)
-	argv := append([]string{harnessName}, app.PromptArgs(harnessName, openPrompt(l, handoff))...)
+	argv := append([]string{harnessName}, app.PromptArgs(harnessName, text)...)
 	if harnessName == app.ShellHarness {
 		env = append(env, laneShellEnv(m, l.Number)...)
 		argv = []string{path}
+	}
+	if in.useMux {
+		if _, err := openInMux(cmd, in.mux, l.Name, root, harnessName, id, argv, in.background); err != nil {
+			return notOpened(cmd.Context(), w, harnessName, id, l.Name, err)
+		}
+		if handoff == nil {
+			return nil
+		}
+		return w.Store.Write(cmd.Context(), func(tx *sql.Tx) error { return state.ArchiveHandoff(tx, handoff.ID) })
 	}
 	w.Close()
 	if err := os.Chdir(root); err != nil {
@@ -378,11 +424,12 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName string) erro
 	return syscall.Exec(path, argv, env)
 }
 
-func claimForOpen(ctx context.Context, w *app.App, l state.Lane, h *state.Handoff, harnessName, id string) error {
-	pid := os.Getpid()
-	start, err := app.ProcessStart(pid)
-	if err != nil {
-		return err
+func claimForOpen(ctx context.Context, w *app.App, l state.Lane, h *state.Handoff, harnessName, id string, pid int) (err error) {
+	start := ""
+	if pid > 0 {
+		if start, err = app.ProcessStart(pid); err != nil {
+			return err
+		}
 	}
 	now := state.Now()
 	return w.Store.Write(ctx, func(tx *sql.Tx) error {

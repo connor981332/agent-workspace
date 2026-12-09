@@ -52,15 +52,20 @@ type Repo struct {
 	// LastFetch is when a remote-tracking base was last updated (RFC 3339), when the repository is
 	// not proven merged and that can be read: the proof is only as fresh as it.
 	LastFetch string `json:"last_fetch,omitempty"`
+	// Others are the lane's other branches in this repository, each proven or not by itself.
+	Others []Repo `json:"other_branches,omitempty"`
 }
+
+// Tips are the repository's evidence for every branch: the worktree's, then the others'.
+func (r Repo) Tips() []Repo { return append([]Repo{r}, r.Others...) }
 
 // Options are what the caller knows about the lane.
 type Options struct {
 	// Allowed are ignored paths that never block: generated paths (pathspecs) and the links aw made.
 	Generated []string
 	Ours      []string
-	// ExpectBranch is the branch the worktree must be on.
-	ExpectBranch string
+	// ExpectBranches are the lane's branches: the worktree must be on one of them.
+	ExpectBranches []string
 	// DetachedAt, when set, is the one commit a detached HEAD may be at: a repository that an
 	// earlier recycle of the lane had already reset to its base before another one failed.
 	DetachedAt string
@@ -84,8 +89,8 @@ func Check(ctx context.Context, path, baseRef string, o Options) Repo {
 		branch = "" // already reset by an earlier recycle; its proof and cleanliness still decide
 	}
 	r.Branch = branch
-	if o.ExpectBranch != "" && branch != o.ExpectBranch {
-		return unknown("the worktree is on %s, not on the lane's branch %s", branch, o.ExpectBranch)
+	if len(o.ExpectBranches) > 0 && !slices.Contains(o.ExpectBranches, branch) {
+		return unknown("the worktree is on %s, not on the lane's branch %s", branch, o.ExpectBranches[0])
 	}
 	if r.Head, err = g.Line(ctx, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
 		return unknown("its head cannot be read")

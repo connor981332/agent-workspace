@@ -18,6 +18,10 @@ type Descriptor struct {
 	SessionEnv string
 	// Markers are other variables whose presence marks a process as running under the harness.
 	Markers []string
+	// PerSession are further variables the harness sets for its tool commands that belong to that one
+	// session, such as its messaging socket. A session started from there must not get them. They are
+	// named one by one, since the user's own settings share their prefix.
+	PerSession []string
 	// HookConfig is the JSON file, relative to the workspace, that aw merges its hook commands into,
 	// or "" when the harness runs another's (Grok runs Claude Code's) or loads a plugin instead.
 	HookConfig string
@@ -48,9 +52,14 @@ type Descriptor struct {
 // all is every harness aw supports, in the order aw suggests them.
 var all = []Descriptor{
 	{
-		Name:         "claude",
-		SessionEnv:   "CLAUDE_CODE_SESSION_ID",
-		Markers:      []string{"CLAUDECODE"},
+		Name:       "claude",
+		SessionEnv: "CLAUDE_CODE_SESSION_ID",
+		Markers:    []string{"CLAUDECODE"},
+		PerSession: []string{
+			"AI_AGENT", "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_CHILD_SESSION",
+			"CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+			"CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_EFFORT", "CLAUDE_PID",
+		},
 		HookConfig:   ".claude/settings.json",
 		MatchAll:     true,
 		SandboxFile:  ".claude/settings.local.json",

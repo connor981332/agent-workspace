@@ -938,6 +938,7 @@ internal/
   state/                    SQLite store, schema versions, migrations, backup, journal, typed queries
   workspace/                finding the owner checkout and lane root, the layout, path canonicalization
   gitx/run/                 the Git subprocess wrapper, for operations that need Git's full logic
+  gitx/branches/            whether a branch exists and what it was called before, without starting Git
   gitx/gitenv/              keeping Git's repository-local environment out of other commands
   sessions/                 who is asking (harness and session), and whether a recorded session runs
   lanes/                    lane records, worktrees, links, naming, pool, claim, sweep, change sets
@@ -987,7 +988,7 @@ app
 doctor
 lanes · audit
 broker · harness · inspect · lifecycle · runners
-compose · evidence · mux · procs · providers · sessions
+compose · evidence · gitx/branches · mux · procs · providers · sessions
 config · extproto · forge · gitx/run · modules · policy · sandbox · state · ui
 gitx/gitenv · harness/descriptor · harness/launch · launcher · plans · platform · problem · shell · subprocess · timing · upgrade · workspace
 ```
@@ -1004,7 +1005,7 @@ Rules, checked by a test that runs `go list -deps`:
    leaves.
 2. Components do not import `app` or `cli`. Flows that touch several components live in `app`.
 3. **The hot path is `cmd/aw` → `harness` → `policy` → `shell`, plus read-only use of `config`,
-   `state`, `sessions`, `workspace`, `gitx/gitenv` and `problem`.** None of these packages except
+   `state`, `sessions`, `workspace`, `gitx/branches`, `gitx/gitenv` and `problem`.** None of these packages except
    `cmd/aw` may import `os/exec`, `net` or `net/http`, directly or transitively. This is why `gitx/run` and
    `harness/launch` are separate packages. It enforces R2 for hooks structurally (§5.3). `cmd/aw`
    may not import them directly, but it also links the command tree (`cli`, whose flag library
