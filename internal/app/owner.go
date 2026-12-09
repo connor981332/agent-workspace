@@ -217,15 +217,11 @@ func (w *App) MoveToLane(ctx context.Context, purpose string) (*lanes.Claimed, s
 		if original == "HEAD" {
 			return nil, "", 0, problem.Errorf("%s is on a detached HEAD", ui.Clean(dir)).WithFix("run aw try --back, or switch to a branch")
 		}
-		for _, step := range [][]string{
-			{"switch", "-c", branch},
-			append([]string{"add", "-A", "--"}, NotLanes...),
-			{"commit", "-m", purpose},
-			{"switch", original},
-		} {
-			if _, err := g.Run(ctx, step...); err != nil {
-				return nil, "", 0, problem.Errorf("moving the work in %s: git %s: %w", ui.Clean(dir), step[0], err).WithFix(fmt.Sprintf("nothing else was moved; look at the branch %s there", branch))
+		if err := commitToBranch(ctx, dir, original, branch, purpose); err != nil {
+			if len(moved) > 0 {
+				err = fmt.Errorf("%w; the work in %s is already on %s, and aw new --branch %s opens a lane on it", err, ui.Clean(strings.Join(moved, ", ")), branch, branch)
 			}
+			return nil, "", 0, fmt.Errorf("moving the work in %s: %w", ui.Clean(dir), err)
 		}
 		moved = append(moved, dir)
 	}
@@ -246,6 +242,35 @@ func (w *App) MoveToLane(ctx context.Context, purpose string) (*lanes.Claimed, s
 		return nil, "", 0, err
 	}
 	return c, branch, sessions, nil
+}
+
+// commitToBranch commits a repository's uncommitted work to a new branch and goes back to the
+// original one. When the work cannot be committed, the repository is put back on its branch with the
+// work still uncommitted, and the new branch is removed.
+func commitToBranch(ctx context.Context, dir, original, branch, message string) error {
+	// Git refuses to add a pathspec that names an ignored directory, even to exclude it, so the lanes
+	// are kept out by the ignore rule itself.
+	if err := workspace.Exclude(dir, "/.worktrees/"); err != nil {
+		return err
+	}
+	g := gitrun.In(dir)
+	if _, err := g.Run(ctx, "switch", "-c", branch); err != nil {
+		return err
+	}
+	for _, step := range [][]string{{"add", "-A"}, {"commit", "-m", message}} {
+		if _, err := g.Run(ctx, step...); err != nil {
+			undo := context.WithoutCancel(ctx)
+			if _, back := g.Run(undo, "switch", original); back != nil {
+				return problem.Errorf("%w; going back to %s failed too: %w", err, original, back).WithFix("the work is uncommitted, on " + branch + "; run git switch " + original + " there")
+			}
+			_, _ = g.Run(undo, "branch", "-d", branch) // it has no commit of its own
+			return problem.Errorf("%w", err).WithFix("the work is still there, uncommitted, on " + original + "; fix that, then run aw move-to-lane again")
+		}
+	}
+	if _, err := g.Run(ctx, "switch", original); err != nil {
+		return problem.Errorf("%w", err).WithFix("the work is committed on " + branch + "; run git switch " + original + " there, then aw new --branch " + branch)
+	}
+	return nil
 }
 
 // Trying is what aw try recorded of the branches the owner checkout was on, or "" when it is not

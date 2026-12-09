@@ -1,0 +1,33 @@
+# aw move-to-lane works in a project that already has lanes, whose .worktrees is ignored. When the
+# work cannot be committed, the owner checkout is back on its branch with the work still there.
+# req: R62
+# source: agent-trust phase 1 probe
+# milestone: M12
+
+owner-may-change
+workspace shop --init
+exec aw attach 'first task' --projects web
+exists web/.worktrees/01
+
+exec sh -c 'echo work > web/feature.txt'
+exec aw move-to-lane 'add feature flag'
+stdout 'Moved the work to lane 02 feature-flag, on aw/feature-flag'
+exec git -C web rev-parse --abbrev-ref HEAD
+stdout '^main$'
+exec git -C web status --porcelain
+! stdout .
+exec git -C web ls-tree -r --name-only aw/feature-flag
+stdout '^feature.txt$'
+! stdout worktrees
+
+# A commit that fails leaves nobody on a branch they did not choose.
+exec sh -c 'echo more > web/second.txt'
+git-fail 'commit -m second.change'
+! exec aw move-to-lane 'second change'
+stderr 'moving the work in .*web: .*injected failure'
+stderr 'still there, uncommitted, on main'
+exec git -C web rev-parse --abbrev-ref HEAD
+stdout '^main$'
+exists web/second.txt
+exec git -C web branch --list 'aw/*change*'
+! stdout .
