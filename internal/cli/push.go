@@ -16,14 +16,13 @@ func newPushCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "push [--as <name>] [--force-with-lease[=<commit>]] [project…]",
-		Short: "Push the lane's branch to origin, under the team's branch name if it differs",
-		Long: `Push this lane's branch to origin and set its upstream. A lane keeps its own branch, aw/<lane>,
-which aw tracks its work by; --as pushes it under the name your team's conventions want instead
-(git push -u origin aw/<lane>:<name>), and aw remembers that name, so recap, finish and sweep find
+		Short: "Push the lane's branches to origin, under the team's branch name if it differs",
+		Long: `Push this lane's branches to origin and set their upstreams. --as pushes the one checked out under the
+name your team's conventions want instead (git push -u origin aw/<lane>:<name>), and aw remembers that name, so recap, finish and sweep find
 the merge request, and the next aw push uses it again.
 
-Without projects, it pushes every repository with commits of the lane's own, and every one pushed
-before. Pushing follows the workspace's publication policy, like git push.
+Without projects, it pushes every branch with commits of the lane's own, and every one pushed
+before, in every repository. Pushing follows the workspace's publication policy, like git push.
 
 After a rebase or a rebuild, the remote branch's history is no longer the lane's, and a plain push is
 refused. --force-with-lease replaces it, but only if it is still where this repository last fetched

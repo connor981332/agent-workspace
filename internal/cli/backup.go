@@ -16,13 +16,13 @@ func newBackupCmd() *cobra.Command {
 	var list, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "backup [<label>] | --list | --restore <label>",
-		Short: "Save the lane's branch before rewriting its history, and restore it",
-		Long: `Save the tip of the lane's branch, in every repository it has, before a rebase, a squash or a
-rebuild: a lane may not make branches or tags of its own, so this is its backup. Backups are kept
+		Short: "Save the lane's branches before rewriting their history, and restore them",
+		Long: `Save the tip of each of the lane's branches, in every repository it has, before a rebase, a squash or
+a rebuild. A branch made as a backup would count as the lane's work; these do not. Backups are kept
 under refs/aw/backup/<lane>/<label>, are never pushed, and <label> is the time when you give none.
 
---list lists them. --restore moves the lane's branch back to one, after saving where it was as a
-backup of its own; it refuses while there is uncommitted work, which a restore would lose.
+--list lists them. --restore moves the lane's branches back to one, after saving where they were
+as a backup of its own; it refuses while there is uncommitted work, which a restore would lose.
 
 When the lane is removed, a backup its final branch or its base already holds is dropped; any other
 is archived, so aw archives lists it.`,
@@ -104,7 +104,7 @@ is archived, so aw archives lists it.`,
 		}),
 	}
 	cmd.Flags().BoolVar(&list, "list", false, "list the lane's backups")
-	cmd.Flags().StringVar(&restore, "restore", "", "move the lane's branch back to this backup")
+	cmd.Flags().StringVar(&restore, "restore", "", "move the lane's branches back to this backup")
 	cmd.Flags().StringVar(&laneName, "lane", "", "the lane (default: the one this runs in)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print it as JSON")
 	return cmd

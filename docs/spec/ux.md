@@ -22,10 +22,10 @@ The CLI is part of the design, not an afterthought. Most of the tool's value is 
 | Command | Who | Does |
 |---|---|---|
 | `aw` | human | Dashboard: needs you, running, parked, cleanable |
-| `aw new "<purpose>" [--harness h \| --shell] [--mux \| --here] [--branch b] [--projects p,…]` | human | Claim a lane and launch a harness in it, or with `--shell` your own shell, with the lane's environment; in a new multiplexer tab once `[user] multiplexer` is set, unless `--here` |
+| `aw new "<purpose>" [--prompt text] [--harness h \| --shell] [--mux \| --here] [--branch b] [--projects p,…]` | both | Claim a lane and launch a harness in it, or with `--shell` your own shell, with the lane's environment; in a new multiplexer tab once `[user] multiplexer` is set, unless `--here` |
 | `aw attach "<purpose>" [--branch b] [--projects p,…]` | agent | Claim a lane for the current session |
-| `aw resume [name] [--all] [--mux] [--shell]` | human | Reopen sessions where they left off, or with `--shell` open your own shell in the lane |
-| `aw open <name>` | human | Start a fresh session on existing work, with the handoff injected |
+| `aw resume [name] [--all] [--mux] [--shell]` | both | Reopen sessions where they left off, or with `--shell` open your own shell in the lane |
+| `aw open <name> [--prompt text] [--mux]` | both | Start a fresh session on existing work, with the handoff injected |
 | `aw recap [--remote]` | human | Full status, for after a reboot or a weekend |
 | `aw run <project> <cmd…>` | both | Run a command in the right place with the lane's environment |
 | `aw use <project>…` | both | Check projects out in the lane, on its branch, with what they depend on (first use does it too) |
@@ -39,9 +39,9 @@ The CLI is part of the design, not an afterthought. Most of the tool's value is 
 | `aw reset-branch [project…]` | both | Start the lane's branches over from their base, archiving each tip under `refs/aw/archive` first |
 | `aw note ["<text>"] [--done <n>]` | both | Keep a note on the lane of something left to do outside it; recap and a starting session show open notes, finish warns, and sweep keeps the lane |
 | `aw finish --summary "…"` | agent | Hand off as ready for review |
-| `aw park` / `aw unpark` / `aw discard` | human | Shelve, restore or abandon work |
-| `aw sweep [--apply] [lane…]` | human | Recycle lanes proven merged, all of them or the ones named |
-| `aw archives [--restore <name>[/<time>] [--branch b]]` | both; `--restore` human | List what discard and reset archived; make a branch from one to start a lane on |
+| `aw park` / `aw unpark` / `aw discard` | both; discarding a lane a running session holds, human | Shelve, restore or abandon work |
+| `aw sweep [--apply] [lane…]` | both; `--pushed --apply` human | Recycle lanes proven merged, all of them or the ones named |
+| `aw archives [--restore <name>[/<time>] [--branch b]]` | both | List what discard and reset archived; make a branch from one to start a lane on |
 | `aw pull` | human | Fetch origin in every owner checkout, fast-forwarding those on the default branch, so new lanes start from the newest work |
 | `aw pair` / `aw move-to-lane` / `aw try` | human | Work in the owner checkout ([owner-checkout.md](owner-checkout.md)) |
 | `aw setup` / `aw doctor` / `aw inspect` / `aw rehearse` | human; an agent may rehearse its own onboarding lane | Onboarding and diagnosis |

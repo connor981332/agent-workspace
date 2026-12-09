@@ -77,6 +77,21 @@ it fail, naming what is kept.
 Before creating worktrees, each project's lane guards run against the branch. A branch that fails
 them (for example, a database configuration that ignores `AW_LANE`) is refused with the fix.
 
+## A lane's branches
+
+A claim gives the lane one branch, `aw/<lane>`, in each project. The session may make more there, and
+switch between and rename them with plain Git: the lane owns every branch made in it, per project.
+
+- **Recording.** The `reference-transaction` hook records a new branch as the lane's before Git commits it.
+  It never sees a rename's new name, so that is read from the branch's reflog. A deleted branch stays on
+  record as gone. A branch named like the base is never a lane's.
+- **Not a lane's.** A branch that existed before, the owner's or another lane's, is not taken by checking
+  it out: a note says so, and the hook refuses to move it. `git branch --copy` shows the hook nothing, so
+  the guards redirect it to `git switch -c`.
+- **What covers all of them.** The handoff's recorded heads, status, merge proof, `aw push`,
+  `aw changeset` (a merge request for each), `aw backup`, archives, `aw discard` and `aw sweep`. A lane is recyclable only when every branch is proven merged.
+- **What acts on the one checked out.** `aw push --as`, which names one branch, and `aw reset-branch`.
+
 ## Prerequisites
 
 Some setups need something of the machine that no lane can provide: a VPN for a private registry,
@@ -244,7 +259,7 @@ the stand-in modules are built (see [README.md](README.md#settled-questions)):
 
 `aw finish --summary "…" [--plan <path>]`, run by the agent:
 
-1. Records the exact head of every repository in the lane.
+1. Records the exact head of every branch the lane owns, in every repository.
 2. Writes the handoff note (summary, plan link, what the human should verify).
 3. Releases the lane: the session no longer holds it, and every lease the lane holds is given back
    and its servers stopped. The lane is then `ready`, and stays protected while the human verifies
@@ -255,7 +270,8 @@ the stand-in modules are built (see [README.md](README.md#settled-questions)):
 
 ## Merge proof
 
-A lane becomes `recyclable` only when every repository in it is clean and has one of these:
+A lane becomes `recyclable` only when every repository in it is clean and every branch the lane owns
+there has one of these:
 
 1. Its head is an ancestor of the base branch.
 2. Its commits are patch-equivalent to commits on the base, for histories without merge commits.
@@ -301,7 +317,7 @@ such as a change at an older head, a closed one, or a forge that cannot be asked
 Plain `aw sweep --apply` leaves such a lane alone. `aw sweep --pushed --apply` re-checks it, then
 archives each unmerged branch under `refs/aw/archive/<name>/<time>`, as `aw discard` does, and
 destroys the lane: `teardown` runs and providers drop its data. To continue the work after review,
-`aw new --branch <branch>` starts a lane on the pushed branch. Like `aw discard`, it is the human's:
+`aw new --branch <branch>` starts a lane on the pushed branch. It is the human's:
 a maintenance delegation does not cover `--pushed`.
 
 ## Parking and discarding
@@ -309,6 +325,9 @@ a maintenance delegation does not cover `--pushed`.
 - `aw park <lane>` releases the lane's leases, stops its servers and protects it indefinitely.
   `aw unpark` returns it to `working`.
 - `aw discard <lane>` abandons unmerged work. It asks for confirmation (or `--yes` from the owner),
-  archives each repository's branch under `refs/aw/archive/<lane-name>/<date>`, then destroys the
+  archives every branch the lane owns under `refs/aw/archive/<lane-name>/<date>`, then destroys the
   lane. It refuses a lane with uncommitted work unless `--force` says the human chose to lose it:
-  the branches are still archived, and only the uncommitted changes go. Agents cannot run it.
+  the branches are still archived, and only the uncommitted changes go. An agent may discard
+  its own lane, or one that no running session holds; a lane another session holds, and `--force`, are
+  questions for the human ([trust.md](trust.md#coordinating-agents)). A pair session is asked only about
+  the held lane.

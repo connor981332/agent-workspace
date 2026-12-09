@@ -16,7 +16,7 @@ func newResetBranchCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "reset-branch [project…]",
 		Short: "Start this lane's branches over from their base, archiving what they had",
-		Long: `Start the lane's branch over from its base branch as last fetched, in every repository with
+		Long: `Start the checked-out branch over from its base branch as last fetched, in every repository with
 commits of the lane's own, or in the projects named. Each tip is archived under
 refs/aw/archive/<lane>/<time> first, as aw discard does, so nothing committed is lost; a repository
 with uncommitted work refuses the whole reset. Run it in the lane, such as when this session's lane

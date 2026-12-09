@@ -8,16 +8,20 @@ The owner checkout's path is recorded in state. Owner-only commands are those ru
 human, outside any agent session, or by a session holding a delegation. A command is in an agent
 session when a harness's environment marker is set (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`,
 `GROK_SESSION_ID`), when `AW_SESSION` is set (`aw new`, `aw resume` and `aw pair` set it), or when a
-known harness is among its ancestor processes. So an owner-only command refuses an agent even for a
-harness without hooks, or a command the guards did not see. The ancestry is read only for owner-only
-commands, off the hot path.
+known harness is among its ancestor processes. The ancestry is read only for owner-only commands, off
+the hot path.
+
+Where aw's hooks are installed, they decide, and the human answers at the prompt. Where they are not,
+nobody was asked, so the command itself refuses an agent, with these exceptions: coordinating lanes
+([trust.md](trust.md#coordinating-agents)), and a pair session, which runs the human's commands except
+`aw delegate` and `aw pair`, since an agent never grants authority to itself.
 
 ## What protects it
 
 | Could be disturbed | Protection |
 |---|---|
 | **Files** | Lane agents change files only in their lane. A file tool or shell command that would write, remove or change a file in the owner checkout or another lane is refused, and a written path aw cannot determine goes to the human. Reading is allowed anywhere: a read of the owner's copy of a file the lane also has comes with a note naming the lane's copy, so the agent knows which one it read. A read whose path aw cannot determine is allowed, unless the `secrets` safeguard is on. Values a command sets itself (a variable assigned earlier in it, a `for` loop over literal words or a glob, a function defined and called in it) are known. A Git revision range such as `$BASE..origin/main`, before any `--` in a subcommand that takes revisions (`log`, `diff`, `show`, `rev-list`, `merge-base` and the like), is not a path. A command that only reads and runs from the owner checkout must say so, with its own `cd` or absolute paths, since a session that kept its first directory would otherwise read the owner's files by accident. |
-| **Branches and refs** | Worktrees share the repository's `.git`. Git already refuses to check out a branch that another worktree has checked out. `aw` adds a `reference-transaction` hook, installed through its hooks dispatcher, that refuses any ref update made from a lane outside that lane's own branches: deleting or moving the owner's branches, rewriting the stash, deleting tags. The hook runs inside Git, so it catches what the shell parser cannot see, and `--no-verify` does not skip it. The guards also refuse `-c core.hooksPath=…`, `git config` writes to shared configuration and `git worktree` commands outside `aw`. |
+| **Branches and refs** | Worktrees share the repository's `.git`. Git already refuses to check out a branch that another worktree has checked out. `aw` adds a `reference-transaction` hook, installed through its hooks dispatcher, that refuses any ref update made from a lane outside that lane's own branches: deleting or moving the owner's branches, rewriting the stash, deleting tags. The hook runs inside Git, so it catches what the shell parser cannot see, and `--no-verify` does not skip it. In a lane, the guards also refuse `-c core.hooksPath=…` and `git worktree` commands, and ask about `git config` writes to shared configuration. Worktrees made by hand from the owner checkout are the human's: `aw doctor` names them, and aw leaves them alone. |
 | **Index, dependencies, build output** | Each worktree has its own index and its own dependency and build directories. |
 | **Dev servers and ports** | The owner uses seat 0 and the base ports. Lanes use offset ports. Agents cannot run `kill`, `pkill` or similar. Eviction only stops lane processes. The owner's servers count against capacity and always win the queue. |
 | **Databases** | Providers never touch the owner's databases or a template. Lane creation refuses a branch whose configuration would reach the owner's databases. |
@@ -30,12 +34,12 @@ cooperative agents. They do not stop an agent determined to get around them.
 
 ### What a lane may change
 
-The `reference-transaction` hook decides at `prepared`, and only for a lane. **Allowed:** the lane's
-own branches, refs private to a worktree (`HEAD`, `ORIG_HEAD`, `FETCH_HEAD`, `REBASE_HEAD`,
+The `reference-transaction` hook decides at `prepared`, and only for a lane. **Allowed:** the
+branches the lane owns, with any new one made from it ([lifecycle.md](lifecycle.md#a-lanes-branches)), refs private to a worktree (`HEAD`, `ORIG_HEAD`, `FETCH_HEAD`, `REBASE_HEAD`,
 `AUTO_MERGE` and the like, and `refs/bisect/*`), `refs/remotes/*`, and updates that leave a ref's
 resolved value unchanged, as `git pack-refs` and `git gc` do. **Refused:** other branches, tags,
-`refs/notes/*`, `refs/aw/*` and `refs/stash`, which every worktree shares, so a lane commits to its
-own branch instead. `aw`'s own updates from a lane carry a short-lived token recorded in state. A
+`refs/notes/*`, `refs/aw/*` and `refs/stash`, which every worktree shares, so a lane commits to a
+branch of its own instead. `aw`'s own updates from a lane carry a short-lived token recorded in state. A
 push into the repository (`git push . a:b`) runs inside its Git directory and cannot be traced to a
 checkout, so it is refused from anywhere; update such a branch from the owner checkout with `git
 merge` or `git branch`.

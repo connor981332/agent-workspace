@@ -355,7 +355,7 @@ func newChangesetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "changeset --title <title>",
 		Short: "Open this lane's linked merge requests, in merge order",
-		Long: `Push this lane's branch in each repository that has commits, and open a merge request for each,
+		Long: `Push each of this lane's branches that has commits, and open a merge request for each,
 linked to the others and stating the merge order: producers before consumers, from depends_on in
 workspace.toml. This is outward-facing, so the publication policy applies.`,
 		Args: cobra.NoArgs,

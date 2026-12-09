@@ -483,7 +483,7 @@ and its seats and servers are given back. The lane is then ready for review, and
 until its work is proven merged. A session that came to the lane from the owner checkout returns
 there; one that started in the lane may go on working in it, and the lane then shows that it
 changed since its handoff. It refuses, listing every problem, when a repository has uncommitted
-work, is not on the lane's branch, or changes while it runs.`,
+work, is on a branch that is not the lane's, or changes while it runs.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
 			stderr := ui.NewOut(cmd.ErrOrStderr())

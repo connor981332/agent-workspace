@@ -63,7 +63,9 @@ expected but can follow.
 - **R21.** A lane has a worktree, on the lane's branch, in each project configured for lanes that it
   uses: the eager projects from its claim, and any other from its first use (`aw use`, `aw run`,
   `aw serve`), with the projects each one needs. It has its own provisioned data. (Amended by
-  plans/dogfood-0.4.md: it was a worktree in every project.)
+  plans/dogfood-0.4.md: it was a worktree in every project.) A lane owns every branch made in it, and
+  its handoff, status and cleanup cover all of them. (Amended 2026-12-08, plans/agent-trust.md, phase 4:
+  it had one branch.)
 - **R22.** A lane is identified to people by a name derived from its purpose, never by a GUID.
 - **R23.** Lanes belong to work. A lane survives the end, crash or restart of any session attached to
   it. A session holds a lane only while it is alive and has not released it, and every session has
@@ -72,15 +74,17 @@ expected but can follow.
   including an old placeholder with no PID, unless a recorded process proves that session alive.
   Unknown liveness never authorizes automatic release; explicit release preserves the lane's work.
 - **R24.** Claiming a lane from the warm pool must be near-instant (see [speed.md](speed.md)).
-- **R25.** Cleanup removes a lane only when every repository in it is clean and its work is proven
-  merged (see [lifecycle.md](lifecycle.md#merge-proof)). A gone remote branch, a handoff or a quiet
+- **R25.** Cleanup removes a lane only when every repository in it is clean and the work on every branch
+  the lane owns is proven merged (see [lifecycle.md](lifecycle.md#merge-proof)). A gone remote branch, a handoff or a quiet
   session proves nothing. The one exception is asked for by name: `aw sweep --pushed --apply` also
   removes a clean lane whose unmerged work the forge holds in an open change at exactly its head,
   archiving its branches first (see [lifecycle.md](lifecycle.md#reclaiming-work-in-review)).
 - **R26.** Proven-merged lanes are recycled into a warm pool of configurable size. Lanes beyond the
   pool size or past the retention age are destroyed.
 - **R27.** Abandoning unmerged work requires an explicit command, and the branches are archived under
-  `refs/aw/archive/` before anything is removed.
+  `refs/aw/archive/` before anything is removed. An agent may do it, except to a lane that another
+  running session holds, which is the human's decision. (Amended 2026-12-08, plans/agent-trust.md,
+  phase 4: every discard was the human's.)
 - **R28.** Lane creation refuses a project branch that fails the project's lane guards, such as a
   branch whose database configuration predates per-lane names.
 
@@ -174,7 +178,8 @@ expected but can follow.
 - **R58.** Lane agents cannot write in the owner checkout, change refs outside their lane, change
   shared Git configuration, stop the owner's processes, or connect to the owner's data.
 - **R59.** Ref protection is enforced inside Git by a `reference-transaction` hook as well as by the
-  guards.
+  guards. From a lane it allows the branches the lane owns, records a new one as the lane's, and refuses
+  every other branch.
 - **R60.** A session started in the owner checkout is a pair session. With `owner_sessions = "lane"` it is
   not, unless the human grants it, which only the human can. The grant always succeeds: a session
   holding a lane releases it, and its work stays there. A session that started in a lane, or whose
@@ -232,7 +237,9 @@ expected but can follow.
 
 - **R77.** The tool records each session's harness, harness session ID, lane, purpose and activity.
   Resuming never requires the user to know an ID. The first hook adopts a launch placeholder and
-  records its harness and process together, including through a multiplexer. Changing session ID
+  records its harness and process together, including through a multiplexer. A session started from an
+  agent's shell always gets a multiplexer tab and an identity of its own; it never replaces the agent's
+  process. Changing session ID
   within one harness process keeps one hold, and status shows a live process, not an exited PID.
 - **R78.** `aw finish` records exact heads, writes a handoff note, releases the lane and its leases,
   and leaves the lane protected. Ready for review is derived from the handoff, not stored.

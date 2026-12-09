@@ -4,7 +4,7 @@ description: >
   REQUIRED for any change in an aw workspace (a checkout with workspace.toml and bin/aw), before the
   first edit. Triggers: lanes, attach, running tests or a team command, starting or serving an app,
   ports, hostnames, databases, snapshots and test data, branches, commits, pushing, PRs and MRs,
-  rebases, worktrees, notes, finishing or handing off work, and any refusal or question from aw. Not
+  rebases, worktrees, starting or coordinating other agents, notes, finishing or handing off work, and any refusal or question from aw. Not
   for designing or auditing the workspace's configuration, which aw-workspace-design and
   aw-workspace-audit cover.
 ---
@@ -25,7 +25,7 @@ Some workspaces, or people, want every session in a lane (`owner_sessions = "lan
 
 Read the guide for the topic before you act on it. Each is a file beside this one:
 
-- `lanes.md`: claiming a lane, its projects, notes, finishing and handing off.
+- `lanes.md`: claiming a lane, its projects and branches, notes, finishing and handing off, and starting and following other agents' lanes.
 - `running.md`: tests, team commands, servers, ports, hostnames, and waiting for a shared resource.
 - `data.md`: databases and test data, snapshots, starting fresh.
 - `publishing.md`: commits, branches, pushing, merge requests, rebases.

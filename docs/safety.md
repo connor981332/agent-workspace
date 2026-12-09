@@ -24,10 +24,10 @@ that says what to do instead, or passed to you for approval.
 |---|---|
 | Your checkout | A lane agent changes files only in its lane: file tools and shell commands that would change your checkout or another lane are refused. It may read anywhere, and is told when what it read is your copy of a file its lane has too. An agent that has not claimed a lane may read, but not change anything. |
 | Your branches and tags | Git's `reference-transaction` hook refuses ref updates from a lane outside that lane's own branches. It runs inside Git, so `--no-verify` does not skip it. |
-| Shared Git configuration | In a lane, `git config` writes go to you, and `-c core.hooksPath=…` is refused. `git worktree` commands are refused everywhere, because `aw` manages worktrees. |
+| Shared Git configuration | In a lane, `git config` writes go to you, and `-c core.hooksPath=…` is refused. `git worktree` commands are refused there too, because `aw` manages a lane's worktrees. |
 | Your servers | Configured servers are started through `aw serve`, so that they take a seat. |
 | Who may do what | A team role can remove publishing or merging from a lane, such as the implementer role. Pre-authorizing narrow publication and delegating routine maintenance are time-limited or reviewed configuration. |
-| Your decisions | Owner-only commands, such as `aw discard` and `aw pair`, go to you for approval. |
+| Your decisions | Taking a lane from a running session goes to you for approval, from any agent. Outside a pair session, so do commands such as `aw upgrade`, `aw pair` and `aw containers down`. |
 
 ## Optional safeguards
 
@@ -66,7 +66,7 @@ you.
 **Pair sessions** are agents working with you in your own checkout: by default every session you start
 there, and with `owner_sessions = "lane"` only those you invite with `aw pair`. A session that started
 in a lane is never one, also after it loses the lane. aw's own rules do not apply to pair sessions: they may edit there and in lanes, change the workspace's own instructions,
-hooks and configuration, and run your `aw` commands, such as `aw upgrade` or `aw discard`. Your
+hooks and configuration, and run your `aw` commands, such as `aw upgrade`. They still ask before discarding a lane that another running session holds. Your
 team's guards and the safeguards you turned on still apply, and so do your harness's own permission
 prompts.
 
@@ -77,10 +77,10 @@ A harness that cannot ask (Codex and OpenCode today) refuses what would be asked
 
 | Tier | Who acts | The guards' rules in it |
 |---|---|---|
-| Silent | nobody | Reads anywhere; edits inside the session's own lane; a pair session's work |
-| Warn | nobody | A lane session reading from the owner checkout, through a relative path or a command run there: it goes through, with a note naming the lane's copy. A command run directly in a project the lane has not set up yet (lazy setup). A pair session changing a file a lane has changed too, or working while another session changes files in the owner checkout. |
-| Redirect | the agent | A lane writing outside itself, or from the owner checkout by a relative path or command; with `owner_sessions = "lane"`, a session with no lane writing in the owner checkout (`aw attach`); a new or renamed branch in a lane; `git worktree`; starting a configured server directly (`aw serve`); printing the environment; a pre-authorized push or merge that is not the lane's own; a team role's limits; a team guard set to deny; a path in a project the lane has not checked out yet (`aw use`) |
-| Guard | the human | `git-safety`'s force pushes, deleted branches and discarded work; `git config` and `git remote` changes; stopping processes; changing shared containers; reading or changing a secret file; publishing beyond `[publication] allow`; the human's own commands (`aw discard`, `aw sweep --apply`, …); with `owner_sessions = "lane"`, a command aw cannot classify from a session with no lane; a command, path, directory or option whose value aw cannot determine; anything but the way back out while the configuration is invalid; a team guard set to ask |
+| Silent | nobody | Reads anywhere; edits inside the session's own lane; making, switching and renaming branches there; a pair session's work; starting, parking and cleaning up lanes from the owner checkout |
+| Warn | nobody | A lane session reading from the owner checkout, through a relative path or a command run there: it goes through, with a note naming the lane's copy. A command run directly in a project the lane has not set up yet (lazy setup). A pair session changing a file a lane has changed too, or working while another session changes files in the owner checkout. A lane session starting, parking or cleaning up lanes. Outside a pair session, `aw archives --restore` and `aw containers up`. |
+| Redirect | the agent | A lane writing outside itself, or from the owner checkout by a relative path or command; with `owner_sessions = "lane"`, a session with no lane writing in the owner checkout (`aw attach`); copying a branch in a lane (`git switch -c`); `git worktree` in a lane; starting a configured server directly (`aw serve`); printing the environment; a pre-authorized push or merge that is not the lane's own; a team role's limits; a team guard set to deny; a path in a project the lane has not checked out yet (`aw use`) |
+| Guard | the human | `git-safety`'s force pushes, deleted branches and discarded work; `git config` and `git remote` changes; stopping processes; changing shared containers; reading or changing a secret file; publishing beyond `[publication] allow`; discarding a lane a running session holds; outside a pair session, the human's own commands (`aw upgrade`, `aw sweep --pushed --apply`, `aw discard --force`, …); with `owner_sessions = "lane"`, a command aw cannot classify from a session with no lane; a command, path, directory or option whose value aw cannot determine; anything but the way back out while the configuration is invalid; a team guard set to ask |
 | Hard stop | nobody | Turning the guards off (`git -c core.hooksPath=…`, `core.fsmonitor`, `core.sshcommand`, aliases); running a command in a multiplexer pane outside the lane; a call aw could not check at all: an unreadable payload, a team guard's missing file |
 
 While a guard's question is open, `aw` shows the lane under *needs you* as waiting on you, until the
