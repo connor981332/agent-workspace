@@ -137,7 +137,7 @@ func RunWith(ctx context.Context, dir, version string, o Options) *Report {
 	stateDir, err := ws.StateDir()
 	switch {
 	case !workspace.IsGitRepo(ws.Owner):
-		add(Check{Name: "git repository", Status: Info, Message: "this workspace is kept as plain files; its state is in " + stateDir})
+		add(Check{Name: "git repository", Status: Info, Message: "this workspace is kept as plain files; its state is in " + stateDir + ". " + workspace.PlainAdvice, Fix: "to make it one: " + workspace.MakeRepository})
 	case err != nil:
 		add(Check{Name: "git repository", Status: Fail, Message: firstPart(err), Fix: fixPart(err, "clone the workspace repository again")})
 	default:

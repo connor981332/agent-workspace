@@ -35,6 +35,9 @@ stays until they choose, as for any managed file: `--take` deletes it and `--eje
 team's. `skills/shipped.txt` lists every version aw ever shipped, so the retired skills need no list
 of their own. readiness-audit was retired into the design skill's project check.
 
+Run by an agent, `aw onboard` and `aw audit` start no other agent: they do the same setup and checks, and
+print the task for the agent that ran them (trust.md, "Bootstrap").
+
 `aw onboard` is the single entry point. It runs `aw setup`, reports what `aw inspect` finds, and
 launches the default harness with the right skill, as a pair session in the owner checkout: the
 developer is there, and their review of the diff is the safeguard (AGENTS.md, principle 7). Its
@@ -152,7 +155,8 @@ The skill iterates until rehearsal passes, then stops and reports.
 A person reviews the output, because lifecycle hooks run with the user's privileges (requirement
 R63). In a pair session that is the developer reviewing the diff in the owner checkout; a branch and
 a merge request at the team level follow when they move the work to a lane, or when the agent
-worked in one (`--lane`).
+worked in one (`--lane`). A workspace that is not a Git repository has no diff to review, so the agent
+goes through the files with the developer.
 
 ## Auditing the workspace
 

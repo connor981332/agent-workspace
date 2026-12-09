@@ -29,9 +29,6 @@ func newAddCmd() *cobra.Command {
 		Short: "Install first-party modules: their files, configuration and instructions",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
-			if why := unguardedAgent(); why != "" {
-				return &commandError{fmt.Errorf("aw add is only for the human, and this looks like an agent session (%s) → ask the human to run it in their own terminal", why)}
-			}
 			ws, c, err := loadConfig()
 			if err != nil {
 				return err

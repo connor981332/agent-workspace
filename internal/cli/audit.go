@@ -21,7 +21,7 @@ func newAuditCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "audit [--focus text] [--harness h] [--lane] [--without-other-hooks]",
 		Short: "Talk through this workspace's configuration with an agent, against the repositories and what this aw can do",
-		Long: `Start an agent that audits the workspace's configuration with you: what has changed in the
+		Long: `Start an agent (or, run by an agent, ask that one) to audit the workspace's configuration with you: what has changed in the
 repositories since it was written, what aw can do now that it could not then, and what aw doctor
 suggests. The agent opens with a short brief, ranked by what each change would gain, and then
 discusses it with you. It changes nothing until you agree, and then only what you agreed.
@@ -44,6 +44,7 @@ design does; aw doctor --projects is the part of that check a program can make.`
 			return startConfigAgent(cmd, auditAgent(focus, harness, dropOtherHooks, inLane))
 		}),
 	}
+	cmd.Flags().Bool("containers", false, containersUsage)
 	cmd.Flags().StringVar(&focus, "focus", "", "a question to start the conversation with")
 	cmd.Flags().StringVar(&harness, "harness", "", "the harness to launch")
 	cmd.Flags().BoolVar(&inLane, "lane", false, "start the agent in a lane of its own, to work alone, instead of as a pair session with you")
@@ -57,7 +58,7 @@ const maxChangelogPrompt = 6 << 10
 
 func auditAgent(focus, harness string, dropOtherHooks, inLane bool) configAgent {
 	return configAgent{
-		name: "aw audit", purpose: lanes.PurposeAudit, harness: harness, dropOtherHooks: dropOtherHooks, lane: inLane,
+		name: "aw audit", skill: "workspace-audit", purpose: lanes.PurposeAudit, harness: harness, dropOtherHooks: dropOtherHooks, lane: inLane,
 		prompt: func(ws *workspace.Workspace, c *config.Config) string {
 			return auditPrompt(ws, c, focus)
 		},

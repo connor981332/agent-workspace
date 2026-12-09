@@ -1,5 +1,5 @@
 # aw rehearse can test a lane's proposal in a throwaway copy, so the owner's checkout is untouched
-# and the onboarding agent can run the loop itself. Only its own onboarding lane is open to an agent.
+# and an agent can run the loop itself: what a rehearsal creates, it removes.
 # req: R87 R60
 # source: onboarding RideTracker: rehearsing needed aw try and recreating the human's containers
 # milestone: M12
@@ -24,22 +24,17 @@ exec sh $WORK/nothing-left.sh
 exec aw rehearse onboard-workspace
 stdout 'The rehearsal passed'
 
-# An agent: its own onboarding lane only, and never the owner's checkout.
-! exec awtest-hook -harness codex bash 'aw rehearse'
-stderr 'only the human'
+# An agent may run it anywhere, in a harness that cannot ask too.
+exec awtest-hook -harness codex bash 'aw rehearse'
+! stdout .
 cd .worktrees/01
 exec awtest-hook bash 'aw rehearse'
 ! stdout .
 cd ../..
 env CLAUDE_CODE_SESSION_ID=s-1
-! exec aw rehearse
-stderr 'only for the human'
-! exec aw rehearse onboard-workspace
-stderr 'may only rehearse its own onboarding lane'
-cd .worktrees/02
-! exec aw rehearse
-stderr 'may only rehearse its own onboarding lane'
-cd ../01
+exec aw rehearse onboard-workspace
+stdout 'The rehearsal passed'
+cd .worktrees/01
 exec aw rehearse
 stdout 'The rehearsal passed'
 

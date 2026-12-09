@@ -1,4 +1,4 @@
-# An agent may rerun its own lane's setup. Plain aw setup and any other lane's setup stay with the human.
+# An agent may rerun its own lane's setup. Any other lane's setup stays with the human.
 # req: R31 R64
 # source: spec owner decision 2026-11-08
 # milestone: M5
@@ -14,8 +14,6 @@ exec aw setup first
 stdout 'Lane first is set up'
 ! exec aw setup second
 stderr 'an agent may only rerun its own lane'
-! exec aw setup
-stderr 'only for the human'
 cd ../..
 env CLAUDE_CODE_SESSION_ID=
 exec aw setup second

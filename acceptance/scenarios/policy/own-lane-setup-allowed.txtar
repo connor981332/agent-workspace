@@ -1,5 +1,6 @@
 # The guard lets a lane agent retry its own lane's setup, with the flags that go with a lane and
-# the lane named any way the command accepts, and nothing wider.
+# the lane named any way the command accepts. Another lane's setup goes to the human. The whole
+# workspace's is safe to rerun, so it goes through with a note, unless it would start containers.
 # req: R31 R64
 # source: spec owner decision 2026-11-08; dogfood 0.4 bug report (flags, lane number)
 # milestone: M5
@@ -30,7 +31,13 @@ exec awtest-hook bash 'aw setup 2 --project web'
 stdout '"permissionDecision":"ask"'
 exec awtest-hook bash 'aw setup --project web'
 stdout '"permissionDecision":"ask"'
-! exec awtest-hook -harness codex bash 'aw setup'
-stderr 'only the human'
+exec awtest-hook bash 'aw setup'
+stdout 'already set up here'
+! stdout '"ask"'
+exec awtest-hook bash 'aw setup --harness claude --containers=false --json'
+! stdout '"ask"'
+exec awtest-hook bash 'aw setup --containers'
+stdout '"permissionDecision":"ask"'
+exec awtest-hook -harness codex bash 'aw setup'
 ! exec awtest-hook -harness codex bash 'aw setup other'
 stderr 'only the human'

@@ -393,8 +393,8 @@ var ownerOnly = map[string]string{
 	"new": "starts a session", "resume": "reopens sessions", "open": "starts a session",
 	"park": "shelves a lane", "unpark": "restores a lane", "discard": "abandons a lane's work",
 	"pair": "grants a pair session", "move-to-lane": "moves the owner's work", "try": "changes the owner checkout",
-	"setup": "sets up the workspace", "onboard": "starts an onboarding session", "rehearse": "rehearses onboarding", "delegate": "grants authority",
-	"upgrade": "changes the pinned version", "init": "creates a workspace",
+	"setup": "sets up the workspace", "delegate": "grants authority",
+	"upgrade":    "changes the pinned version",
 	"containers": "starts, recreates or stops shared containers",
 	"infra":      "takes down the shared infrastructure", "supervise": "installs a user service",
 	"add": "changes the workspace's modules or projects", "eject": "changes what aw manages",
@@ -447,8 +447,13 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 	if sub == "setup" && ownLaneSetup(s, rest) {
 		return allow()
 	}
-	if sub == "rehearse" && s.LaneRoot != "" && (len(rest) == 0 || len(rest) == 1 && rest[0].Known && ownLaneRef(s, rest[0].Text)) {
-		return allow() // on a throwaway copy of its own lane; aw checks the lane again when it runs
+	if sub == "setup" || sub == "add" {
+		if s.NotSetUp {
+			return allow() // bootstrap: there are no lanes, seats or guards to protect yet (trust.md)
+		}
+		if sub == "setup" && workspaceSetup(rest) {
+			return allowWith(problem.New("aw: this workspace is already set up here; running aw setup again is safe, and it refreshes the hooks and instructions and installs what changed in the human's checkout", ""))
+		}
 	}
 	if s.Housekeeping && HousekeepingOperation(sub, wordTexts(rest), s.HousekeepingRetries) && wordTexts(rest) != nil {
 		return allow()
@@ -535,6 +540,24 @@ func Delegable(command string, args []string) bool {
 		return len(args) > 0 && args[0] == "up"
 	}
 	return false
+}
+
+// workspaceSetup reports whether this is aw setup for the whole workspace, which is safe to rerun
+// (R12). Starting containers is not part of that: they are shared.
+func workspaceSetup(rest []shell.Word) bool {
+	for i := 0; i < len(rest); i++ {
+		if !rest[i].Known {
+			return false
+		}
+		switch t := rest[i].Text; {
+		case t == "--json", t == "--containers=false", strings.HasPrefix(t, "--harness="):
+		case t == "--harness" && i+1 < len(rest) && rest[i+1].Known:
+			i++
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // ownLaneSetup reports whether this is a lane agent retrying its own lane's setup: its hooks are the

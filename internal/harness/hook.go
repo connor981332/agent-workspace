@@ -261,6 +261,7 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 	switch {
 	case errors.Is(err, state.ErrNoState):
 		// Before setup there is no state, and nothing is attached.
+		scope.NotSetUp = true
 	case err != nil:
 		return scope, pendingNotes{}, err
 	default:

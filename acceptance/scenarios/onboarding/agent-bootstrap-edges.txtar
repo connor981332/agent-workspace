@@ -1,0 +1,48 @@
+# Around an agent's bootstrap: a teammate's clone already has aw's hooks, and setup still runs there
+# without asking, once; onboarding a workspace that is already set up grants nothing by itself; and the
+# flags meant for a second agent are refused with the command that works.
+# req: R12 R60 R85
+# source: plans/agent-trust.md, phase 1
+# milestone: M12
+
+owner-may-change
+stubs claude
+workspace solo --single --init
+exec aw setup --harness claude
+exec git add -A
+exec git commit -q -m 'aw setup'
+exec git push -q
+exec git clone -q $WORK/remotes/solo.git $WORK/clone
+cd $WORK/clone
+
+# A clone with hooks, where this person has not run setup.
+exec awtest-hook -session s-1 bash 'bin/aw setup'
+! stdout .
+exec awtest-hook -session s-1 bash 'bin/aw add module browser'
+! stdout .
+env CLAUDE_CODE_SESSION_ID=s-1
+exec aw setup --json
+json stdout .pair_session claude:s-1
+exec awtest-hook -session s-1 write README.md
+! stdout .
+
+# Set up: a later session is not paired by running setup or onboard.
+env CLAUDE_CODE_SESSION_ID=s-2
+exec awtest-hook -session s-2 bash 'bin/aw setup'
+stdout 'already set up here'
+exec aw setup --json
+! stdout pair_session
+exec awtest-hook -session s-2 bash 'bin/aw onboard'
+! stdout .
+exec aw onboard
+stdout 'bin/aw pair --session claude:s-2'
+! stdout 'not a Git repository'
+! exec awtest-hook -session s-2 write README.md
+exec awtest-hook -session s-2 bash 'bin/aw pair --session claude:s-2'
+stdout '"permissionDecision":"ask"'
+
+! exec aw onboard --lane
+stderr 'run bin/aw onboard without them'
+exec aw audit
+stdout 'aw-workspace-audit'
+! grep 'aw-workspace' $STUB_LOG

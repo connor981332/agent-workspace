@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +18,9 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
+	"github.com/connor981332/agent-workspace/internal/problem"
+	"github.com/connor981332/agent-workspace/internal/sessions"
+	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -35,9 +39,12 @@ func ensureIndividual(c *config.Config, harness string, in io.Reader, out *ui.Ou
 	if len(installed) > 0 {
 		suggested = installed[0]
 	}
+	if who, err := sessions.Identify(os.Getenv, "", ""); err == nil && who.Known() && harnessWord.MatchString(who.Harness) {
+		suggested = who.Harness // the harness the person already uses here
+	}
 	if harness == "" {
 		harness = suggested
-		if ui.Interactive(in) {
+		if canAsk(in) {
 			if v := ui.Ask(in, out, fmt.Sprintf("Which harness should aw new start? Found: %s [%s]", strings.Join(installed, ", "), suggested)); v != "" {
 				harness = v
 			}
@@ -68,10 +75,84 @@ func reportSecrets(owner string, c *config.Config, stderr *ui.Out) {
 	}
 }
 
+// canAsk reports whether a person can answer a question here. An agent's tool call may have a
+// terminal, and nobody at it.
+func canAsk(in io.Reader) bool { return ui.Interactive(in) && !ui.Agent() }
+
+// containersFlag is the answer to whether aw setup starts containers: the --containers flag's, or none.
+type containersFlag struct{ answered, start bool }
+
+func containersAnswer(cmd *cobra.Command) containersFlag {
+	start, _ := cmd.Flags().GetBool("containers")
+	return containersFlag{answered: cmd.Flags().Changed("containers"), start: start}
+}
+
+const containersUsage = "start the containers without asking; --containers=false leaves them"
+
+// needsContainersAnswer stops a setup that would have to ask whether to start containers where
+// nobody can answer, before it changes anything, and names the flag that answers it.
+func needsContainersAnswer(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config) error {
+	if containersAnswer(cmd).answered || canAsk(cmd.InOrStdin()) {
+		return nil
+	}
+	var what []string
+	for _, name := range slices.Sorted(maps.Keys(c.Projects)) {
+		if c.Projects[name].InContainer() {
+			what = append(what, name+"'s container")
+		}
+	}
+	if app.InfraOf(ws, c).Configured() {
+		what = append(what, "the shared infrastructure")
+	}
+	if len(what) == 0 {
+		return nil
+	}
+	return problem.Errorf("setup needs to know whether to start %s, and there is no terminal to ask at; nothing was changed", strings.Join(what, " and ")).
+		WithFix(fmt.Sprintf("run %s --containers to start them, or %s --containers=false to leave them", cmd.CommandPath(), cmd.CommandPath()))
+}
+
+// pairSetupSession records the agent session that sets the workspace up as a pair session, and
+// returns it as harness:id, or "". The human is there, setting the workspace up with it, and a harness
+// may apply the hooks setup installs to this same session (Claude Code does, within seconds), which
+// would otherwise stop it half way (docs/spec/trust.md, "Bootstrap"). It is only for a workspace that
+// was not set up before, where the session was not held to anything yet.
+func pairSetupSession(cmd *cobra.Command, ws *workspace.Workspace) (string, error) {
+	dir, err := ws.StateDir()
+	if err != nil {
+		return "", err
+	}
+	s, err := state.Open(dir, state.ReadOnly)
+	if err == nil {
+		s.Close()
+	}
+	first := errors.Is(err, state.ErrNoState)
+	if !first || ws.LaneRoot != "" || agentContext() == "" {
+		return "", nil
+	}
+	who, err := sessions.Identify(os.Getenv, "", "")
+	if err != nil || !who.Known() {
+		return "", nil // a harness that does not say which session this is
+	}
+	w, err := openForWrite()
+	if err != nil {
+		return "", err
+	}
+	defer w.Close()
+	rec := state.Session{Harness: who.Harness, HarnessSession: who.Session}
+	if who.PID > 0 {
+		if start, err := app.ProcessStart(who.PID); err == nil {
+			rec.PID, rec.PIDStart = who.PID, start
+		}
+	}
+	return who.Harness + ":" + who.Session, savePair(cmd.Context(), w.Store, rec)
+}
+
 // installOwner installs dependencies in the owner checkout, skipping those whose stamp has not
 // changed. A project in a container needs its container, which starts only if the human says so
 // (R49). One failure does not stop the rest, and the first is returned.
-func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config, startContainers, quiet bool) error {
+func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config, containersChoice containersFlag, quiet bool) error {
+	startContainers := containersChoice.start
+	ask := !containersChoice.answered && canAsk(cmd.InOrStdin())
 	ctx, out, errOut := cmd.Context(), ui.NewOut(cmd.OutOrStdout()), ui.NewOut(cmd.ErrOrStderr())
 	if quiet {
 		out = errOut
@@ -96,13 +177,13 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 	}
 	slices.Sort(names)
 	slices.Sort(containers)
-	if len(containers) > 0 && !startContainers {
-		startContainers = ui.Interactive(cmd.InOrStdin()) && ui.Confirm(cmd.InOrStdin(), out, fmt.Sprintf("Start the containers for %s now?", strings.Join(containers, ", ")))
+	if len(containers) > 0 && ask {
+		startContainers = ui.Confirm(cmd.InOrStdin(), out, fmt.Sprintf("Start the containers for %s now?", strings.Join(containers, ", ")))
 	}
 	stateDir := filepath.Dir(w.Store.Path())
 	infra := app.InfraOf(ws, c)
-	if infra.Configured() && len(containers) == 0 && !startContainers {
-		startContainers = ui.Interactive(cmd.InOrStdin()) && ui.Confirm(cmd.InOrStdin(), out, "Start the shared infrastructure now?")
+	if infra.Configured() && len(containers) == 0 && ask {
+		startContainers = ui.Confirm(cmd.InOrStdin(), out, "Start the shared infrastructure now?")
 	}
 	if infra.Configured() && startContainers {
 		if err := infra.Up(ctx, errOut); err != nil {

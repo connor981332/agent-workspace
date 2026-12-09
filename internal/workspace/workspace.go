@@ -119,6 +119,16 @@ func GitCommonDir(dir string) (string, error) {
 // owner checkout.
 const LocalStateDir = ".aw/state"
 
+// What aw says about a workspace that is not a Git repository: it works, and aw recommends one. aw
+// init, aw doctor and aw onboard all say it in these words.
+const (
+	PlainAdvice = "aw works in a folder that is not a Git repository, and lanes cover the projects, which are. " +
+		"But workspace.toml, the hook scripts and the agents' instructions then have no history, diff or undo, " +
+		"a team cannot share them, and a change a lane makes to them has no branch: it stays in that lane until someone copies it out. " +
+		"aw recommends making the workspace a Git repository. It is not required, and it can be done at any time."
+	MakeRepository = `git init && bin/aw setup && git add -A && git commit -m "Add the workspace"`
+)
+
 // IsGitRepo reports whether dir has a .git of its own.
 func IsGitRepo(dir string) bool {
 	_, err := os.Lstat(filepath.Join(dir, ".git"))

@@ -78,15 +78,25 @@ installs aw, creates the workspace, reads the repositories and proposes the conf
 diagnoses its own failures along the way.
 
 - **`aw onboard` from an agent** runs setup, prints its report, and gives the calling agent the
-  workspace-design skill. It does not start a second agent. The proposal still lands on a lane
-  branch for the human's review (principle 9).
+  workspace-design skill. It does not start a second agent. The agent makes its proposal in place, in
+  the owner checkout, rehearses it there, and the human reviews it with the agent. In a Git
+  workspace, `aw move-to-lane` gives it a branch when they want one. (Decided by the spec owner,
+  2026-12-08: the workspace's own files need no lane.)
+- **A workspace that is not a Git repository** works, and aw says once, at `aw init` and at `aw
+  onboard`, what that costs and that it recommends a repository. The human chooses, and can change
+  their mind at any time: aw's state and lanes stay. What a lane changes beside the projects has no
+  branch there, so aw counts it as the lane's work, and keeps the lane until it is copied out or deleted.
 - **Nothing asks at a terminal.** Every question setup asks, such as whether to start containers,
   has a flag that answers it, and a non-interactive run that needs an answer stops and names that
   flag.
-- **The session that ran setup** may not have the hooks setup installed, since a harness can read
-  its hooks only when a session starts. That session acts as a pair session would: the human is
-  there, setting the workspace up with it. When setup finishes, it says so, and says that lane work
-  starts in a new session.
+- **The session that ran setup** is a pair session: the human is there, setting the workspace up with
+  it. Setup records it as one before it installs the hooks, because a harness may apply them to the
+  running session. Claude Code does, within seconds; another may read its hooks only when a session
+  starts. Either way the session missed the instructions a new one starts with, so when setup
+  finishes it says so, and says that lane work starts in a new session. Only the first setup in a
+  checkout does this; a later one grants nothing.
+- **A mistake in the configuration** is the pair session's to fix: while `workspace.toml` is invalid, its
+  file tools may still read and edit it and `.aw/`.
 
 ## The owner checkout
 

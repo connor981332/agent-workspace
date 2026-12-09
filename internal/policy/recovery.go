@@ -1,27 +1,31 @@
 package policy
 
 import (
-	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/shell"
+	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
 // decideBroken decides a call while the workspace's configuration cannot be read. The guards fail
 // closed, except for the way back out: aw's diagnostics, Git commands that only read what Git
-// tracks, and, for a pair session acting for the human, switching branch and upgrading aw.
+// tracks, and, for a pair session acting for the human, fixing the configuration, switching branch
+// and upgrading aw.
 // Anything else is refused with what still works.
 func decideBroken(s Scope, c Call, cwd shell.Dir) Decision {
 	refuse := func() Decision {
-		also := ""
 		if s.Role == Pair {
-			also = ", git switch, bin/aw upgrade"
+			return deny("config", problem.Errorf("the workspace configuration is invalid, so guards cannot decide: %s", s.Broken).WithFix("fix workspace.toml with your file tools, which may read and edit it and .aw/; bin/aw config validate checks it, and bin/aw doctor, git status, git log, git diff, git switch and bin/aw upgrade work too").Protecting("every lane and the owner checkout, while the guards cannot read their configuration"))
 		}
-		return deny("config", problem.Errorf("the workspace configuration is invalid, so guards cannot decide: %s", s.Broken).WithFix(fmt.Sprintf("bin/aw doctor, bin/aw config validate, git status, git log and git diff%s still work; the human fixes workspace.toml, or runs bin/aw upgrade if it needs a newer aw", also)).Protecting("every lane and the owner checkout, while the guards cannot read their configuration"))
+		return deny("config", problem.Errorf("the workspace configuration is invalid, so guards cannot decide: %s", s.Broken).WithFix("bin/aw doctor, bin/aw config validate, git status, git log and git diff still work; the human fixes workspace.toml, or runs bin/aw upgrade if it needs a newer aw").Protecting("every lane and the owner checkout, while the guards cannot read their configuration"))
 	}
 	if c.Tool != Shell {
+		if s.Role == Pair && s.configFiles(c.Paths, cwd) {
+			return allow()
+		}
 		return refuse() // the secrets a read could reach are named in the configuration
 	}
 	p, err := shell.Parse(c.Command, cwd, &shell.Env{Home: s.Home})
@@ -34,6 +38,19 @@ func decideBroken(s Scope, c Call, cwd shell.Dir) Decision {
 		}
 	}
 	return allow()
+}
+
+// configFiles reports whether paths are all the workspace's own configuration: workspace.toml and what
+// is in .aw, but not aw's state.
+func (s Scope) configFiles(paths []string, cwd shell.Dir) bool {
+	for _, p := range paths {
+		abs, ok := absolute(p, cwd)
+		if !ok || abs != filepath.Join(s.Owner, "workspace.toml") && !within(abs, filepath.Join(s.Owner, ".aw")) ||
+			within(abs, filepath.Join(s.Owner, filepath.FromSlash(workspace.LocalStateDir))) {
+			return false
+		}
+	}
+	return len(paths) > 0
 }
 
 // recoveryCommand is one command of the way back out.

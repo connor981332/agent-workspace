@@ -19,7 +19,7 @@ grep '/jobs' .gitignore
 exec aw config validate
 ! grep 'projects.jobs' $OWNER/workspace.toml
 
-# In the owner checkout it stays the human's.
+# In the owner checkout the human decides.
 cd $OWNER
-! exec aw add project other https://example.com/other.git
-stderr 'only for the human'
+exec awtest-hook -session s-2 bash 'bin/aw add project other https://example.com/other.git'
+stdout '"permissionDecision":"ask"'

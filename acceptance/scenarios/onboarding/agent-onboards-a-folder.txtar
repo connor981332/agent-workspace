@@ -1,0 +1,87 @@
+# An agent session, in a folder that holds only Git repositories, gets from aw init to a rehearsed
+# configuration with nobody running anything for it: no command is refused, no question waits at a
+# terminal, no second agent starts, and the hooks setup installs do not stop the session that ran it.
+# req: R1 R12 R60 R85 R87
+# source: plans/agent-trust.md, phase 1
+# milestone: M12
+
+owner-may-change
+stubs claude
+exec mkdir -p $WORK/folder/web $WORK/folder/api
+exec git -C $WORK/folder/web init -q -b main
+exec git -C $WORK/folder/web commit -q --allow-empty -m first
+exec git -C $WORK/folder/api init -q -b main
+exec git -C $WORK/folder/api commit -q --allow-empty -m first
+cd $WORK/folder
+env CLAUDE_CODE_SESSION_ID=s-1
+
+exec aw init
+stdout 'Projects: api, web'
+stdout 'aw recommends making the workspace a Git repository. It is not required'
+stdout 'Tell the human this'
+stdout 'Next: bin/aw onboard'
+
+exec aw onboard
+stdout 'is now a pair session'
+stdout 'Use the aw-workspace-design skill'
+stdout '\.agents/skills/aw-workspace-design/SKILL.md'
+stdout 'This workspace is not a Git repository. Tell the human once'
+stdout 'You are a pair session in the owner checkout'
+exists .agents/skills/aw-workspace-design/SKILL.md
+! grep 'aw-workspace-design' $STUB_LOG
+grep 'harness = "claude"' $XDG_CONFIG_HOME/agent-workspace/folder.toml
+
+# The hooks are live now. The same session writes the proposal and checks it.
+exec awtest-hook -session s-1 write workspace.toml
+! stdout .
+exec awtest-hook -session s-1 write docs/workspace-design.md
+! stdout .
+# A mistake in the configuration is the agent's to fix: while it is invalid, its file tools still reach
+# it, and nothing else. Another session is not the one to fix it.
+exec sh -c 'printf "\n[projects.web.servers.app]\nport_env = 1\n" >> workspace.toml'
+! exec awtest-hook -session s-1 read web/README.md
+stderr 'fix workspace.toml with your file tools'
+exec awtest-hook -session s-1 read workspace.toml
+exec awtest-hook -session s-1 edit workspace.toml
+! stdout .
+exec awtest-hook -session s-1 edit .aw/instructions.md
+! exec awtest-hook -session s-1 write .aw/state/state.db
+! exec awtest-hook -session s-2 edit workspace.toml
+stderr 'the human fixes workspace.toml'
+cp $WORK/proposal.toml workspace.toml
+exec awtest-hook -session s-1 bash 'bin/aw config validate && bin/aw doctor'
+! stdout .
+exec aw config validate
+exec awtest-hook -session s-1 bash 'bin/aw rehearse'
+! stdout .
+exec aw rehearse
+stdout 'The rehearsal passed'
+
+# Another session has no such standing.
+! exec awtest-hook -session s-2 write workspace.toml
+stderr 'not attached to a lane'
+
+# It works the same once the human chooses a repository.
+exec git init -q -b main
+exec aw setup
+! stdout 'is now a pair session'
+exec git add -A
+exec git commit -q -m 'the workspace'
+exec awtest-hook -session s-1 write workspace.toml
+! stdout .
+
+-- proposal.toml --
+[workspace]
+name = "Folder"
+namespace = "folder"
+schema = 1
+
+[projects.web]
+smoke = "true"
+
+[projects.web.servers.app]
+command = "exec awtest-server -port {port}"
+port = 43300
+ready = "awtest-http 127.0.0.1:{port}"
+
+[projects.api]

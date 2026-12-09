@@ -9,6 +9,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/launcher"
 	"github.com/connor981332/agent-workspace/internal/ui"
+	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
 func newInitCmd() *cobra.Command {
@@ -16,8 +17,9 @@ func newInitCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Make the current Git repository a workspace, pinned to this aw",
-		Long: `Make the current Git repository a workspace, pinned to this version of aw.
+		Short: "Make the current directory a workspace, pinned to this aw",
+		Long: `Make the current directory a workspace, pinned to this version of aw. It may be a Git repository, which
+aw recommends, or a plain folder that holds your projects' repositories.
 
 It writes workspace.toml (one project per Git repository found directly inside, or the repository
 itself), .aw/version and .aw/lock (the pin and its checksums), bin/aw (the launcher), .aw/managed,
@@ -47,7 +49,17 @@ The checksums come from the release, or from $AW_MIRROR when it is set.`,
 			if len(res.Missing) > 0 {
 				out.Printf("Warning: the release has no binary for %s, so bin/aw will refuse to run there.\n", strings.Join(res.Missing, ", "))
 			}
-			out.Println("Next: review workspace.toml, commit these files, and run bin/aw doctor.")
+			if !res.Git {
+				out.Println("Note: this workspace is not a Git repository. " + workspace.PlainAdvice + " To make it one: " + workspace.MakeRepository)
+				if ui.Agent() {
+					out.Println("Tell the human this, and let them choose. Carry on either way.")
+				}
+			}
+			next := "Next: bin/aw onboard sets this workspace up and designs its configuration."
+			if res.Git {
+				next += " Commit these files when you are ready; nothing waits for it."
+			}
+			out.Println(next)
 			return nil
 		}),
 	}
