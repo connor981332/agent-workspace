@@ -1,0 +1,32 @@
+# A branch name is the lane's only while the branch it made has it. One the lane deleted, and the human
+# then made, is the human's. The base branch's name is never a lane's, so that a lane cannot come to
+# own, and push, main.
+# req: R59
+# source: plans/agent-trust.md, decision 1
+# milestone: M12
+
+workspace shop --eager --init --repos web,api
+exec aw setup
+exec aw attach 'one'
+owner-may-change
+cd web/.worktrees/01
+exec git branch extra
+exec git branch -f extra HEAD
+exec git pack-refs --all
+exec git branch -f extra HEAD
+exec git branch -D extra
+exec git -C $OWNER/web branch extra
+exec git commit -q --allow-empty -m 'lane work'
+! exec git branch -f extra HEAD
+stderr 'refs/heads/extra'
+! exec git branch -D extra
+
+exec git -C $OWNER/web switch -q -c elsewhere
+exec git -C $OWNER/web branch -D main
+! exec git branch main
+stderr 'main is the branch lanes are merged into, so choose another name'
+exec git branch mine
+exec git branch -m mine main
+exec git switch -q main
+stderr 'main is not a branch this lane made'
+! exec git commit -q --allow-empty -m x

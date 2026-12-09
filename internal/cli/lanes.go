@@ -331,14 +331,23 @@ func printDiscardPreview(cmd *cobra.Command, m *lanes.Manager, l state.Lane, for
 	}
 	errOut := ui.NewOut(cmd.ErrOrStderr())
 	any := false
-	for _, r := range ss[0].Repos {
-		if r.Ahead == 0 && r.Dirty == 0 {
-			continue
-		}
+	heading := func() {
 		if !any {
 			errOut.Printf("Lane %s has work of its own; its branches would be archived under refs/aw/archive/%s/<time>:\n", l.Name, l.Name)
 			any = true
 		}
+	}
+	for _, r := range ss[0].Repos {
+		for _, o := range r.Others {
+			if o.Ahead > 0 {
+				heading()
+				errOut.Printf("  %s (%s): %d commit%s, %s\n", ui.Clean(r.Project), ui.Clean(o.Branch), o.Ahead, ui.Plural(o.Ahead), o.Push)
+			}
+		}
+		if r.Ahead == 0 && r.Dirty == 0 {
+			continue
+		}
+		heading()
 		line := fmt.Sprintf("  %s: %d commit%s, %s", ui.Clean(r.Project), r.Ahead, ui.Plural(r.Ahead), r.Push)
 		if r.Dirty > 0 {
 			if force {

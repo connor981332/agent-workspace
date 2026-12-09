@@ -28,7 +28,7 @@ type forgeAnswer struct {
 }
 
 func forgeKey(r state.LaneRepo, head string) string {
-	return r.Path + "\x00" + r.BaseRef + "\x00" + head
+	return r.Path + "\x00" + r.BaseRef + "\x00" + r.Branch + "\x00" + head
 }
 
 func (m *Manager) forgeCachePath() string { return filepath.Join(m.archiveStateDir(), forgeCacheFile) }
@@ -45,16 +45,15 @@ func (m *Manager) readForgeCache() map[string]forgeAnswer {
 	return out
 }
 
-// recordForgeAnswer keeps the latest answer for a lane repository's head, dropping entries for heads
-// the repository has since left. It is a cache: losing a race with another sweep loses nothing.
+// recordForgeAnswer keeps the latest answer for a lane branch's head, dropping entries for heads the
+// branch has since left. It is a cache: losing a race with another sweep loses nothing.
 func (m *Manager) recordForgeAnswer(r state.LaneRepo, head string, a forgeAnswer) {
 	if m.Store == nil {
 		return
 	}
 	all := m.readForgeCache()
-	prefix := r.Path + "\x00" + r.BaseRef + "\x00"
 	for k := range all {
-		if strings.HasPrefix(k, prefix) {
+		if strings.HasPrefix(k, forgeKey(r, "")) {
 			delete(all, k)
 		}
 	}

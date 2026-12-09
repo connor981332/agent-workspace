@@ -1,0 +1,106 @@
+# A lane owns every branch it makes: status, handoff, push and sweep cover all of them, and the lane is
+# recyclable only when every one is merged. A branch it did not make stays someone else's.
+# req: R59 R78 R27
+# source: plans/agent-trust.md, decision 1
+# milestone: M12
+
+workspace shop --eager --init --repos web,api
+exec aw setup
+exec git -C web branch keep
+owner-snapshot
+exec aw attach 'big ticket'
+cd web/.worktrees/01
+exec awtest-hook bash 'git switch -c part-two'
+! stdout .
+
+exec sh -c 'echo 1 > one.txt && git add one.txt && git commit -q -m one'
+exec git switch -q -c part-two origin/main
+exec sh -c 'echo 2 > two.txt && git add two.txt && git commit -q -m two'
+exec git branch part-three
+exec git branch -D part-three
+
+# The status has both, whichever is checked out.
+exec aw recap --json
+json stdout .lanes[0].repos[2].branch part-two
+json stdout .lanes[0].repos[2].other_branches[0].branch aw/big-ticket
+json stdout .lanes[0].repos[2].other_branches[0].ahead 1
+exec aw recap
+stdout 'web \(aw/big-ticket\) [0-9a-f]+: not pushed'
+
+# Someone else's branch can be looked at, not changed, and neither can the base's name be taken.
+exec git switch -q keep
+stderr 'aw: note: keep is not a branch this lane made'
+! exec git commit -q --allow-empty -m x
+stderr 'git switch -c <new-name> starts a branch of the lane''s own from here'
+! exec aw finish --summary x
+stderr 'web is on keep, not the lane''s branch aw/big-ticket'
+exec git switch -q part-two
+! stderr 'aw: note'
+
+# The handoff covers both. Checking the other one out changes nothing, and a commit on it does.
+exec aw finish --summary 'two parts'
+exec git switch -q aw/big-ticket
+exec aw recap
+stdout 'ready for review'
+exec git commit -q --allow-empty -m 'one more'
+exec aw recap
+stdout 'changed since its handoff'
+exec git reset -q --hard HEAD~1
+
+# Every branch is pushed, and --as names the checked-out one.
+owner-may-change
+exec aw push
+stdout 'web: pushed aw/big-ticket to origin/aw/big-ticket'
+stdout 'web: pushed part-two to origin/part-two'
+exec git commit -q --allow-empty -m 'again'
+exec aw push --as team/KEY-1
+stdout 'web: pushed aw/big-ticket to origin/team/KEY-1'
+! stdout 'part-two'
+
+# A backup is of every branch.
+exec aw backup before
+exec git switch -q part-two
+exec git commit -q --allow-empty -m 'a mistake'
+exec git switch -q aw/big-ticket
+exec git commit -q --allow-empty -m 'another'
+exec aw backup --restore before
+exec git log -1 --format=%s part-two
+stdout '^two$'
+exec git log -1 --format=%s
+stdout '^again$'
+
+# One branch merged is not the lane merged.
+cd $OWNER
+exec git -C web merge -q --no-edit aw/big-ticket
+exec git -C web push -q origin main
+exec aw sweep
+stdout 'web \(part-two\): not proven merged'
+exec aw sweep --apply
+exec git -C web rev-parse --verify refs/heads/part-two
+
+# Both are, so both branches go, and the branch that is not the lane's stays.
+exec git -C web merge -q --no-edit part-two
+exec git -C web push -q origin main
+exec aw sweep --apply
+! exec git -C web rev-parse --verify --quiet refs/heads/part-two
+! exec git -C web rev-parse --verify --quiet refs/heads/aw/big-ticket
+exec git -C web rev-parse --verify refs/heads/keep
+
+# The next lane starts with none of them, so a branch of that name made by the human is the human's.
+exec git -C web branch part-two
+exec aw attach 'next'
+cd web/.worktrees/01
+exec sh -c 'echo 3 > three.txt && git add three.txt && git commit -q -m unmerged'
+! exec git branch -f part-two HEAD
+stderr 'refs/heads/part-two'
+
+# Discarding archives each branch, under a name that tells them apart.
+exec git switch -q -c feat/extra.1
+exec git commit -q --allow-empty -m 'extra'
+cd $OWNER
+exec aw discard next --yes
+stdout 'web refs/aw/archive/next/'
+stdout 'web \(feat/extra.1\) refs/aw/archive/next.feat-extra-1/'
+! exec git -C web rev-parse --verify --quiet refs/heads/feat/extra.1
+exec aw archives
+stdout 'next.feat-extra-1'

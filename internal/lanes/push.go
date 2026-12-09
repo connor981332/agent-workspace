@@ -36,15 +36,16 @@ type PushOptions struct {
 	Lease string
 }
 
-// Push pushes a lane's branch to origin, under the team's name for it when that differs from aw's
+// Push pushes a lane's branches to origin, each under the team's name for it when that differs from aw's
 // (plans/agent-feedback.md, item 9). The lane keeps its own branch, and the upstream is set to the
 // remote name, which is recorded so that recap, finish and sweep find the change on the forge.
 //
-// Without names it pushes every repository with the lane's own commits, and every one pushed before.
+// It pushes every branch with commits of the lane's own, and every one pushed before; opts.As names one
+// branch, so it pushes only the checked-out one. Without names that is in every repository.
 // With a lease it may rewrite the remote branch, but never over commits aw has not seen there.
 func (m *Manager) Push(ctx context.Context, l state.Lane, opts PushOptions, only []string) ([]PushResult, error) {
 	as := opts.As
-	repos, err := state.LaneRepos(m.Store.DB(), l.Number)
+	repos, err := m.laneRepos(ctx, m.Store.DB(), l.Number)
 	if err != nil {
 		return nil, err
 	}
@@ -63,13 +64,30 @@ func (m *Manager) Push(ctx context.Context, l state.Lane, opts PushOptions, only
 		}
 	}
 	var out []PushResult
+	type target struct {
+		r       state.LaneRepo
+		current bool
+	}
+	var targets []target
 	for _, r := range repos {
-		key := repoKey(r)
-		g := run.In(r.Path)
-		if len(only) > 0 && !slices.Contains(only, key) {
+		if len(only) > 0 && !slices.Contains(only, repoKey(r)) {
 			continue
 		}
-		if len(only) == 0 && r.Published == "" && ownCommits(ctx, g, r) == 0 {
+		on, err := currentBranch(ctx, r)
+		if err != nil {
+			on = r // on another branch, or none: the lane's own are still its to push
+		}
+		for _, b := range m.branchesOf(ctx, r) {
+			if b.Branch == on.Branch || as == "" {
+				targets = append(targets, target{b, b.Branch == on.Branch})
+			}
+		}
+	}
+	for _, t := range targets {
+		r := t.r
+		key := repoKey(r)
+		g := run.In(r.Path)
+		if (len(only) == 0 || !t.current) && r.Published == "" && ownCommits(ctx, g, r, "refs/heads/"+r.Branch) == 0 {
 			continue
 		}
 		name := as
@@ -105,7 +123,7 @@ func (m *Manager) Push(ctx context.Context, l state.Lane, opts PushOptions, only
 			published = ""
 		}
 		if published != r.Published {
-			if err := m.Store.Write(ctx, func(tx *sql.Tx) error { return state.SetPublished(tx, l.Number, r.Project, published) }); err != nil {
+			if err := m.Store.Write(ctx, func(tx *sql.Tx) error { return state.SetPublished(tx, l.Number, r.Project, r.Branch, published) }); err != nil {
 				return out, fmt.Errorf("%s was pushed as %s, but that could not be recorded (%v) → run aw push again", key, name, err)
 			}
 		}

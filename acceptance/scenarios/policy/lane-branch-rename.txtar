@@ -1,33 +1,59 @@
-# A lane keeps its branch, which aw tracks its work by. Renaming it, or making another, is refused
-# before Git runs, with the push form that publishes under the team's name. A lane whose branch went
-# missing anyway (a rename the ref hook cannot see) is told how to get it back.
+# A lane may rename its branch, though Git never shows its ref hook the new name: aw finds it through
+# the branch's reflog. Where there is no reflog to tell by, the next commit is refused with the way back.
 # req: R58 R59
+# changed: renaming was refused before Git ran (plans/agent-trust.md, phase 4).
 # source: plans/agent-feedback.md, item 9
 # milestone: M12
 
-workspace shop --eager --init
+workspace shop --eager --init --repos web,api
 exec aw setup
+exec git -C web branch keep
 owner-snapshot
 exec aw attach 'add feature flag'
 cd web/.worktrees/01
 
-! exec awtest-hook bash 'git branch -m connor/KEY-1'
-stderr 'a lane keeps its branch, aw/feature-flag'
-stderr 'bin/aw push --as <name>'
-! exec awtest-hook bash 'git branch connor/KEY-1'
-stderr 'would make a new branch'
-! exec awtest-hook bash 'git switch -c connor/KEY-1'
-stderr 'bin/aw push --as'
-exec awtest-hook bash 'git branch --show-current && git branch -vv'
-exec awtest-hook bash 'git switch -c aw/feature-flag'
-
-# Git lets the rename through, since its ref hook only sees the old name go. The next commit is
-# refused with the way back, and that way works.
+exec awtest-hook bash 'git branch -m connor/KEY-1'
+! stdout .
 exec git branch -m connor/KEY-1
-exec sh -c 'echo x > f.txt && git add f.txt'
-! exec git commit -q -m 'lane work'
+exec aw recap --json
+json stdout .lanes[0].repos[2].branch connor/KEY-1
+exec git commit -q --allow-empty -m 'lane work'
+# Twice over, with no commit in between, and back again.
+exec git branch -m KEY-2
+exec git branch -m KEY-3
+exec sh -c 'echo x > f.txt && git add f.txt && git commit -q -m more'
+exec aw finish --summary 'done'
+exec aw recap
+stdout 'ready for review'
+exec git branch -m KEY-3 aw/feature-flag
+exec git commit -q --allow-empty -m 'back on the first name'
+
+# It may not be renamed over someone else's. Refused inside Git, that leaves the lane's branch gone, so
+# it is refused before, and the ref hook's refusal says how to bring the branch back.
+! exec awtest-hook bash 'git branch -M aw/feature-flag keep'
+stderr 'git branch -m <new-name> renames it to a name that is free'
+exec git rev-parse HEAD
+cp stdout $WORK/head
+! exec git branch -M aw/feature-flag keep
+stderr 'git branch aw/feature-flag [0-9a-f]+ brings the lane''s branch back'
+exec git rev-parse --verify refs/heads/keep
+exec sh -c 'git branch aw/feature-flag $(cat "$WORK/head")'
+exec git rev-parse HEAD
+cmp stdout $WORK/head
+exec git status --porcelain
+! stdout .
+exec git commit -q --allow-empty -m 'as before'
+
+# Copying is the one thing aw cannot follow, so it names the command that does the same.
+! exec awtest-hook bash 'git branch -c copied'
+stderr 'run git branch <new-name> <branch> instead'
+
+# No reflog.
+exec git branch -m KEY-4
+rm $OWNER/web/.git/logs/refs/heads/KEY-4
+! exec git commit -q --allow-empty -m 'lane work'
 stderr 'aw/feature-flag, does not exist \(renamed\?\)'
 stderr '→ git branch aw/feature-flag HEAD && git switch aw/feature-flag'
 exec git branch aw/feature-flag HEAD
 exec git switch -q aw/feature-flag
-exec git commit -q -m 'lane work'
+exec git commit -q --allow-empty -m 'lane work'

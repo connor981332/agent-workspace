@@ -379,11 +379,13 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 			own.places = append(own.places, place{dir, "."})
 		}
 		scope.LaneDirs = append(scope.LaneDirs, dir)
-		if !slices.Contains(scope.LaneBranches, r.Branch) {
-			scope.LaneBranches = append(scope.LaneBranches, r.Branch)
-		}
-		if r.Published != "" && !slices.Contains(scope.PublishedBranches, r.Published) {
-			scope.PublishedBranches = append(scope.PublishedBranches, r.Published)
+		for _, b := range r.Owned() {
+			if !slices.Contains(scope.LaneBranches, b.Branch) {
+				scope.LaneBranches = append(scope.LaneBranches, b.Branch)
+			}
+			if b.Published != "" && !slices.Contains(scope.PublishedBranches, b.Published) {
+				scope.PublishedBranches = append(scope.PublishedBranches, b.Published)
+			}
 		}
 		if pr := cfg.Projects[r.Project]; pr != nil && len(pr.Publication) > 0 {
 			if scope.ProjectPublication == nil {

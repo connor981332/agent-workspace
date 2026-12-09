@@ -539,44 +539,37 @@ func TestUnattachedClassification(t *testing.T) {
 	}
 }
 
-// A lane may not make branches, and the ref hook refuses only after Git has already moved the
-// files, so the guard refuses first.
-func TestLaneNewBranchRefusedBeforeGitRuns(t *testing.T) {
+// A lane makes, switches and renames branches freely: the ref hook records them. What it cannot see,
+// and what Git would refuse only after moving the files, is redirected.
+func TestLaneBranches(t *testing.T) {
 	f := newFixture(t)
-	run(t, f.scope(Lane), f.lane, []tcase{
-		{"git switch -c other origin/main", Deny, "git"},
-		{"git switch --create other", Deny, "git"},
-		{"git checkout -b other", Deny, "git"},
-		{"git checkout -B other", Deny, "git"},
-		{"git switch --orphan other", Deny, "git"},
+	s := f.scope(Lane)
+	s.Safeguards, s.LaneBranches = nil, []string{"aw/own", "second"}
+	run(t, s, f.lane, []tcase{
+		{"git switch -c other origin/main", Allow, ""},
+		{"git switch --create other", Allow, ""},
+		{"git checkout -b other", Allow, ""},
+		{"git switch --orphan other", Allow, ""},
 		{"git switch aw/own", Allow, ""},
 		{"git checkout -- file", Allow, ""},
-	})
-	// Renaming, copying or making a branch is refused whatever safeguards are on; the lane's own
-	// branch may be made again, to recover from a rename.
-	s := f.scope(Lane)
-	s.Safeguards, s.LaneBranches = nil, []string{"aw/own"}
-	run(t, s, f.lane, []tcase{
-		{"git branch -m team/KEY-1", Deny, "git"},
-		{"git branch -M aw/own team/KEY-1", Deny, "git"},
-		{"git branch --copy team/KEY-1", Deny, "git"},
-		{"git branch team/KEY-1", Deny, "git"},
-		{"git branch team/KEY-1 HEAD", Deny, "git"},
-		{"git branch aw/own HEAD", Allow, ""},
-		{"git switch -c aw/own", Allow, ""},
-		{"git switch -c team/KEY-1", Deny, "git"},
-		{"git branch", Allow, ""},
+		{"git branch -m team/KEY-1", Allow, ""},
+		{"git branch team/KEY-1 HEAD", Allow, ""},
 		{"git branch -vv", Allow, ""},
-		{"git branch --show-current", Allow, ""},
 		{"git branch --contains HEAD", Allow, ""},
-		{"git branch -a", Allow, ""},
+		{"git switch -C second HEAD~1", Allow, ""},
+		{"git checkout -B second", Allow, ""},
+		{"git switch -C other", Deny, "git"},
+		{"git checkout -B other", Deny, "git"},
+		{"git switch -C $X", Deny, "git"},
+		{"git branch --copy team/KEY-1", Deny, "git"},
+		{"git branch -c second third", Deny, "git"},
+		{"git branch -M other", Deny, "git"},
+		{"git branch -f -m second other", Deny, "git"},
+		{"git branch -M aw/own second", Allow, ""},
 	})
-	d := Decide(s, Call{Tool: Shell, Cwd: f.lane, Command: "git branch -m team/KEY-1"})
-	if !strings.Contains(d.Message(), "bin/aw push --as <name>") || !strings.Contains(d.Message(), "aw/own") {
-		t.Errorf("the refusal does not give the push form: %s", d.Message())
-	}
 	s = f.scope(Pair)
-	run(t, s, f.owner, []tcase{{"git switch -c other", Allow, ""}})
+	s.Safeguards = nil
+	run(t, s, f.owner, []tcase{{"git switch -C other", Allow, ""}, {"git branch -c a b", Allow, ""}})
 }
 
 // A message is prose, so a slash in it is not a path, while a path argument is still checked.

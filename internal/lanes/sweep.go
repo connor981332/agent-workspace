@@ -435,7 +435,7 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 		protectedActions(d)
 		return
 	}
-	stored, err := state.LaneRepos(m.Store.DB(), l.Number)
+	stored, err := m.laneRepos(ctx, m.Store.DB(), l.Number)
 	if err != nil || len(stored) == 0 {
 		keep(KeptProtected, "its repositories cannot be read from the state")
 		protectedActions(d)
@@ -460,9 +460,24 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 			ev = evidence.Check(ctx, r.Path, r.BaseRef, m.evidenceOptions(r))
 		}
 		if held == "" && !ev.Unknown && ev.Clean && ev.Proof == "" {
-			m.forgeProof(ctx, owner, r, &ev)
+			m.forgeProof(ctx, owner, onBranch(r, ev.Branch), &ev)
+		}
+		for _, b := range m.branchesOf(ctx, r) {
+			if b.Branch == ev.Branch {
+				continue
+			}
+			other := evidence.CheckRemoved(ctx, owner, r.Path, b.Branch, r.BaseRef)
+			if held == "" && !other.Unknown && other.Proof == "" {
+				m.forgeProof(ctx, owner, b, &other)
+			}
+			ev.Others = append(ev.Others, other)
 		}
 		d.Repos = append(d.Repos, ev)
+		if i := slices.IndexFunc(ev.Others, func(o evidence.Repo) bool { return o.Unknown }); i >= 0 && !ev.Unknown && held == "" {
+			keep(KeptProtected, "%s: %s, so it is protected", branchLabel(r, ev.Others[i].Branch), ev.Others[i].Reason)
+			protectedActions(d)
+			return
+		}
 		switch {
 		case ev.Unknown && held != "":
 			continue // kept anyway; the other repositories' proof is still worth showing
@@ -474,13 +489,20 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 			reasons = append(reasons, repoLabel(r)+": "+ev.Dirty)
 			d.Next = append(d.Next, cleanStep(r, ev))
 			cleanActions(d, r, ev)
-		case ev.Proof == "":
-			if note := m.fetchNote(owner, r.BaseRef, &ev); note != "" {
+		case slices.ContainsFunc(ev.Tips(), func(t evidence.Repo) bool { return t.Proof == "" }):
+			note := m.fetchNote(owner, r.BaseRef, &ev)
+			stale = stale || note != ""
+			if ev.Proof == "" {
 				ev.Reason += note
-				stale = true
+				reasons = append(reasons, branchLabel(r, ev.Branch)+": "+ev.Reason)
+			}
+			for i := range ev.Others {
+				if o := &ev.Others[i]; o.Proof == "" && !o.Unknown {
+					o.Reason += note
+					reasons = append(reasons, branchLabel(r, o.Branch)+": "+o.Reason)
+				}
 			}
 			d.Repos[len(d.Repos)-1] = ev
-			reasons = append(reasons, repoLabel(r)+": "+ev.Reason)
 			d.Next = append(d.Next, fmt.Sprintf("%s: merge its work (aw changeset opens the merge requests), or aw resume %s to keep working on it", repoLabel(r), l.Name))
 			d.act("unmerged", repoLabel(r)+" in lane "+d.Dir, "aw changeset", AuthLane, "its commits, which no merge proves done")
 			d.act("unmerged", "lane "+d.Dir, "aw resume "+shell.Quote(l.Name), AuthHuman, "its commits, which no merge proves done")
@@ -497,7 +519,7 @@ func (m *Manager) decide(ctx context.Context, d *Decision, sessions []state.Sess
 		d.Next = append(d.Next, fmt.Sprintf("lane root: copy what should stay from %s into %s, and delete the rest", root, m.WS.Owner))
 		d.act("root-files", "lane "+d.Dir, "", AuthHuman, "files that only this lane's directory has")
 	}
-	if slices.ContainsFunc(d.Repos, func(ev evidence.Repo) bool { return ev.NeedsForge && ev.Proof == "" }) {
+	if slices.ContainsFunc(allTips(d.Repos), func(ev evidence.Repo) bool { return ev.NeedsForge && ev.Proof == "" }) {
 		d.Next = append([]string{fmt.Sprintf("aw sweep --refresh %d asks the forge now and records its answer; aw sweep --apply asks it again before acting", l.Number)}, d.Next...)
 		d.act("forge-proof", "lane "+d.Dir, fmt.Sprintf("aw sweep --refresh %d", l.Number), AuthHousekeeping, "its commits until the forge proves them merged")
 	}
@@ -564,12 +586,29 @@ func allProven(repos []evidence.Repo, stored []state.LaneRepo) bool {
 	if len(repos) != len(stored) {
 		return false
 	}
-	for _, ev := range repos {
+	for _, ev := range allTips(repos) {
 		if ev.Unknown || !ev.Clean || ev.Proof == "" {
 			return false
 		}
 	}
 	return true
+}
+
+// allTips is the evidence for every branch of every repository.
+func allTips(repos []evidence.Repo) []evidence.Repo {
+	var out []evidence.Repo
+	for _, r := range repos {
+		out = append(out, r.Tips()...)
+	}
+	return out
+}
+
+// onBranch is r on the branch given, or r itself when the branch is not the lane's.
+func onBranch(r state.LaneRepo, branch string) state.LaneRepo {
+	if on, ok := r.On(branch); ok {
+		return on
+	}
+	return r
 }
 
 // attachedLine names every session that holds a lane, and which of them are idle shells.
@@ -709,22 +748,24 @@ func inReview(repos []evidence.Repo, stored []state.LaneRepo) ([]string, bool) {
 		return nil, false
 	}
 	var pushed []string
-	for i, ev := range repos {
-		switch {
-		case ev.Unknown || !ev.Clean:
-			return nil, false
-		case ev.Proof != "":
-			continue
+	for i, repo := range repos {
+		for _, ev := range repo.Tips() {
+			switch {
+			case ev.Unknown || !ev.Clean:
+				return nil, false
+			case ev.Proof != "":
+				continue
+			}
+			ch, _ := ev.Forge.(*forge.Change)
+			if ch == nil || ch.Availability != forge.Verified || ch.State != "opened" || ch.SourceHead != ev.Head || ev.Head == "" {
+				return nil, false
+			}
+			draft := ""
+			if ch.Draft {
+				draft = "draft "
+			}
+			pushed = append(pushed, fmt.Sprintf("%s: %schange !%d is open at %s", branchLabel(stored[i], ev.Branch), draft, ch.IID, short(ev.Head)))
 		}
-		ch, _ := ev.Forge.(*forge.Change)
-		if ch == nil || ch.Availability != forge.Verified || ch.State != "opened" || ch.SourceHead != ev.Head || ev.Head == "" {
-			return nil, false
-		}
-		draft := ""
-		if ch.Draft {
-			draft = "draft "
-		}
-		pushed = append(pushed, fmt.Sprintf("%s: %schange !%d is open at %s", repoLabel(stored[i]), draft, ch.IID, short(ev.Head)))
 	}
 	return pushed, len(pushed) > 0
 }
@@ -835,7 +876,10 @@ func repoLabel(r state.LaneRepo) string {
 // generated paths, its secret links, and in the lane root the workspace's generated paths, the project
 // links and .aw/owner.
 func (m *Manager) evidenceOptions(r state.LaneRepo) evidence.Options {
-	o := evidence.Options{ExpectBranch: r.Branch}
+	var o evidence.Options
+	for _, b := range r.Owned() {
+		o.ExpectBranches = append(o.ExpectBranches, b.Branch)
+	}
 	if r.Branch == "" {
 		o.DetachedAt = r.BaseSHA // reset by a recycle that did not finish
 	}
@@ -976,7 +1020,7 @@ func (m *Manager) apply(ctx context.Context, d *Decision, o SweepOptions) error 
 
 func (d *Decision) fingerprint() string {
 	var parts []string
-	for _, r := range d.Repos {
+	for _, r := range allTips(d.Repos) {
 		parts = append(parts, r.Path+"@"+r.Head+"@"+r.Base+"@"+r.Branch)
 	}
 	return strings.Join(parts, "|")
@@ -1013,19 +1057,32 @@ func (m *Manager) recycle(ctx context.Context, d *Decision) error {
 			}
 			// Proven by anything but ancestry, the commits themselves are not in the base, though
 			// their changes are: the tip is archived first, so that its history is not lost either.
-			if r.Branch != "" && ev.Proof != evidence.Ancestor {
-				if err := archiveTip(ctx, g, d.lane.Name, ev.Head, time.Now()); err != nil {
+			for _, tip := range ev.Tips() {
+				if tip.Branch == "" || tip.Proof == evidence.Gone {
+					continue
+				}
+				if tip.Proof != evidence.Ancestor {
+					if err := archiveTip(ctx, g, archiveName(d.lane.Name, r, tip.Branch), tip.Head, time.Now()); err != nil {
+						return err
+					}
+				}
+				if err := deleteBranch(ctx, g, tip.Branch, tip); err != nil {
 					return err
 				}
 			}
-			return deleteBranch(ctx, g, r.Branch, ev)
+			return nil
 		}()
 		stop()
 		if err != nil {
 			return failed(err)
 		}
 		repos[i].Branch, repos[i].BaseSHA = "", ev.Base
-		if err := m.Store.Write(ctx, func(tx *sql.Tx) error { return state.SetLaneRepos(tx, d.Number, repos) }); err != nil {
+		if err := m.Store.Write(ctx, func(tx *sql.Tx) error {
+			if err := state.ForgetLaneBranches(tx, d.Number, r.Project); err != nil {
+				return err
+			}
+			return state.SetLaneRepos(tx, d.Number, repos)
+		}); err != nil {
 			return failed(err)
 		}
 		done = append(done, repoLabel(r))
@@ -1079,7 +1136,7 @@ func dropBranch(ctx context.Context, g run.Git, branch, head string) error {
 func (m *Manager) destroy(ctx context.Context, l state.Lane, stored []state.LaneRepo, archived, force bool) error {
 	if stored == nil {
 		var err error
-		if stored, err = state.LaneRepos(m.Store.DB(), l.Number); err != nil {
+		if stored, err = m.laneRepos(ctx, m.Store.DB(), l.Number); err != nil {
 			return err
 		}
 	}
@@ -1122,23 +1179,31 @@ func (m *Manager) destroy(ctx context.Context, l state.Lane, stored []state.Lane
 		} else if _, err := worktreeGit(ctx, g, "", "worktree", "prune"); err != nil {
 			return err
 		}
-		if r.Branch != "" {
-			tip, _ := g.Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+r.Branch)
-			if err := releaseBackups(ctx, g, l.Name, r.BaseRef, tip, time.Now()); err != nil {
+		owned := r.Owned()
+		if len(owned) > 0 {
+			into := []string{r.BaseRef}
+			for _, b := range owned {
+				if tip, err := g.Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+b.Branch); err == nil {
+					into = append(into, tip)
+				}
+			}
+			if err := releaseBackups(ctx, g, l.Name, into, time.Now()); err != nil {
 				return err
 			}
-			if head, err := g.Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+r.Branch); err == nil {
+		}
+		for _, b := range owned {
+			if head, err := g.Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+b.Branch); err == nil {
 				// Archived, its head is under refs/aw/archive. Otherwise it was proven merged into
 				// its base: by ancestry, or by patch, content or the forge, which archive it first, as
 				// a recycle does.
 				if !archived {
 					if ok, _ := g.OK(ctx, "merge-base", "--is-ancestor", head, r.BaseRef); !ok {
-						if err := archiveTip(ctx, g, l.Name, head, time.Now()); err != nil {
+						if err := archiveTip(ctx, g, archiveName(l.Name, r, b.Branch), head, time.Now()); err != nil {
 							return err
 						}
 					}
 				}
-				if err := dropBranch(ctx, g, r.Branch, head); err != nil {
+				if err := dropBranch(ctx, g, b.Branch, head); err != nil {
 					return err
 				}
 			}

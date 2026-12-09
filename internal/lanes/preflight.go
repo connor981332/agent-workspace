@@ -94,7 +94,9 @@ func canonical(p string) string {
 func (m *Manager) FindOrphans(ctx context.Context, recorded []state.LaneRepo) []Orphan {
 	branches, paths := map[string]bool{}, map[string]bool{}
 	for _, r := range recorded {
-		branches[repoKey(r)+"\x00"+r.Branch] = true
+		for _, b := range m.followRenames(ctx, r).Owned() {
+			branches[repoKey(r)+"\x00"+b.Branch] = true
+		}
 		paths[canonical(r.Path)] = true
 	}
 	type repo struct{ key, label, dir string }
@@ -117,7 +119,7 @@ func (m *Manager) FindOrphans(ctx context.Context, recorded []state.LaneRepo) []
 		}
 		seen := map[string]int{}
 		for _, b := range strings.Fields(listed) {
-			single := r.key == "." && slices.ContainsFunc(recorded, func(x state.LaneRepo) bool { return x.Branch == b })
+			single := r.key == "." && slices.ContainsFunc(recorded, func(x state.LaneRepo) bool { _, owned := x.On(b); return owned })
 			if strings.HasPrefix(b, m.Cfg.Lanes.BranchPrefix) && !branches[r.key+"\x00"+b] && !single {
 				seen[b] = len(out)
 				out = append(out, Orphan{Repo: r.dir, Label: r.label, Branch: b})

@@ -40,6 +40,17 @@ type Change struct {
 // Merged reports whether the change proves the head merged.
 func (c Change) Merged() bool { return c.Availability == Verified && c.State == "merged" }
 
+// Text is the change for a status line, or "" when the forge was not asked.
+func (c *Change) Text() string {
+	switch {
+	case c == nil:
+		return ""
+	case c.State != "":
+		return fmt.Sprintf(", remote: !%d %s", c.IID, c.State)
+	}
+	return ", remote: " + c.Availability
+}
+
 // Identity is a repository on a forge, and the branch its changes target.
 type Identity struct {
 	Host    string `json:"host"`

@@ -79,7 +79,7 @@ func (m *Manager) Discard(ctx context.Context, l state.Lane, now time.Time, forc
 	if l.State == state.LanePool || l.State == state.LaneClaiming {
 		return nil, fmt.Errorf("lane %s has no work to discard", Dir(l.Number, m.Cfg.Lanes.Max))
 	}
-	repos, err := state.LaneRepos(m.Store.DB(), l.Number)
+	repos, err := m.laneRepos(ctx, m.Store.DB(), l.Number)
 	if err != nil {
 		return nil, err
 	}
@@ -118,23 +118,23 @@ func (m *Manager) Discard(ctx context.Context, l state.Lane, now time.Time, forc
 	stamp := now.UTC().Format("20060102-150405")
 	var archived []string
 	for _, r := range repos {
-		if r.Branch == "" {
-			continue
-		}
 		owner := filepath.Join(m.WS.Owner, m.relOf(r))
 		g := run.In(owner)
-		head, err := g.Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+r.Branch)
-		if err != nil {
-			continue
+		for _, b := range r.Owned() {
+			head, err := g.Line(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+b.Branch)
+			if err != nil {
+				continue
+			}
+			name := archiveName(l.Name, r, b.Branch)
+			ref := fmt.Sprintf("refs/aw/archive/%s/%s", name, stamp)
+			for n := 2; ok(g.OK(ctx, "rev-parse", "--verify", "--quiet", ref)); n++ {
+				ref = fmt.Sprintf("refs/aw/archive/%s/%s-%d", name, stamp, n) // the same name, discarded within a second
+			}
+			if _, err := g.Run(ctx, "update-ref", ref, head, ""); err != nil {
+				return archived, fmt.Errorf("archiving %s: %w; nothing was removed", branchLabel(r, b.Branch), err)
+			}
+			archived = append(archived, fmt.Sprintf("%s %s", branchLabel(r, b.Branch), ref))
 		}
-		ref := fmt.Sprintf("refs/aw/archive/%s/%s", l.Name, stamp)
-		for n := 2; ok(g.OK(ctx, "rev-parse", "--verify", "--quiet", ref)); n++ {
-			ref = fmt.Sprintf("refs/aw/archive/%s/%s-%d", l.Name, stamp, n) // the same name, discarded within a second
-		}
-		if _, err := g.Run(ctx, "update-ref", ref, head, ""); err != nil {
-			return archived, fmt.Errorf("archiving %s: %w; nothing was removed", repoLabel(r), err)
-		}
-		archived = append(archived, fmt.Sprintf("%s %s", repoLabel(r), ref))
 	}
 	return archived, m.destroy(ctx, l, repos, true, force)
 }
@@ -178,7 +178,7 @@ func (m *Manager) Finish(ctx context.Context, l state.Lane, o FinishOptions) (*F
 	default:
 		return nil, fmt.Errorf("lane %s is %s, so it cannot be finished", Dir(l.Number, m.Cfg.Lanes.Max), l.State)
 	}
-	repos, err := state.LaneRepos(m.Store.DB(), l.Number)
+	repos, err := m.laneRepos(ctx, m.Store.DB(), l.Number)
 	if err != nil {
 		return nil, err
 	}
@@ -195,13 +195,9 @@ func (m *Manager) Finish(ctx context.Context, l state.Lane, o FinishOptions) (*F
 		var probs []string
 		for _, r := range repos {
 			g := run.In(r.Path)
-			branch, err := g.Line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
-			switch {
-			case err != nil:
-				probs = append(probs, repoLabel(r)+" is on a detached HEAD → check out the lane's branch "+r.Branch)
-				continue
-			case branch != r.Branch:
-				probs = append(probs, fmt.Sprintf("%s is on %s, not the lane's branch %s → switch back to %s", repoLabel(r), branch, r.Branch, r.Branch))
+			on, err := currentBranch(ctx, r)
+			if err != nil {
+				probs = append(probs, err.Error())
 				continue
 			}
 			if status, err := g.Run(ctx, "status", "--porcelain=v1", "-uall"); err != nil {
@@ -214,7 +210,16 @@ func (m *Manager) Finish(ctx context.Context, l state.Lane, o FinishOptions) (*F
 				probs = append(probs, repoLabel(r)+": its head cannot be read")
 				continue
 			}
-			heads[repoKey(r)] = head
+			others := map[string]string{}
+			for _, b := range m.branchesOf(ctx, r) {
+				if b.Branch == on.Branch {
+					continue
+				}
+				if others[b.Branch], err = g.Line(ctx, "rev-parse", "--verify", "refs/heads/"+b.Branch); err != nil {
+					probs = append(probs, branchLabel(r, b.Branch)+": its head cannot be read")
+				}
+			}
+			handoffHeads(heads, repoKey(r), on.Branch, head, others)
 		}
 		return heads, probs
 	}

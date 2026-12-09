@@ -234,6 +234,16 @@ var migrations = []string{
 		PRIMARY KEY (lane, path, session)
 	) STRICT, WITHOUT ROWID;
 	CREATE INDEX writes_path ON writes (path)`,
+
+	// 17: the branches a lane made besides the one aw gave it (plans/agent-trust.md, phase 4).
+	`CREATE TABLE lane_branches (
+		lane      INTEGER NOT NULL REFERENCES lanes (number) ON DELETE CASCADE,
+		project   TEXT NOT NULL,
+		branch    TEXT NOT NULL,
+		published TEXT NOT NULL DEFAULT '',
+		gone      INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (lane, project, branch)
+	) STRICT, WITHOUT ROWID`,
 }
 
 // BackupPath is where the database is copied before migrating from schema version v.
