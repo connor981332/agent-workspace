@@ -500,20 +500,17 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 			return allow()
 		}
 	}
+	if d, ok := foremanRule(s, sub, c); ok {
+		return d
+	}
+	if sub == "discard" && hasArg(c.Args[1:], "--force") {
+		return forcedDiscard(where)
+	}
 	if why, ok := ownerOnly[sub]; ok {
 		return ask("owner-only", problem.Errorf("aw %s %s, which only the human does%s", sub, why, where).WithFix("approve it if you asked for this"+s.grantOffer(sub, rest)).Protecting("the human's decisions about lanes and branches"))
 	}
-	if sub == "archives" && hasArg(rest, "--files") && hasArg(rest, "--restore") {
-		return ask("owner-only", problem.Errorf("aw archives --files --restore writes archived ignored files back into a lane or a directory, which only the human does%s", where).WithFix("approve it if you asked for this"+s.housekeepingOffer()).Protecting("the human's decisions about lanes and their files"))
-	}
 	if sub == "sweep" && hasArg(rest, "--clean-ignored") && hasArg(rest, "--apply") {
 		return ask("owner-only", problem.Errorf("aw sweep --clean-ignored --apply archives and removes ignored files from a lane, which only the human does%s", where).WithFix("approve it if you asked for this"+s.housekeepingOffer()).Protecting("the human's decisions about lanes and their files"))
-	}
-	if sub == "archives" && hasArg(rest, "--restore") {
-		return ask("owner-only", problem.Errorf("aw archives --restore makes branches in the owner's repositories, which only the human does%s", where).WithFix("approve it if you asked for this; aw archives, without --restore, lists them").Protecting("the human's decisions about lanes and branches"))
-	}
-	if sub == "sweep" && hasArg(rest, "--refresh") && !hasArg(rest, "--apply") && !hasArg(rest, "--retry") {
-		return ask("owner-only", problem.Errorf("aw sweep --refresh fetches the lanes' bases and asks the forge, which only the human starts%s", where).WithFix("approve it if you asked for this; aw sweep, without it, reports offline from what was last recorded"+s.grantOffer(sub, rest)).Protecting("the human's decisions about network access and lanes"))
 	}
 	if sub == "sweep" && (hasArg(rest, "--apply") || hasArg(rest, "--retry")) {
 		// A maintenance delegation was allowed above; --pushed removes unmerged work, which none covers.
@@ -763,7 +760,8 @@ func gitRule(s Scope, c shell.Command) Decision {
 	case "filter-branch", "filter-repo", "replace":
 		return destructive("rewrites history")
 	case "worktree":
-		if st, _ := subcommand(args); st != "list" {
+		// In the owner checkout, worktrees are the human's own affair; aw leaves those it did not make alone.
+		if st, _ := subcommand(args); st != "list" && s.Role == Lane {
 			return deny("git", problem.Errorf("git worktree %s changes the workspace's worktrees, which aw manages", st).WithFix("use aw attach for a lane").Protecting("the worktrees aw manages"))
 		}
 	case "config":

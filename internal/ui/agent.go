@@ -35,6 +35,9 @@ func AgentEnv() string {
 	return ""
 }
 
+// SessionEnv are the variables that say which session a process belongs to.
+func SessionEnv() []string { return append([]string{"AW_SESSION", "AW_SESSION_PID"}, agentMarkers...) }
+
 // Agent reports whether this process runs in an agent's tool call, as far as the environment says.
 // An agent reads what it is given: redrawn lines and colour codes only cost it, and can mislead it.
 func Agent() bool { return AgentEnv() != "" }

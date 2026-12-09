@@ -1,5 +1,6 @@
 # A housekeeping grant supplies authority, never merge proof or a release of another session.
 # req: R23 R25 R64 R77 R80
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: plans/owner-housekeeping.md phase 1
 # milestone: M9
 workspace solo --single --init
@@ -33,5 +34,5 @@ env CLAUDE_CODE_SESSION_ID=
 end-session worker
 # Expired records do not authorize another command.
 exec awtest-sqlite .git/aw/state.db 'UPDATE meta SET value=json_set(value,''$.expires'',''2020-01-01T00:00:00Z'') WHERE key LIKE ''housekeeping:%'''
-exec awtest-hook -session owner bash 'aw sweep --apply'
+exec awtest-hook -session owner bash 'aw sweep --apply --retry=1'
 stdout '"permissionDecision":"ask"'

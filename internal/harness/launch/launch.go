@@ -24,6 +24,9 @@ func ResumeArgs(harness, id string) (args []string, ok bool) {
 
 // PromptArgs are the arguments that start a new interactive session with a first prompt.
 func PromptArgs(harness, prompt string) []string {
+	if strings.HasPrefix(prompt, "-") {
+		prompt = " " + prompt // not an option
+	}
 	if harness == "opencode" {
 		return []string{"--prompt", prompt}
 	}

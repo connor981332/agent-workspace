@@ -3,6 +3,7 @@
 # applies the precise diff, keeping comments, and a repeat changes nothing. Paths inside an ignored
 # parent then count as merge evidence expects, so sweep recycles the lane.
 # req: R6 R7 R8 R9 R10 R25 R63 R67
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: issue #166, plans/owner-housekeeping.md phase 3
 # milestone: M9
 owner-may-change
@@ -16,7 +17,8 @@ stdout 'solo: 1 ignored path \(a directory\) that is not declared generated \(cy
 stdout 'declare it with aw config generated add solo cypress \(a reviewed change to workspace\.toml\); to clear it now, aw sweep --clean-ignored 1 archives it first'
 cp workspace.toml $WORK/before.toml
 
-# An unattached owner session, even with housekeeping, may propose but not apply.
+# An unattached owner session, even with housekeeping, may propose; applying is a question for the human,
+# and refused where nothing could ask.
 exec awtest-hook -session owner session-start ''
 exec aw delegate --scope housekeeping --session claude:owner --ttl 1h
 env CLAUDE_CODE_SESSION_ID=owner
@@ -26,9 +28,10 @@ exec aw config generated add solo cypress/screenshots cypress/videos
 stdout '^\+generated = \["cypress/screenshots", "cypress/videos"\]$'
 stdout 'show the human this diff'
 cmp workspace.toml $WORK/before.toml
-! exec awtest-hook -session owner bash 'aw config generated add solo cypress/screenshots --apply'
+! exec awtest-hook -harness codex -session owner bash 'aw config generated add solo cypress/screenshots --apply'
 stderr 'housekeeping does not cover it'
-stderr 'aw pair --session claude:owner'
+exec awtest-hook -session owner bash 'aw config generated add solo cypress/screenshots --apply'
+stdout '"permissionDecision":"ask".*housekeeping does not cover it'
 ! exec aw config generated add solo cypress/screenshots --apply
 stderr 'housekeeping does not cover it'
 cmp workspace.toml $WORK/before.toml

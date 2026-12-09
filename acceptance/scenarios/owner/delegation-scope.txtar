@@ -1,17 +1,20 @@
 # A maintenance delegation lets sessions in the owner checkout run routine maintenance, and nothing
 # more. Lanes never use it.
 # req: R64
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: C1 test_delegation_lets_owner_checkout_run_only_in_scope_maintenance
 # milestone: M9
 
 workspace solo --single --init
 owner-sessions lane
 owner-may-change
-! exec awtest-hook -harness codex bash 'aw park one'
+! exec awtest-hook -harness codex bash 'aw sweep --retry 1'
 stderr 'only the human'
 exec aw delegate --scope maintenance --ttl 1h
 stdout 'Delegated maintenance'
 exec awtest-hook bash 'aw setup'
+exec awtest-hook bash 'aw sweep --retry 1'
+! stdout .
 exec awtest-hook bash 'aw park one'
 exec awtest-hook bash 'aw sweep --apply'
 exec awtest-hook bash 'aw containers up'
@@ -19,12 +22,11 @@ exec awtest-hook bash 'scripts/reindex now'
 exec awtest-hook bash 'scripts/other'
 stdout '"permissionDecision":"ask"'
 stdout 'not attached to a lane'
-! exec awtest-hook -harness codex bash 'aw discard one --yes'
-stderr 'only the human'
+! exec awtest-hook -harness codex bash 'aw discard one --force --yes'
+stderr 'loses the lane''s uncommitted work'
 # Reclaiming removes unmerged work, as discarding does, so no delegation covers it.
 ! exec awtest-hook -harness codex bash 'aw sweep --pushed --apply'
 stderr 'only the human'
-! exec awtest-hook -harness codex bash 'aw new x'
 ! exec awtest-hook -harness codex bash 'aw pair'
 ! exec awtest-hook -harness codex bash 'aw upgrade'
 ! exec awtest-hook -harness codex bash 'aw containers recreate'
@@ -36,11 +38,11 @@ env CLAUDE_CODE_SESSION_ID=
 
 exec aw attach 'one'
 cd .worktrees/01
-! exec awtest-hook -harness codex bash 'aw sweep --apply'
+! exec awtest-hook -harness codex bash 'aw sweep --retry 1'
 stderr 'only the human'
 rm -f $OWNER/.claude/settings.json $OWNER/.codex/hooks.json
 env CLAUDE_CODE_SESSION_ID=s-2
-! exec aw park one
+! exec aw sweep --retry 1
 stderr 'only for the human'
 env CLAUDE_CODE_SESSION_ID=
 

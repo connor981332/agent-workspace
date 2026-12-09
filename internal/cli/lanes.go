@@ -281,6 +281,16 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 			if err != nil {
 				return err
 			}
+			if why := unguardedAgent(); why != "" && m.CallerLane() != l.Number {
+				// Nothing asked the human about this call, so what they decide is not decided.
+				var self sessions.Issued
+				if ids, err := sessions.IssuedBy(os.Getenv); err == nil && len(ids) == 1 {
+					self = ids[0]
+				}
+				if s, held := sessions.HeldByAnother(w.Store.DB(), l.Name, self.Harness, self.ID); held {
+					return problem.Errorf("a running session (%s) holds lane %s, and discarding it would take that work away, which is the human's decision; this looks like an agent session (%s)", ui.Clean(s.Harness), l.Name, why).WithFix("let that session finish, or ask the human")
+				}
+			}
 			if !yes {
 				// Say what would go, so the next call can decide: the lane's own commits are archived,
 				// and those no remote has exist nowhere else afterwards.

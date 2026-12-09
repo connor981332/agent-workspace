@@ -156,7 +156,7 @@ func TestBoundary(t *testing.T) {
 		{"cp {owner}/AGENTS.md {lane}/copy.md", Allow, ""}, // cp reads its sources
 		{"cp {lane}/AGENTS.md {owner}/copy.md", Deny, "boundary"},
 	})
-	run(t, s, f.lane, []tcase{{"{owner}/bin/aw whoami", Allow, ""}, {"{owner}/bin/aw discard x", Deny, "owner-only"}})
+	run(t, s, f.lane, []tcase{{"{owner}/bin/aw whoami", Allow, ""}, {"{owner}/bin/aw upgrade", Deny, "owner-only"}})
 	// Running from the owner checkout: every command starts with cd into the lane.
 	run(t, s, f.owner, []tcase{
 		{"bin/aw attach x", Allow, ""},
@@ -277,12 +277,11 @@ func TestCommandRules(t *testing.T) {
 		}
 		run(t, s, cwd, forRole(role, []tcase{
 			// Owner-only aw commands, wherever they appear.
-			{"bin/aw discard checkout-tax", Deny, "owner-only"},
+			{"bin/aw upgrade", Deny, "owner-only"},
 			{"echo $(bin/aw pair)", Deny, "owner-only"},
-			{"true | aw park x", Deny, "owner-only"},
+			{"true | aw containers down", Deny, "owner-only"},
 			{"env FOO=1 bin/aw delegate --for 1h", Deny, "owner-only"},
 			{"bin/aw sweep", Allow, ""},
-			{"bin/aw sweep --apply", Deny, "owner-only"},
 			{"bin/aw sweep --pushed --apply", Deny, "owner-only"},
 			{"bin/aw finish --summary done", Allow, ""},
 			// Destructive Git.
@@ -302,7 +301,6 @@ func TestCommandRules(t *testing.T) {
 			{"git config --global core.editor vim", Deny, "git"},
 			{"git config --get user.name", Allow, ""},
 			{"git config user.name", Allow, ""},
-			{"git worktree add /tmp/x", Deny, "git"},
 			{"git worktree list", Allow, ""},
 			{"git remote add fork x", Deny, "git"},
 			{"git commit -m 'reset --hard'", Allow, ""},

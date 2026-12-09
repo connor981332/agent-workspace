@@ -1,6 +1,7 @@
 # A lane that cannot be built is undone in every repository, and a leftover from before is visible to
 # aw doctor, named correctly when it gets in the way, and removable with aw.
 # req: R26
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: dogfood of 0.1.0-rc.2
 # milestone: M12
 
@@ -22,7 +23,9 @@ exec git -C api branch aw/other-left
 exec git -C api branch docs/mine
 exec git -C api worktree add -q .worktrees/my-notes docs/mine
 exec aw doctor
-! stdout 'my-notes'
+# The human's own worktree is noticed, and is no leftover.
+stdout 'other worktrees: made with git worktree, not by aw, .*my-notes'
+! stdout 'no lane records.*my-notes'
 stdout 'lane leftovers: no lane records'
 stdout 'aw/broken-work in project api'
 stdout 'aw discard --orphans'

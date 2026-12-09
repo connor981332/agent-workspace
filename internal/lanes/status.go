@@ -59,6 +59,11 @@ type LaneStatus struct {
 	// RootFiles are the files only the lane's root has, in a workspace kept as plain files.
 	RootFiles []string `json:"root_files,omitempty"`
 
+	// For a session that coordinates others: what the lane waits on the human for, and whether its
+	// work was finished with a handoff that still describes it, with nobody working in it since.
+	WaitingOnHuman string `json:"waiting_on_human,omitempty"`
+	Finished       bool   `json:"finished"`
+
 	held, unfinished bool // a session holds it; a session that held it ended without releasing it
 	waiting          string
 	// Problem names what needs the human when other lanes may need them for the same thing: an
@@ -497,6 +502,11 @@ func (m *Manager) classify(ls *LaneStatus, l state.Lane) {
 			}
 		}
 	}
+	ls.WaitingOnHuman = waitingOn
+	if waitingOn == "" && ls.held {
+		ls.WaitingOnHuman = ls.waiting
+	}
+	ls.Finished = !ls.held && ls.Handoff != nil && !ls.Handoff.Stale && !ls.Handoff.Invalid
 	switch {
 	case ls.State == state.LanePool:
 		ls.Section, ls.Why = Pool, "warm"

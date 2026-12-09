@@ -106,6 +106,9 @@ type Scope struct {
 	Safeguards []string
 	// AskSupported is whether the harness can ask the human; if not, an ask is a deny.
 	AskSupported bool
+	// LaneHeld reports whether a running session other than this one holds the lane a command names. It
+	// reads the state, so only a rule that needs to know calls it.
+	LaneHeld func(ref string) bool
 	// PreviousLane is the purpose of the lane an unattached session released, which attaching
 	// again with the same purpose takes back.
 	PreviousLane string
@@ -383,11 +386,11 @@ func decideShell(s Scope, src string, cwd shell.Dir) Decision {
 // its own guards. aw's own rules (the lane boundary, the owner-only commands, direct server starts,
 // changes to the workspace's own configuration) protect the human's checkout from agents the human
 // did not invite; a pair session is one the human invited, so they do not apply (R61, as decided
-// in plans/agent-feedback.md). gitRule, containerRule, killRule, secretRule and publicationRule act
+// in plans/agent-feedback.md). What it is still asked about is another session's lane (pairDiscardRule). gitRule, containerRule, killRule, secretRule and publicationRule act
 // only through their safeguards outside a lane, and computedRule only while a rule in force needs
 // to read the command.
 var pairRules = []func(Scope, shell.Command) Decision{
-	computedRule, archiveTargetsRule, generatedConfigRule, housekeepingGrantRule, gitRule, containerRule, killRule, secretRule, publicationRule, teamGuardRule,
+	computedRule, archiveTargetsRule, generatedConfigRule, housekeepingGrantRule, pairDiscardRule, gitRule, containerRule, killRule, secretRule, publicationRule, teamGuardRule,
 }
 
 // fromOutsideLane reports whether a lane session is working from elsewhere in the owner's

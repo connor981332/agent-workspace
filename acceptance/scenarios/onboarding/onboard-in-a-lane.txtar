@@ -1,6 +1,7 @@
 # aw onboard --lane runs the design skill in a lane, so that its result goes through review. It is the
-# human's to start.
+# human's to start: from an agent's shell, a session needs a tab of its own.
 # req: R85 R88
+# changed: coordinating lanes is no longer only the human's (plans/agent-trust.md, phase 4).
 # source: onboarding.md, "Review and commit"
 # milestone: M11
 
@@ -18,4 +19,4 @@ grep 'aw-workspace-audit' $STUB_LOG
 rm .claude/settings.json .codex/hooks.json
 env CLAUDE_CODE_SESSION_ID=s-1
 ! exec aw new x
-stderr 'only for the human'
+stderr 'no terminal multiplexer is set'

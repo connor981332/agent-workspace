@@ -3,9 +3,11 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -14,6 +16,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lanes"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
@@ -99,7 +102,7 @@ func warnBorrowedDeps(out *ui.Out, ownerDir, laneDir string) {
 
 // startLaneSession claims a lane and replaces this process with the harness in it. It returns only
 // when something stopped that.
-func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string, projects []string, where muxChoice, awHooksOnly, onboarding bool, extra []string) error {
+func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string, projects []string, where muxChoice, awHooksOnly, onboarding bool, prompt string, asJSON bool, extra []string) error {
 	stderr := ui.NewOut(cmd.ErrOrStderr())
 	t := timing.Start()
 	w, err := openForWrite()
@@ -118,11 +121,13 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	if err != nil {
 		return err
 	}
-	useMux := where.resolve(ui.NewOut(cmd.ErrOrStderr()), w.Cfg.User.Multiplexer, w.Cfg.Workspace.Namespace)
+	useMux := agentContext() == "" && where.resolve(ui.NewOut(cmd.ErrOrStderr()), w.Cfg.User.Multiplexer, w.Cfg.Workspace.Namespace)
+	mx, useMux, background, err := launchIn(w, useMux, where == muxNever)
+	if err != nil {
+		return err
+	}
 	if useMux {
-		if err := app.CheckMux(w.Cfg.User.Multiplexer); err != nil {
-			return err
-		}
+		// Its own tab: nothing encloses it.
 	} else if line := enclosingSessionWarning(w); line != "" {
 		stderr.Println(line)
 	}
@@ -152,10 +157,13 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	if harness != app.ShellHarness && !slices.Contains(descriptor.Names(), harness) && w.Cfg.Harnesses[harness] == nil {
 		stderr.Printf("aw: warning: %s has no hooks here, so nothing confines it to the lane. It gets the instructions in AGENTS.md, and bin/aw is its way in (docs/harnesses.md)\n", harness)
 	}
-	mx := w.Cfg.User.Multiplexer
 	var shellEnv []string
 	if harness == app.ShellHarness {
 		shellEnv = laneShellEnv(m, c.Lane.Number) // before the state closes
+	}
+	brief, err := m.StateDir(c.Lane.Number)
+	if err != nil {
+		return err
 	}
 	t.Mark("claim")
 	w.StartSetup(cmd.ErrOrStderr(), c)
@@ -171,9 +179,19 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 		stderr.Printf("aw: a shell in lane %s; exit it when you are done. The lane stays yours: bin/aw finish hands it off, and bin/aw resume %s --shell comes back.\n", c.Lane.Name, c.Lane.Name)
 	} else {
 		extra = app.HarnessArgs(harness, m.SandboxRoots(c.Dir), extra)
+		if prompt != "" {
+			if prompt, err = app.BriefPrompt(brief, prompt); err != nil {
+				return err
+			}
+			extra = append(extra, app.PromptArgs(harness, prompt)...)
+		}
 	}
 	if useMux {
-		return openInMux(cmd, mx, c.Lane.Name, c.Root, harness, id, append([]string{argv0}, extra...))
+		opened, err := openInMux(cmd, mx, c.Lane.Name, c.Root, harness, id, append([]string{argv0}, extra...), background)
+		if err == nil && asJSON {
+			err = writeJSON(cmd.OutOrStdout(), newJSON{Number: c.Lane.Number, Lane: c.Dir, Name: c.Lane.Name, Purpose: c.Lane.Purpose, Root: c.Root, Harness: harness, Opened: opened})
+		}
+		return err
 	}
 	if err := os.Chdir(c.Root); err != nil {
 		return err
@@ -183,6 +201,51 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 	// The harness replaces this process: it keeps this PID, so the session's process identity
 	// recorded at the claim stays true.
 	return syscall.Exec(path, append([]string{argv0}, extra...), env)
+}
+
+// newJSON is what aw new --json prints, once the session is open in the multiplexer.
+type newJSON struct {
+	Number  int    `json:"number"`
+	Lane    string `json:"lane"`
+	Name    string `json:"name"`
+	Purpose string `json:"purpose"`
+	Root    string `json:"root"`
+	Harness string `json:"harness"`
+	Opened  string `json:"opened"` // where, in words
+}
+
+// launchIn decides where a session starts: in the multiplexer, when asked, or in this terminal. An
+// agent's shell is no terminal to give a harness, and replacing its process would end its tool call in
+// another agent, so from there it is always a tab in the background: the configured multiplexer's, or
+// the one this already runs inside.
+func launchIn(w *app.App, useMux, here bool) (m config.Multiplexer, mux, background bool, err error) {
+	m = w.Cfg.User.Multiplexer
+	if agentContext() != "" {
+		if m.Command == "" && m.Name != "tmux" && m.Name != "herdr" {
+			m = config.Multiplexer{Name: app.InsideMux()}
+		}
+		if here || m.Command == "" && m.Name == "" {
+			return m, false, false, problem.New("a session started from an agent's shell needs a tab of its own, and no terminal multiplexer is set; nothing was started",
+				fmt.Sprintf("set multiplexer = \"tmux\" (or \"herdr\") under [user] in %s, without --here", config.IndividualFile(w.Cfg.Workspace.Namespace)))
+		}
+		useMux, background = true, true
+	}
+	if useMux {
+		err = app.CheckMux(m)
+	}
+	return m, useMux, background, err
+}
+
+// readPrompt is the value of --prompt: the text, or standard input for -.
+func readPrompt(cmd *cobra.Command, prompt string) (string, error) {
+	if prompt != "-" {
+		return prompt, nil
+	}
+	data, err := io.ReadAll(cmd.InOrStdin())
+	if err == nil && strings.TrimSpace(string(data)) == "" {
+		err = errors.New("--prompt - reads the instructions from standard input, which was empty")
+	}
+	return string(data), err
 }
 
 // enclosingSessionWarning says when this terminal is already inside a lane session that aw started
@@ -240,12 +303,12 @@ func laneShellEnv(m *lanes.Manager, lane int) []string {
 }
 
 func newNewCmd() *cobra.Command {
-	var harness, branch, role string
+	var harness, branch, role, prompt string
 	var projects []string
-	var useMux, here bool
+	var useMux, here, asJSON bool
 	var shell bool
 	cmd := &cobra.Command{
-		Use:   `new "<purpose>" [--harness h | --shell] [--mux | --here] [--branch b] [--projects p,…] [-- harness arguments…]`,
+		Use:   `new "<purpose>" [--prompt "<instructions>"] [--harness h | --shell] [--mux | --here] [--branch b] [--projects p,…] [-- harness arguments…]`,
 		Short: "Claim a lane and launch a harness in it",
 		Long: `Claim a lane for the purpose (from the warm pool when there is one), then launch the harness in the
 lane root: the individual layer's [user] harness, or --harness. Arguments after -- go to the harness
@@ -258,6 +321,10 @@ way to run several lanes at once: keep one shell at the workspace root and run a
 
 Without a multiplexer, or with --here, the harness runs as this process, with AW_SESSION set, so
 the session is recorded against the lane, and this terminal is the lane's until it exits.
+
+With --prompt, the session starts on those instructions at once; --prompt - reads them from standard
+input. An agent can start a session this way, to hand it work: from an agent's shell the lane always
+opens in the multiplexer, in the background, and aw --json follows it from there.
 
 With --shell, it starts your own shell ($SHELL) in the lane root instead, with the lane's
 environment, for working in the lane yourself.`,
@@ -283,6 +350,16 @@ environment, for working in the lane yourself.`,
 				}
 				harness = app.ShellHarness
 			}
+			if shell && prompt != "" {
+				return &usageError{errors.New("--shell starts your shell, so it takes no --prompt")}
+			}
+			if asJSON && here {
+				return &usageError{errors.New("--json reports a session opened in the multiplexer, so it takes no --here")}
+			}
+			prompt, err := readPrompt(cmd, prompt)
+			if err != nil {
+				return err
+			}
 			if here && useMux {
 				return &usageError{errors.New("--here runs it in this terminal, so it takes no --mux")}
 			}
@@ -293,10 +370,12 @@ environment, for working in the lane yourself.`,
 			case here:
 				where = muxNever
 			}
-			return startLaneSession(cmd, purpose, harness, branch, role, projects, where, false, false, extra)
+			return startLaneSession(cmd, purpose, harness, branch, role, projects, where, false, false, prompt, asJSON, extra)
 		}),
 	}
 	cmd.Flags().BoolVar(&shell, "shell", false, "start your own shell in the lane, instead of a harness")
+	cmd.Flags().StringVar(&prompt, "prompt", "", "instructions the session starts on (- reads them from standard input)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the lane as JSON, when the session opens in the multiplexer")
 	cmd.Flags().StringVar(&role, "role", "", "the team role this lane works under")
 	cmd.Flags().StringVar(&harness, "harness", "", "the harness to launch (default: [user] harness)")
 	cmd.Flags().StringVar(&branch, "branch", "", "start the lane on this existing branch")
@@ -336,14 +415,14 @@ func (c muxChoice) resolve(out *ui.Out, m config.Multiplexer, namespace string) 
 }
 
 // openInMux starts a session in the multiplexer and says where it went.
-func openInMux(cmd *cobra.Command, m config.Multiplexer, name, dir, harness, id string, argv []string) error {
+func openInMux(cmd *cobra.Command, m config.Multiplexer, name, dir, harness, id string, argv []string, background bool) (string, error) {
 	stderr := ui.NewOut(cmd.ErrOrStderr())
-	where, err := app.OpenInMux(cmd.Context(), m, name, dir, sessions.Env(harness, id, 0), argv, false)
+	where, err := app.OpenInMux(cmd.Context(), m, name, dir, sessions.Env(harness, id, 0), argv, background)
 	if err != nil {
-		return err
+		return "", err
 	}
 	stderr.Printf("aw: opened %s in %s\n", harness, where)
-	return nil
+	return where, nil
 }
 
 // usageError is a usage mistake found after cobra parsed the command line.

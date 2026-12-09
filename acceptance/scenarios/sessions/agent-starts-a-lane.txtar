@@ -1,0 +1,71 @@
+# An agent in the owner checkout starts lanes for other agents, with a brief, and follows them. The new
+# session gets a background tab and an identity of its own: the agent's process is never replaced, and
+# without a multiplexer nothing is started.
+# req: R77
+# source: docs/spec/trust.md, "Coordinating agents"; plans/agent-trust.md, phase 4
+# milestone: M3
+
+workspace shop --init
+stubs tmux claude
+env TMUX=
+env HC_TERMINAL_ID=
+env CLAUDE_CODE_SESSION_ID=boss
+env CLAUDECODE=1
+
+! exec aw new 'fix checkout tax' --prompt 'Round half up.'
+stderr 'no terminal multiplexer is set; nothing was started'
+stderr 'multiplexer = "tmux"'
+exec aw lanes
+stdout 'No lanes'
+
+exec sh $WORK/use.sh tmux
+! exec aw new 'fix checkout tax' --here
+stderr 'nothing was started'
+exec aw new 'fix checkout tax' --prompt 'Round half up.' --json
+json stdout .name checkout-tax
+json stdout .harness claude
+exec cat $STUB_LOG
+stdout '^tmux \[new-session\] \[-d\] '
+stdout '^claude \[Round half up\.\]$'
+stdout '^claude AW_SESSION=claude:new-[0-9a-f]{16}$'
+stdout ' -u CLAUDE_CODE_SESSION_ID -u CLAUDECODE '
+
+# Inside tmux the new window does not take the human's focus. A brief may start with a dash.
+env TMUX=/tmp/tmux-1000/default,1,0
+stdin $WORK/brief.txt
+exec aw new 'add webhook retries' --prompt -
+exec cat $STUB_LOG
+stdout '^tmux \[new-window\] \[-d\] \[-n\] \[webhook-retries\] '
+stdout '^claude \[ - retry three times'
+
+# A long brief goes in a file that the session is pointed to.
+exec sh -c 'head -c 20000 /dev/zero | tr "\0" x | aw new "long brief" --prompt -'
+exec cat $STUB_LOG
+stdout '^claude \[Your instructions are in .*/brief\.md\. Read all of that file first'
+
+# What a foreman follows: who waits on the human, and who finished.
+exec aw --json
+json stdout .lanes[0].finished false
+env CLAUDE_CODE_SESSION_ID=
+env CLAUDECODE=
+session worker claude
+exec aw attach 'done soon'
+cd .worktrees/04
+exec aw finish --summary 'Done.'
+cd $OWNER
+end-session worker
+exec aw recap done-soon --json
+json stdout .lanes[0].finished true
+
+# Picking finished work up again, with what the review asked for.
+env CLAUDE_CODE_SESSION_ID=boss
+exec aw open done-soon --prompt 'Rename the flag.'
+stderr 'opened claude in a new tmux window, done-soon'
+exec cat $STUB_LOG
+stdout 'Rename the flag\.'
+
+-- brief.txt --
+- retry three times
+-- use.sh --
+mkdir -p "$XDG_CONFIG_HOME/agent-workspace"
+printf '[user]\nmultiplexer = "%s"\n' "$1" > "$XDG_CONFIG_HOME/agent-workspace/shop.toml"

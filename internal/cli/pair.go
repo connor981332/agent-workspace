@@ -57,6 +57,48 @@ func unguardedAgent() string {
 	return why
 }
 
+// unhookedPair reports whether an agent no hook of aw's has seen is a pair session, which runs the
+// human's commands: in the owner checkout, recorded as one, or with no record where every session is one
+// by default. pairHere is for a session the hooks have recorded.
+func unhookedPair() bool {
+	w, err := app.Open(context.Background(), app.Options{Mode: app.Read, Version: frameworkVersion(), Lenient: true})
+	if err != nil {
+		return false
+	}
+	defer w.Close()
+	if w.WS.LaneRoot != "" || w.Cfg == nil {
+		return false
+	}
+	byDefault := w.Cfg.User.PairByDefault()
+	ids, err := sessions.IssuedBy(os.Getenv)
+	if err != nil {
+		return false
+	}
+	if len(ids) == 0 || w.Store == nil {
+		return byDefault
+	}
+	for _, id := range ids {
+		rec, _, err := sessions.Lookup(w.Store.DB(), os.Getenv, id.Harness, id.ID)
+		if errors.Is(err, state.ErrNotFound) {
+			if !byDefault {
+				return false
+			}
+		} else if err != nil || !sessions.Paired(rec, byDefault) {
+			return false
+		}
+	}
+	return true
+}
+
+// commandArgs are this process's arguments without the command's own name: options may stand before it.
+func commandArgs(name string) []string {
+	args := slices.Clone(os.Args[1:])
+	if i := slices.Index(args, name); i >= 0 {
+		args = slices.Delete(args, i, i+1)
+	}
+	return args
+}
+
 func inRehearsal() bool {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -103,12 +145,12 @@ func refuseAgent(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 	}
-	if housekeepingHere(name, os.Args[2:]) {
-		return nil
+	if policy.Coordination(name, commandArgs(name)) || housekeepingHere(name, os.Args[2:]) {
+		return nil // aw discard checks for itself whose lane it is
 	}
 	if why := unguardedAgent(); why != "" {
-		if delegatedHere(name, args) {
-			return nil
+		if delegatedHere(name, args) || name != "delegate" && name != "pair" && unhookedPair() {
+			return nil // granting authority is never an agent's, whatever its role
 		}
 		return &commandError{fmt.Errorf("aw %s is only for the human, and this looks like an agent session (%s) → ask the human to run it in their own terminal", name, why)}
 	}
@@ -175,10 +217,9 @@ func startPairSession(cmd *cobra.Command, w *app.App, harnessName string, useMux
 	if err != nil {
 		return fmt.Errorf("the harness %s is not installed (not on PATH) → install it, or choose another with --harness or [user] harness", harnessName)
 	}
-	if useMux {
-		if err := app.CheckMux(w.Cfg.User.Multiplexer); err != nil {
-			return err
-		}
+	mx, useMux, background, err := launchIn(w, useMux, false)
+	if err != nil {
+		return err
 	}
 	id := sessions.NewID(sessions.Pair)
 	pid, start := os.Getpid(), ""
@@ -191,10 +232,11 @@ func startPairSession(cmd *cobra.Command, w *app.App, harnessName string, useMux
 		return err
 	}
 	args = app.HarnessArgs(harnessName, w.Lanes().SandboxRoots(""), args)
-	owner, mx := w.WS.Owner, w.Cfg.User.Multiplexer
+	owner := w.WS.Owner
 	w.Close()
 	if useMux {
-		return openInMux(cmd, mx, "pair", owner, harnessName, id, append([]string{harnessName}, args...))
+		_, err := openInMux(cmd, mx, "pair", owner, harnessName, id, append([]string{harnessName}, args...), background)
+		return err
 	}
 	if err := os.Chdir(owner); err != nil {
 		return err

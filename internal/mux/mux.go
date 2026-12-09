@@ -23,10 +23,11 @@ import (
 
 // Launch is what to run, and where.
 type Launch struct {
-	Name string // shown as the window's or tab's name
-	Dir  string
-	Env  []string // KEY=VALUE, added to the command's environment
-	Argv []string
+	Name  string // shown as the window's or tab's name
+	Dir   string
+	Unset []string // variables to remove from the command's environment
+	Env   []string // KEY=VALUE, added to the command's environment
+	Argv  []string
 }
 
 // Quote quotes a word for a POSIX shell.
@@ -36,6 +37,9 @@ type Launch struct {
 func (l Launch) shell() string {
 	var b strings.Builder
 	b.WriteString("cd " + shell.Quote(l.Dir) + " && exec env")
+	for _, e := range l.Unset {
+		b.WriteString(" -u " + shell.Quote(e))
+	}
 	for _, e := range l.Env {
 		b.WriteString(" " + shell.Quote(e))
 	}

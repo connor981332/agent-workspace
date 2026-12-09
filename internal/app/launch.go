@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	"github.com/connor981332/agent-workspace/internal/compose"
 	"github.com/connor981332/agent-workspace/internal/config"
@@ -88,7 +89,29 @@ func CheckMux(m config.Multiplexer) error { return mux.Check(m) }
 // OpenInMux starts argv in a new tab of the multiplexer m, named name, in dir, with env added. It
 // returns where the tab went.
 func OpenInMux(ctx context.Context, m config.Multiplexer, name, dir string, env, argv []string, background bool) (string, error) {
-	return mux.Open(ctx, m, mux.Launch{Name: name, Dir: dir, Env: env, Argv: argv}, background)
+	// What marks this process, or the one that started the multiplexer's server, as an agent's session
+	// is not the new session's: it would be taken for the one that started it.
+	return mux.Open(ctx, m, mux.Launch{Name: name, Dir: dir, Unset: ui.SessionEnv(), Env: env, Argv: argv}, background)
+}
+
+// longPrompt is the longest prompt passed on a command line: tmux refuses a command of 16 KB, and
+// quoting lengthens one.
+const longPrompt = 6000
+
+// BriefPrompt is the prompt to start a session with: the text itself or, when it is too long for a
+// multiplexer's command line, a pointer to it in dir, the lane's own state directory.
+func BriefPrompt(dir, text string) (string, error) {
+	if len(text) <= longPrompt {
+		return text, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "brief.md")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		return "", err
+	}
+	return "Your instructions are in " + path + ". Read all of that file first, then carry them out.", nil
 }
 
 // HarnessArgs are the arguments to start a harness with: its sandbox's, for roots, then extra.

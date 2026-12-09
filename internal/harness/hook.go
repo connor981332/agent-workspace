@@ -246,6 +246,17 @@ func resolveScope(p Payload, version string, t *timing.Recorder) (*policy.Scope,
 	// With the configuration unreadable, the default applies: the session that is here is the one that
 	// can repair it.
 	scope.PairDefault = cfg.User.PairByDefault() || broken != ""
+	scope.LaneHeld = func(ref string) bool {
+		s, err := state.Open(stateDir, state.ReadOnly)
+		if errors.Is(err, state.ErrNoState) {
+			return false // no lanes yet
+		} else if err != nil {
+			return true
+		}
+		defer s.Close()
+		_, held := sessions.HeldByAnother(s.DB(), ref, p.Harness, p.Session)
+		return held
+	}
 	for name, pr := range cfg.Projects {
 		for _, sec := range pr.Secrets {
 			scope.Secrets = append(scope.Secrets, filepath.Join(ws.Owner, pr.Directory, sec))
