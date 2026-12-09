@@ -20,6 +20,11 @@ exec git commit -q --allow-empty -m 'lane work'
 ! exec git branch -f extra HEAD
 stderr 'refs/heads/extra'
 ! exec git branch -D extra
+# Packed, it is still the human's. Older Git deletes a packed branch in two steps.
+exec git -C $OWNER/web pack-refs --all
+! exec git branch -D extra
+stderr 'refs/heads/extra'
+exec git -C $OWNER/web rev-parse --verify refs/heads/extra
 
 exec git -C $OWNER/web switch -q -c elsewhere
 exec git -C $OWNER/web branch -D main

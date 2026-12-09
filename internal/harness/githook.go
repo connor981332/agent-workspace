@@ -196,6 +196,11 @@ func checkRefs(input []byte) error {
 	var made []state.LaneBranch
 	var refused []string
 	for _, u := range lines {
+		if isZero(u.new) && strings.HasPrefix(u.ref, headsPrefix) && !l.git.Exists(u.ref) {
+			// Deleting what is not there changes nothing. Older Git (2.34 and 2.39 do) deletes a packed branch in
+			// two transactions, and after the first the branch is no longer recorded as the lane's.
+			continue
+		}
 		if b, ok := l.claims(u.new, u.ref); ok {
 			made = append(made, b)
 		} else {

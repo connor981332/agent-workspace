@@ -141,6 +141,8 @@ The owner settled the open questions on 2026-12-08:
   commits a new one. The hook never sees a rename's new name, so that comes from the branch's reflog; with
   the reftable backend a rename shows no branch update at all, and aw reads it when it next looks. A copy
   shows the hook nothing, so `git branch --copy` in a lane is redirected to `git switch -c`.
+- **Older Git (2.34, 2.39) deletes a packed branch in two transactions**, and asks the hook about each. The
+  lane no longer owns the branch after the first, so deleting a branch that is not there is allowed.
 - **A refused forced rename** (`git branch -M own theirs`) makes Git stop halfway, with the lane's branch
   gone. It is redirected before Git runs, and the hook's own refusal names the command that restores it.
 - **The pair default and discard:** a pair session is now asked before it discards a lane that a running
