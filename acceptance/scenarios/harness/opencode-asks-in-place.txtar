@@ -1,0 +1,70 @@
+# Where OpenCode lets plugins ask the human (ctx.permission.assert, measured with 2.2.6), aw's plugin
+# sends a call for the human to OpenCode's own prompt, and the call runs only if the human allows it.
+# Its evaluate hook keeps it a question even where the person's rules allow everything. An OpenCode
+# without that API refuses the call, as before (docs/spec/trust.md, "The human decides in place").
+# req: R56 R22
+# source: spec (no candidate source)
+# milestone: M3
+
+[!exec:node] skip 'node runs the plugin here'
+workspace shop --init
+owner-sessions lane
+safeguards
+owner-may-change
+exec aw setup --json
+env OPENCODE_SESSION_ID=ses_1
+exec aw attach 'add feature flag'
+env OPENCODE_SESSION_ID=
+
+# The human allows it: it runs.
+env ANSWER=allow
+exec node $WORK/fire.mjs shell command 'git push --force origin x' workdir $OWNER/.worktrees/01
+stdout '^evaluate: ask$'
+stdout '^asked: aw: git push rewrites the remote.s history'
+stdout '^allowed$'
+
+# The human rejects it: OpenCode's rejection cancels the call.
+env ANSWER=reject
+exec node $WORK/fire.mjs shell command 'git push --force origin x' workdir $OWNER/.worktrees/01
+stdout '^asked: aw: '
+stdout '^refused: The user declined'
+
+# What aw refuses is not asked.
+exec node $WORK/fire.mjs write path $OWNER/web/x.ts
+! stdout '^asked'
+stdout '^refused: aw: .*outside lane'
+
+# An OpenCode with no permission API cannot ask: refused, saying so.
+env NOPERMISSION=1
+exec node $WORK/fire.mjs shell command 'git push --force origin x' workdir $OWNER/.worktrees/01
+! stdout '^asked'
+stdout '^refused: aw: .*cannot ask the human'
+
+-- fire.mjs --
+import { pathToFileURL } from "node:url"
+const { default: plugin } = await import(pathToFileURL(process.env.OWNER + "/.opencode/plugins/aw.js").href)
+let before, evaluate
+const ctx = { tool: { hook: (name, fn) => { if (name === "execute.before") before = fn } } }
+if (!process.env.NOPERMISSION) {
+  ctx.permission = {
+    hook: (name, fn) => { if (name === "evaluate") evaluate = fn },
+    // OpenCode runs the evaluate hooks on the rule's result (here: allow everything), then prompts.
+    assert: async (req) => {
+      const event = { sessionID: req.sessionID, action: req.action, resources: req.resources, metadata: req.metadata, source: req.source, effect: "allow" }
+      await evaluate(event)
+      console.log("evaluate: " + event.effect)
+      console.log("asked: " + req.action)
+      if (process.env.ANSWER !== "allow") throw new Error("The user declined this tool call")
+    },
+  }
+}
+await plugin.setup(ctx)
+const [tool, ...pairs] = process.argv.slice(2)
+const input = {}
+for (let i = 0; i < pairs.length; i += 2) input[pairs[i]] = pairs[i + 1]
+try {
+  await before({ tool, sessionID: "ses_1", agent: "build", messageID: "m", id: "c", input })
+  console.log("allowed")
+} catch (e) {
+  console.log("refused: " + e.message)
+}

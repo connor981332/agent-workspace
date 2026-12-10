@@ -25,7 +25,12 @@ var (
 	CodexFile  = sandboxFile("codex")
 )
 
-// Files are the sandbox files aw may leave in a lane root.
+// CodexRulesFile is the Codex rule that makes it ask the human before aw approve runs a call aw's
+// hook sent to the human (internal/harness/approval.go). It names this checkout's own aw, so it is
+// local like the sandbox files. Codex loads it at startup, and only in a project it trusts.
+const CodexRulesFile = ".codex/rules/aw.rules"
+
+// Files are the files aw may leave in a lane root: the sandbox files and Codex's rule.
 var Files = func() []string {
 	var out []string
 	for _, d := range descriptor.All() {
@@ -33,7 +38,7 @@ var Files = func() []string {
 			out = append(out, d.SandboxFile)
 		}
 	}
-	return out
+	return append(out, CodexRulesFile)
 }()
 
 func sandboxFile(harness string) string {
@@ -50,10 +55,11 @@ type Result struct {
 	Note    string `json:"note,omitempty"` // why aw left it alone
 }
 
-// Install writes both harnesses' writable paths in root. Claude Code's file is merged, keeping
-// everything else in it. Codex's is aw's own, and one that a person wrote is left alone.
-func Install(root string, writable []string) ([]Result, error) {
-	return InstallWithDirs(root, writable, nil)
+// Install writes both harnesses' writable paths in root, and Codex's rule for the workspace whose
+// owner checkout is owner. Claude Code's file is merged, keeping everything else in it. Codex's are
+// aw's own, and ones that a person wrote are left alone.
+func Install(root, owner string, writable []string) ([]Result, error) {
+	return InstallWithDirs(root, owner, writable, nil)
 }
 
 // InstallWithDirs is Install, and also lists dirs as Claude Code's additional directories, which
@@ -63,7 +69,7 @@ func Install(root string, writable []string) ([]Result, error) {
 // reload while a session runs). Unlike --add-dir, a directory listed in settings grants file access
 // only and loads none of its configuration, so Claude Code does not ask to trust its repository
 // (plans/dogfood-0.4.md, "The trust experiment").
-func InstallWithDirs(root string, writable, dirs []string) ([]Result, error) {
+func InstallWithDirs(root, owner string, writable, dirs []string) ([]Result, error) {
 	writable = slices.Compact(slices.Sorted(slices.Values(writable)))
 	c, err := installClaude(root, slices.Concat(writable, dirs))
 	if err != nil {
@@ -73,7 +79,42 @@ func InstallWithDirs(root string, writable, dirs []string) ([]Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []Result{c, x}, nil
+	r, err := installCodexRules(root, owner)
+	if err != nil {
+		return nil, err
+	}
+	return []Result{c, x, r}, nil
+}
+
+const codexRulesMarker = "# Managed by aw: Codex asks you before aw runs a call its guard sent to you."
+
+// CodexRulesText is the rule for the workspace whose owner checkout is owner: Codex asks before each
+// run of its aw approve.
+func CodexRulesText(owner string) []byte {
+	return []byte(codexRulesMarker + " aw setup and lane creation rewrite it.\n\n" +
+		"prefix_rule(\n" +
+		"    pattern = [" + strconv.Quote(filepath.Join(owner, "bin", "aw")) + ", \"approve\"],\n" +
+		"    decision = \"prompt\",\n" +
+		"    justification = \"aw: this call needs your decision; the words after the code say why, and the command that runs if you approve\",\n" +
+		")\n")
+}
+
+func installCodexRules(root, owner string) (Result, error) {
+	res := Result{Path: CodexRulesFile}
+	path := filepath.Join(root, filepath.FromSlash(CodexRulesFile))
+	want := CodexRulesText(owner)
+	old, err := os.ReadFile(path)
+	switch {
+	case err == nil && bytes.Equal(old, want):
+		return res, nil
+	case err == nil && !bytes.HasPrefix(old, []byte(codexRulesMarker)):
+		res.Note = "someone else's file, so aw left it alone: Codex will not ask you about calls aw sends to you, and refuses them instead"
+		return res, nil
+	case err != nil && !os.IsNotExist(err):
+		return res, err
+	}
+	res.Changed = true
+	return res, workspace.WriteFile(path, want)
 }
 
 func installClaude(root string, writable []string) (Result, error) {
@@ -170,8 +211,13 @@ func Remove(root string) {
 	if old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(CodexFile))); err == nil && bytes.HasPrefix(old, []byte(codexMarker)) {
 		os.Remove(filepath.Join(root, filepath.FromSlash(CodexFile)))
 	}
-	for _, f := range Files {
-		os.Remove(filepath.Join(root, filepath.Dir(filepath.FromSlash(f)))) // only if empty
+	if old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(CodexRulesFile))); err == nil && bytes.HasPrefix(old, []byte(codexRulesMarker)) {
+		os.Remove(filepath.Join(root, filepath.FromSlash(CodexRulesFile)))
+	}
+	for _, f := range slices.Backward(Files) { // deepest last in Files: .codex/rules before .codex
+		for dir := filepath.Dir(filepath.FromSlash(f)); dir != "."; dir = filepath.Dir(dir) {
+			os.Remove(filepath.Join(root, dir)) // only if empty
+		}
 	}
 }
 
@@ -180,13 +226,29 @@ func Remove(root string) {
 func Ours(root string) []string {
 	out := slices.Clone(Files)
 	for _, f := range Files {
-		dir := filepath.Dir(filepath.FromSlash(f))
-		entries, err := os.ReadDir(filepath.Join(root, dir))
-		if err == nil && len(entries) == 1 && entries[0].Name() == filepath.Base(f) {
-			out = append(out, dir+"/")
+		for dir := filepath.Dir(f); dir != "."; dir = filepath.Dir(dir) {
+			if !slices.Contains(out, dir+"/") && onlyOurs(root, dir) {
+				out = append(out, dir+"/")
+			}
 		}
 	}
 	return out
+}
+
+// onlyOurs reports whether the directory dir (slash-separated, under root) holds nothing but files
+// in Files, and directories that do the same.
+func onlyOurs(root, dir string) bool {
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
+	if err != nil || len(entries) == 0 {
+		return false
+	}
+	for _, e := range entries {
+		rel := dir + "/" + e.Name()
+		if e.IsDir() && !onlyOurs(root, rel) || !e.IsDir() && !slices.Contains(Files, rel) {
+			return false
+		}
+	}
+	return true
 }
 
 // AddClaudeDirs lists dirs as additional directories in Claude Code's settings in root, if that file

@@ -3,17 +3,18 @@
 ## Status
 
 - **State:** PARTIALLY IMPLEMENTED
-- **Updated:** 2026-12-08
+- **Updated:** 2026-12-10
 - **Branches / MRs:** `docs/agent-principles` (#186, merged: the principles, `docs/spec/trust.md` and
   this plan); `fix/move-to-lane-ignored-worktrees` (#193, merged: a bug found on the way);
   `feat/agent-trust-1` (#194, merged: Phase 1); `feat/agent-trust-2` (#195, merged:
-  Phase 2); `feat/agent-trust-3` (#196, merged: Phase 3); `feat/agent-trust-4` (#197: Phase 4). Nothing is
-  merged without the owner's word; check that Phase 4 is before starting Phase 5.
+  Phase 2); `feat/agent-trust-3` (#196, merged: Phase 3); `feat/agent-trust-4` (#197, merged: Phase 4);
+  `feat/agent-trust-5` (Phase 5). Nothing is merged without the owner's word; check that Phase 5 is
+  before starting Phase 6.
 - **Done:** principles revised; every default rule and owner-only command sorted; the owner's
-  decisions recorded ("Decisions" below); Phases 1 to 4 implemented, with what they found in
-  "Phase 1: findings" to "Phase 4: findings"
-- **In progress:** Phase 4's review
-- **Next step:** Phase 5, on a new branch from origin/master once Phase 4 is merged; each phase
+  decisions recorded ("Decisions" below); Phases 1 to 5 implemented, with what they found in
+  "Phase 1: findings" to "Phase 5: findings"
+- **In progress:** Phase 5's review
+- **Next step:** Phase 6, on a new branch from origin/master once Phase 5 is merged; each phase
   updates this block when it finishes. A pull request that touches the hook's packages needs a
   "Hot path" section in its description, or CI's lint job fails.
 
@@ -68,6 +69,10 @@ The owner settled the open questions on 2026-12-08:
    result. aw tells the human when the workspace is not a repository, what that costs, and that it
    recommends one, without requiring it. (Decided during Phase 1: the original acceptance asked for a
    lane branch from a folder that has no repository to branch.)
+5. **Harnesses that cannot ask use their own approval mechanism** (option 3 under "Harnesses that
+   cannot ask"), and **an automatic approval the person turned on counts as theirs**: OpenCode's
+   `--auto` and Codex's automatic reviewer answer the prompt in their place, without showing them
+   (decided during Phase 5, 2026-12-10).
 
 ## Phase 1: findings
 
@@ -171,6 +176,41 @@ The owner settled the open questions on 2026-12-08:
 - **Already wrong before this phase, and fixed:** a finished lane read "changed since its handoff" while
   `aw setup`'s files were uncommitted.
 
+## Phase 5: findings
+
+- **OpenCode can ask** (2.2.6, checked with the real TUI and a scripted model). A server plugin's
+  `ctx.permission.assert` shows OpenCode's own "Permission required" prompt, and resolves on "Allow
+  once" or throws on "Reject", which cancels the call. A `ctx.permission.hook("evaluate")` makes it a
+  question even where the person's rules allow everything; a configured `deny` is final and refuses
+  it. The prompt shows the request's `action`, so aw's message goes there. With no `save`, there is no
+  "Always allow". In `opencode run` the request is rejected ("cannot ask the user"), which refuses.
+  `--auto` approves from the TUI client, so the plugin cannot tell (decision 5).
+- **Codex's hook cannot ask, but Codex can.** A PreToolUse `ask` is "parsed but not supported yet" and
+  lets the call run. Rewriting the call works (`updatedInput`, from 0.131.0: openai/codex#20527), and
+  a `prefix_rule(..., decision = "prompt")` makes Codex ask before the rewritten `aw approve`, under
+  `-a on-request`. Under `-a never` and `--dangerously-bypass-approvals-and-sandbox`, Codex rejects
+  it instead. Its automatic reviewer (`approvals_reviewer = "auto_review"`) answers in the person's
+  place; it denied the test call, and could approve one. Checked with 0.174.0 and 0.175.0.
+- **Codex's rules match the command's first word literally**: `["aw", "approve"]` does not match
+  `bin/aw approve` or a full path. So the rule names each workspace's own `bin/aw` by absolute path,
+  and is local to each checkout, like the sandbox files. Codex splits `bash -lc` scripts into words
+  before matching only when they are plain words and single-quoted strings. A workspace path with a
+  quote in it is not expected to match (not checked with real Codex); such a call is then refused,
+  because `aw approve` sees that Codex did not ask.
+- **Where the rule is not loaded** (an untrusted project, or a Codex started before `aw setup`), Codex
+  runs `aw approve` without asking. So `aw approve` runs nothing unless Codex's `PermissionRequest`
+  hook, which runs only when Codex is about to ask, has marked the call asked. It cannot tell the
+  person's answer from the reviewer's, and does not need to (decision 5).
+- **The bin/aw launcher turns any hook status but 0 and 2 into a refusal.** The ask status for
+  OpenCode's plugin (3) is passed through for `aw hook opencode` only: Claude Code lets a call
+  through on any status but 2. An older launcher refuses, which is safe.
+- **Real run:** in a scratch workspace with `git-safety` on, real Codex was asked about a force push
+  through `aw approve`; approving ran it (git's own error came back to the model, with its status),
+  and rejecting ran nothing. Real OpenCode asked about the same call; "Allow once" ran it and
+  "Reject" cancelled it.
+- **Not covered:** Codex's `apply_patch` (a file edit) cannot be rewritten into a question, so a file
+  edit for the human is still refused in Codex, as are calls in a declared harness.
+
 ## The sorting
 
 These rows include the decisions above.
@@ -269,7 +309,8 @@ Codex and OpenCode turn every Guard into a refusal that sends the human to a ter
 3. Use the harness's own approval mechanism where there is one, such as Codex's approval policy for
    commands, so that aw's hook hands the call to it instead of refusing.
 
-Recommendation: research 3 first. It is the only one with no relay at all.
+Recommendation: research 3 first. It is the only one with no relay at all. *Decided: option 3
+(decision 5); see "Phase 5: findings".*
 
 ## Phases
 
@@ -323,6 +364,5 @@ it names, and this status block updated. The order puts onboarding's dependencie
 
 ## Still open
 
-- Which option for harnesses that cannot ask (Phase 5): research option 3 first.
 - How a foreman briefs, waits on and collects work from the sessions it starts, beyond Phase 4's
   status and `--prompt`. Phase 4 builds the minimum; a fuller design can follow real use.

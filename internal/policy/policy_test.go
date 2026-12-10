@@ -156,7 +156,7 @@ func TestBoundary(t *testing.T) {
 		{"cp {owner}/AGENTS.md {lane}/copy.md", Allow, ""}, // cp reads its sources
 		{"cp {lane}/AGENTS.md {owner}/copy.md", Deny, "boundary"},
 	})
-	run(t, s, f.lane, []tcase{{"{owner}/bin/aw whoami", Allow, ""}, {"{owner}/bin/aw upgrade", Deny, "owner-only"}})
+	run(t, s, f.lane, []tcase{{"{owner}/bin/aw whoami", Allow, ""}, {"{owner}/bin/aw upgrade", Deny, "owner-only"}, {"{owner}/bin/aw approve c0de 'why' 'ls'", Deny, "owner-only"}})
 	// Running from the owner checkout: every command starts with cd into the lane.
 	run(t, s, f.owner, []tcase{
 		{"bin/aw attach x", Allow, ""},

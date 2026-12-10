@@ -200,8 +200,9 @@ Every tool call from a hooked harness passes through one decision path:
 4. Rules run in order: path boundary (after resolving links), role permissions, owner-only commands,
    destructive Git, container management, process killing, direct server starts, secret access,
    publication policy, team guards, delegation.
-5. The result is allow, deny with a message that names the fix, or ask (for harnesses that support
-   asking). The adapter also attaches any pending notifications for the session.
+5. The result is allow, deny with a message that names the fix, or ask, which each adapter puts to
+   the human through its harness's own prompt, and which is a deny where it cannot. The adapter also
+   attaches any pending notifications for the session.
 6. Any error at any step is a deny.
 
 Ref protection does not rely on the policy engine alone: `aw` installs a Git `reference-transaction`
@@ -221,7 +222,20 @@ Built-in adapters, written in Go, cover Claude Code, Codex, Grok and OpenCode. O
 command; its adapter installs a small managed plugin whose `ctx.tool.hook("execute.before", …)`
 handler runs `bin/aw hook opencode` and throws on a deny, which cancels the tool call (measured with
 OpenCode 2.2.6; its documentation does not state this, so the recording script re-tests it). It also
-throws if the guard cannot run. OpenCode's `execute` tool runs a program whose effects `aw` cannot
+throws if the guard cannot run. Where OpenCode offers plugins its permission prompt
+(`ctx.permission.assert`), the plugin says so in its payload, and a question comes back as status 3,
+which the plugin turns into that prompt; its `evaluate` hook keeps it a question even where the
+person's rules allow everything.
+
+Codex's hook cannot ask: a PreToolUse `ask` is not supported, and Codex runs the call. A hook can
+rewrite a call, though (from Codex 0.131.0, which aw reads from the session file the payload names),
+and Codex asks before a command one of its rules marks `prompt`. So a shell command for the human is
+stored in the state and rewritten to `<owner>/bin/aw approve <code> '<why>' '<command>'`;
+`.codex/rules/aw.rules`, written by `aw setup` and lane creation, makes Codex ask about it, showing
+the reason and the command. Codex's PermissionRequest hook, which runs only when Codex is about to
+ask, marks the stored call asked, and `aw approve` runs it with `bash -lc` once the human approves,
+once, for the same session. Where the rule is not loaded, Codex runs `aw approve` without asking, and
+it refuses. The code is random and the state holds only its hash. OpenCode's `execute` tool runs a program whose effects `aw` cannot
 read, so it is refused. A **declarative adapter**, a mapping
 from a harness's payload fields and tool names to the common form, compiled into the configuration
 cache, lets a team or module add another hooked harness without a new release. Harnesses whose

@@ -458,6 +458,11 @@ func ownerOnlyRule(s Scope, c shell.Command) Decision {
 	if c.Nested {
 		where = " (inside a substitution)"
 	}
+	if sub == "approve" {
+		// Codex runs it once the human approves a call aw sent to its prompt; that call never reaches
+		// this hook again, so one that does is an agent's own.
+		return deny("owner-only", problem.New("aw approve runs a call the human approved in Codex's prompt, and an agent does not run it itself", "run the original command: aw sends it to the human").Protecting("the human's decision about the call"))
+	}
 	if sub == "setup" && ownLaneSetup(s, rest) {
 		return allow()
 	}

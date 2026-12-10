@@ -34,6 +34,11 @@ aw_run() {
 	case $aw_status in
 	0 | 2) exit $aw_status ;;
 	esac
+	# 3 tells aw's OpenCode plugin to ask the human. Only that plugin reads it: a harness that runs
+	# hook commands lets a call through on any status but 2.
+	if [ "$aw_status" = 3 ] && [ "${2:-}" = hook ] && [ "${3:-}" = opencode ]; then
+		exit 3
+	fi
 	# aw git-hook ends by running the repository's own hook in its place, and aw's own refusals
 	# exit 2, so any other status is that hook's, unless the binary could not run at all (126, 127).
 	# It is passed on, so that Git treats it as it would without aw.

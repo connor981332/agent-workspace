@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,7 +49,7 @@ func TestAllowRehearse(t *testing.T) {
 func TestInstallAddsTheLanesWorktrees(t *testing.T) {
 	root := t.TempDir()
 	worktree, gitDir := "/w/api/.worktrees/02", "/w/api/.git"
-	if _, err := Install(root, []string{gitDir, worktree}); err != nil {
+	if _, err := Install(root, "/owner", []string{gitDir, worktree}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(ClaudeFile)))
@@ -119,5 +120,56 @@ func TestExcludePreservesConcurrentAppends(t *testing.T) {
 				t.Fatalf("round %d: concurrent exclude update lost %s", round, want)
 			}
 		}
+	}
+}
+
+func TestCodexRuleNamesTheWorkspacesAW(t *testing.T) {
+	root := t.TempDir()
+	res, err := Install(root, "/home/me/ws", []string{"/home/me/ws/.git"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 3 || res[2].Path != CodexRulesFile || !res[2].Changed {
+		t.Fatalf("results: %+v", res)
+	}
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(CodexRulesFile)))
+	if err != nil || !strings.Contains(string(data), `pattern = ["/home/me/ws/bin/aw", "approve"]`) || !strings.Contains(string(data), `decision = "prompt"`) {
+		t.Fatalf("%v\n%s", err, data)
+	}
+	if res, _ := Install(root, "/home/me/ws", []string{"/home/me/ws/.git"}); res[2].Changed {
+		t.Error("an unchanged rule was rewritten")
+	}
+
+	// Ours lists the whole .codex directory only while it holds nothing else.
+	if ours := Ours(root); !slices.Contains(ours, ".codex/") || !slices.Contains(ours, ".codex/rules/") {
+		t.Errorf("ours: %v", ours)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".codex", "notes.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ours := Ours(root); slices.Contains(ours, ".codex/") || !slices.Contains(ours, ".codex/rules/") {
+		t.Errorf("ours with a file of the person's: %v", ours)
+	}
+	os.Remove(filepath.Join(root, ".codex", "notes.md"))
+	Remove(root)
+	if _, err := os.Stat(filepath.Join(root, ".codex")); !os.IsNotExist(err) {
+		t.Errorf("Remove left .codex: %v", err)
+	}
+
+	// A rule file a person wrote is theirs.
+	path := filepath.Join(root, filepath.FromSlash(CodexRulesFile))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("prefix_rule(pattern = [\"ls\"])\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = Install(root, "/home/me/ws", nil)
+	if err != nil || res[2].Changed || res[2].Note == "" {
+		t.Fatalf("someone else's rule: %+v %v", res, err)
+	}
+	Remove(root)
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("Remove took someone else's rule: %v", err)
 	}
 }

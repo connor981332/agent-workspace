@@ -1,0 +1,87 @@
+# Codex cannot be told to ask by a hook, but it asks before a command one of its rules marks
+# "prompt". So a shell call for the human is rewritten to aw approve, which aw's rule makes Codex ask
+# about; Codex's approval hook marks it asked, and only then does aw approve run the stored call, once,
+# for that session (docs/spec/trust.md, "The human decides in place"; plans/agent-trust.md, phase 5).
+# Codex's prompt itself was checked by hand with 0.174.0.
+# req: R56 R22
+# source: spec (no candidate source)
+# milestone: M3
+
+workspace shop --eager --init
+safeguards
+owner-may-change
+exec aw setup
+exec aw attach 'add feature flag'
+
+# aw setup and lane creation write the rule, naming this workspace's aw, and Codex's approval hook.
+grep 'pattern = \["'$OWNER'/bin/aw", "approve"\]' .codex/rules/aw.rules
+grep 'decision = "prompt"' .codex/rules/aw.rules
+grep 'hook codex permission-request' .codex/hooks.json
+cd .worktrees/01
+grep 'pattern = \["'$OWNER'/bin/aw", "approve"\]' .codex/rules/aw.rules
+
+# A Codex older than 0.131.0 would run the original call instead of the rewrite: refused, as before.
+! exec awtest-hook -harness codex -transcript $WORK/old.jsonl bash 'cat "$(git rev-parse --show-toplevel)/web/README.md"'
+stderr 'this harness cannot ask the human'
+
+# A newer one gets aw approve, which shows the human why and what runs.
+exec sh $WORK/ask.sh 'cat "$(git rev-parse --show-toplevel)/web/README.md"'
+stdout '"permissionDecision":"allow"'
+stdout 'approve [0-9a-f]{16} ''aw: '
+stdout 'git rev-parse --show-toplevel'
+
+# Unasked, it does not run: Codex had not loaded the rule. The code is spent.
+env CODEX_THREAD_ID=awtest-session
+! exec sh $WORK/approve.sh
+stderr 'did not ask the human'
+! exec sh $WORK/approve.sh
+stderr 'no call waiting'
+
+# Asked, it runs once, in the call's own directory, for the session that asked.
+exec sh $WORK/ask.sh 'cat "$(git rev-parse --show-toplevel)/web/README.md" && pwd'
+exec sh $WORK/asked.sh
+env CODEX_THREAD_ID=someone-else
+! exec sh $WORK/approve.sh
+stderr 'stored for another session'
+exec sh $WORK/ask.sh 'cat "$(git rev-parse --show-toplevel)/web/README.md" && pwd'
+exec sh $WORK/asked.sh
+env CODEX_THREAD_ID=awtest-session
+exec sh $WORK/approve.sh
+stdout '\.worktrees/01$'
+! exec sh $WORK/approve.sh
+stderr 'no call waiting'
+
+# Another session's prompt marks nothing.
+exec sh $WORK/ask.sh 'cat "$(git rev-parse --show-toplevel)/web/README.md"'
+exec sh $WORK/asked-other.sh
+! exec sh $WORK/approve.sh
+stderr 'did not ask the human'
+
+# An approved owner command runs as the agent's, with the human's answer behind it.
+exec sh $WORK/ask.sh 'bin/aw delegate --ttl 1h'
+stdout 'grants authority'
+exec sh $WORK/asked.sh
+exec sh $WORK/approve.sh
+stdout 'Delegated maintenance'
+
+# An agent does not run aw approve itself.
+! exec awtest-hook -harness codex -transcript $WORK/new.jsonl bash 'bin/aw approve 0123456789abcdef'
+stderr 'an agent does not run it itself'
+
+-- old.jsonl --
+{"type":"session_meta","payload":{"id":"awtest-session","cwd":"/w","cli_version":"0.130.0","source":"cli"}}
+-- new.jsonl --
+{"type":"session_meta","payload":{"id":"awtest-session","cwd":"/w","cli_version":"0.174.0","source":"cli"}}
+-- ask.sh --
+# Codex sends its approval hook the rewritten command exactly as the reply gave it.
+out=$(awtest-hook -harness codex -transcript "$WORK/new.jsonl" bash "$1") || exit 1
+echo "$out"
+echo "$out" | sed -n 's/.*"updatedInput":{"command":"\(.*\)"}}}$/\1/p' | sed -e 's/\\u0026/\&/g' -e 's/\\"/"/g' -e 's/\\\\/\\/g' > "$WORK/cmd"
+sed -n 's/.* approve \([0-9a-f]*\) .*/\1/p' "$WORK/cmd" > "$WORK/code"
+test -s "$WORK/code"
+-- asked.sh --
+awtest-hook -harness codex -transcript "$WORK/new.jsonl" permission-request "$(cat "$WORK/cmd")"
+-- asked-other.sh --
+awtest-hook -harness codex -session other -transcript "$WORK/new.jsonl" permission-request "$(cat "$WORK/cmd")"
+-- approve.sh --
+"$OWNER/bin/aw" approve "$(cat "$WORK/code")" 'why' 'what'

@@ -1,6 +1,8 @@
 # Every harness reaches the same decision on the same call: this table runs through each adapter. A
 # call that goes to the human is asked where the harness can ask (claude, grok), and refused where it
-# cannot (codex, opencode), saying so (plans/dogfood-0.3.md 6.5).
+# cannot, saying so (plans/dogfood-0.3.md 6.5): here, a Codex whose version aw cannot read and an
+# OpenCode plugin that does not say it can ask. Codex's and OpenCode's own prompts are in
+# codex-asks-through-its-prompt and opencode-asks-in-place.
 # req: R56 R22
 # source: spec (no candidate source)
 # milestone: M3

@@ -19,6 +19,8 @@ const (
 	UserPrompt   = "user-prompt-submit"
 	Stop         = "stop"
 	SessionEnd   = "session-end"
+	// PermissionRequest is Codex's: it runs when Codex is about to ask the human about a call.
+	PermissionRequest = "permission-request"
 )
 
 // Payload is a hook call normalized to the common form (architecture.md, "Policy engine", step 1).
@@ -30,6 +32,11 @@ type Payload struct {
 	Tool    string // the harness's tool name, for messages
 	Call    policy.Call
 	Prompt  string // UserPromptSubmit
+	// CanAsk is set by aw's OpenCode plugin where OpenCode lets plugins ask the human about a call.
+	// An older plugin does not set it, and its calls that would be asked are refused instead.
+	CanAsk bool
+	// Transcript is the harness's session file, from which aw reads Codex's version.
+	Transcript string
 }
 
 // adapter knows one harness's payload and reply formats.
@@ -49,7 +56,7 @@ var adapters = map[string]*adapter{
 	"claude":   {name: "claude", ask: true, normalize: normalizeClaude, reply: replyClaude, notify: notifyClaude},
 	"codex":    {name: "codex", ask: false, normalize: normalizeCodex, reply: replyClaude, notify: notifyClaude},
 	"grok":     {name: "grok", ask: true, normalize: normalizeGrok, reply: replyGrok},
-	"opencode": {name: "opencode", ask: false, normalize: normalizeOpenCode, reply: replyPlain},
+	"opencode": {name: "opencode", ask: false, normalize: normalizeOpenCode, reply: replyOpenCode},
 }
 
 // UnknownPayloadError means a payload aw cannot read: it is denied (R56).
@@ -98,7 +105,7 @@ func obj(m map[string]any, key string) map[string]any {
 // claudeEvents maps hook_event_name to aw's event names.
 var claudeEvents = map[string]string{
 	"PreToolUse": PreToolUse, "PostToolUse": PostToolUse, "SessionStart": SessionStart,
-	"UserPromptSubmit": UserPrompt, "Stop": Stop, "SessionEnd": SessionEnd,
+	"UserPromptSubmit": UserPrompt, "Stop": Stop, "SessionEnd": SessionEnd, "PermissionRequest": PermissionRequest,
 }
 
 // common reads the fields every Claude-shaped payload has.
@@ -241,9 +248,14 @@ func normalizeCodex(m map[string]any, event string) (Payload, error) {
 	if err != nil {
 		return p, err
 	}
+	p.Transcript = str(m, "transcript_path")
 	switch p.Event {
 	case UserPrompt:
 		p.Prompt = str(m, "prompt")
+	case PermissionRequest:
+		// Only the command is read: aw does not decide here, it notes that Codex is asking.
+		p.Tool = str(m, "tool_name")
+		p.Call = policy.Call{Tool: policy.Other, Cwd: p.Cwd, Command: str(obj(m, "tool_input"), "command")}
 	case PreToolUse, PostToolUse:
 		p.Tool = str(m, "tool_name")
 		in := obj(m, "tool_input")
@@ -362,6 +374,7 @@ var (
 
 func normalizeOpenCode(m map[string]any, event string) (Payload, error) {
 	p := Payload{Session: str(m, "sessionID"), Cwd: str(m, "cwd"), Event: str(m, "hook_event_name"), Tool: str(m, "tool")}
+	p.CanAsk, _ = m["ask"].(bool)
 	switch {
 	case p.Session == "":
 		return p, &UnknownPayloadError{"opencode", "no sessionID"}
@@ -419,6 +432,19 @@ func normalizeOpenCode(m map[string]any, event string) (Payload, error) {
 	}
 	p.Call = c
 	return p, nil
+}
+
+// AskInPlace is the status with which aw hook tells OpenCode's plugin to ask the human, which it
+// does only for a plugin that said it can: an older one throws on any status but 0, a refusal.
+const AskInPlace = 3
+
+// replyOpenCode is replyPlain, except that a call for the human is asked where the plugin can ask.
+func replyOpenCode(p Payload, d policy.Decision, stdout, stderr io.Writer) int {
+	if d.Verdict == policy.Ask && p.CanAsk {
+		fmt.Fprintf(stderr, "aw: %s\n", d.Message())
+		return AskInPlace
+	}
+	return replyPlain(p, d, stdout, stderr)
 }
 
 func replyPlain(p Payload, d policy.Decision, stdout, stderr io.Writer) int {

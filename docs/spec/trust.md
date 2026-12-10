@@ -63,10 +63,19 @@ asked, and the agent goes on with the result in its context. aw never makes a pe
 command from an agent to a terminal and its output back again. A refusal whose fix is "ask the
 human to run this in their own terminal" is a bug, except in the cases below.
 
-- **Harnesses that can ask** (Claude Code, Grok) get the guard tier as a question.
-- **Harnesses that cannot ask** (Codex, OpenCode) still refuse a guard-tier call, and the refusal
-  names the single command the human runs. That relay is accepted until those harnesses can ask,
-  and no longer.
+- **Every built-in harness asks, through its own prompt** (plans/agent-trust.md, Phase 5). Claude
+  Code and Grok take a hook's question. OpenCode's plugin asks through OpenCode's permission prompt.
+  Codex cannot be asked by a hook, so for a shell command aw rewrites the call to `aw approve <code>`,
+  which a rule aw writes (`.codex/rules/aw.rules`) makes Codex ask about; Codex's approval hook tells
+  aw it asked, and only then does `aw approve` run the stored command, once, for that session.
+- **What still cannot be asked is refused, and the refusal says why.** A Codex file edit
+  (`apply_patch`), a Codex older than 0.131.0 (which would run the original call instead of the
+  rewrite), an OpenCode or a plugin without the permission prompt, and a declared harness refuse a
+  guard-tier call, and name the single command the human runs. That relay stays only until each of
+  them can ask.
+- **An approval the person handed to their harness counts as theirs.** OpenCode's `--auto` and
+  Codex's automatic reviewer answer these prompts for the person, without showing them. The person
+  turned that on, so aw takes the harness's answer as theirs (decided by the owner, 2026-12-10).
 - **An approved question is enough.** When the hook asked and the human approved, the command's own
   check for an agent session (owner-checkout.md) accepts it. The human is not asked twice.
 

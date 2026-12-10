@@ -641,7 +641,7 @@ func (m *Manager) build(ctx context.Context, lane state.Lane, plans []repoPlan, 
 		return made, err
 	}
 	// A harness's sandbox is the user's choice; these only say what it may write if it is on.
-	if _, err := sandbox.Install(root, m.SandboxRoots(filepath.Base(root))); err != nil {
+	if _, err := sandbox.Install(root, m.WS.Owner, m.SandboxRoots(filepath.Base(root))); err != nil {
 		return made, err
 	}
 	// The owner checkout's settings are the ones Claude Code reads in a lane: a workspace set up by
@@ -788,7 +788,7 @@ func (m *Manager) WorktreeDirs() []string {
 // InstallOwnerSandbox writes the owner checkout's harness settings: the Git directories, and for
 // Claude Code the projects' worktree directories.
 func (m *Manager) InstallOwnerSandbox() ([]sandbox.Result, error) {
-	return sandbox.InstallWithDirs(m.WS.Owner, m.SandboxRoots(""), m.WorktreeDirs())
+	return sandbox.InstallWithDirs(m.WS.Owner, m.WS.Owner, m.SandboxRoots(""), m.WorktreeDirs())
 }
 
 // SandboxRoots are the paths a harness's sandbox must allow, beyond its working directory: every
