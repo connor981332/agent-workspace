@@ -93,7 +93,7 @@ func (s Scope) laneHint(lane string) string {
 
 func (s Scope) pairHint() string {
 	if s.Session == "" {
-		return "the human can make this a pair session with aw pair"
+		return "the human can start a pair session with aw pair"
 	}
-	return "the human can make this a pair session with aw pair --session " + shell.Quote(s.Session)
+	return "run bin/aw pair --session " + shell.Quote(s.Session) + ", which asks the human to make this a pair session"
 }

@@ -38,8 +38,9 @@ of their own. readiness-audit was retired into the design skill's project check.
 Run by an agent, `aw onboard` and `aw audit` start no other agent: they do the same setup and checks, and
 print the task for the agent that ran them (trust.md, "Bootstrap").
 
-`aw onboard` is the single entry point. It runs `aw setup`, reports what `aw inspect` finds, and
-launches the default harness with the right skill, as a pair session in the owner checkout: the
+`aw onboard` is the single entry point, for a person and for the agent they work with. Run by a
+person, it runs `aw setup`, reports what `aw inspect` finds, and launches the default harness with
+the right skill, as a pair session in the owner checkout: the
 developer is there, and their review of the diff is the safeguard (AGENTS.md, principle 7). Its
 changes stay in the owner checkout, and `aw move-to-lane` gives them a branch and a merge request
 when the developer wants one. With `--lane` the agent works in a lane of its own instead. A failure

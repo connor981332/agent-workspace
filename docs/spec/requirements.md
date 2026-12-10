@@ -36,8 +36,11 @@ expected but can follow.
 
 ## Onboarding and bootstrap (wishlist 2, 24, 25)
 
-- **R11.** A new team member runs one command after cloning, `bin/aw setup`, with nothing installed
-  beforehand except `sh`, `git`, `curl` or `wget`, and `sha256sum` or `shasum`.
+- **R11.** A new team member, or the agent they work with, runs one command after cloning,
+  `bin/aw setup`, with nothing installed beforehand except `sh`, `git`, `curl` or `wget`, and
+  `sha256sum` or `shasum`. *Amended 2026-12-10 (plans/agent-trust.md, phase 6):* it was the
+  person's to run; an agent may run it where aw's hooks are not installed yet ([trust.md](trust.md),
+  "Bootstrap"), and anywhere it is set up already, since rerunning it is safe (R12).
 - **R12.** `setup` is idempotent and safe to rerun after any failure.
 - **R13.** There is a documented command for adding a project repository to an existing workspace
   (`aw add project`, then `aw audit` for the configuration it needs).
