@@ -89,7 +89,7 @@ func recoveryCommand(s Scope, c shell.Command) bool {
 			return hasArg(rest, "--status", "--revoke") && !hasArg(rest, "--ttl")
 		case "config":
 			st, _ := subcommand(rest)
-			return st == "validate" || st == "explain" || st == "get"
+			return st == "validate" || st == "explain" || st == "get" || st == "reference"
 		case "upgrade":
 			return s.Role == Pair
 		}

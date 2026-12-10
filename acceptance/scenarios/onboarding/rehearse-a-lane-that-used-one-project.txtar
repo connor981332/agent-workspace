@@ -1,0 +1,12 @@
+# A lane that has not checked out every project can be rehearsed: the throwaway copy gets each
+# other project at the commit a new lane would start from (plans/agent-trust.md, phase 1 findings).
+# req: R87
+# source: plans/agent-trust.md, phase 1 findings
+# milestone: M12
+
+workspace shop --init
+exec aw attach 'onboard this workspace'
+exec aw rehearse onboard-workspace
+stderr 'which the lane has not used'
+stdout 'The rehearsal passed'
+! stderr 'not cloned'

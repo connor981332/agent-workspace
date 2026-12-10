@@ -48,6 +48,7 @@ The CLI is part of the design, not an afterthought. Most of the tool's value is 
 | `aw snapshot <name>` / `aw restore <name>` / `aw snapshots` | both | Named copies of a lane's data, shared across the workspace |
 | `aw setup <lane>` | both | Rerun a lane's prepare, then its setup from the first incomplete step; an agent may do this for its own lane |
 | `aw config explain <key>` | both | Effective value and where it came from |
+| `aw config reference [table]` | both | Every key, or one table's, with its type, default and meaning; works outside a workspace |
 | `aw add module <name>…` / `aw modules` / `aw eject <module or file>` | human | Install, list and stop managing modules |
 | `aw infra up\|ps\|logs` / `aw infra down` | both / human | The shared infrastructure |
 | `aw webhook <provider>` | both | Send a provider's sandbox webhooks to this lane |

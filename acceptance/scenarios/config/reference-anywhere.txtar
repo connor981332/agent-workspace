@@ -1,0 +1,28 @@
+# An agent drafting a configuration can read the keys of a table the workspace does not use yet,
+# outside any workspace, and while workspace.toml is broken: aw config reference prints the
+# reference that docs/reference/config.md is generated from (plans/agent-trust.md, phase 7).
+# req: R8 R9
+# source: plans/agent-trust.md, phase 1 findings
+# milestone: M12
+
+owner-may-change
+exec aw config reference
+stdout '^# Configuration reference'
+stdout '\[resources\.<name>\]'
+
+exec aw config reference '[lanes]'
+stdout '^## `\[lanes\]`'
+stdout '\| `max` \|'
+! stdout '\[resources'
+
+! exec aw config reference lane
+stderr 'lane is not a configuration table'
+stderr 'name one of workspace, lanes'
+
+workspace shop --init
+exec sh -c 'printf "\n[nope]\n" >> workspace.toml'
+! exec aw config get lanes.max
+exec aw config reference projects
+stdout 'servers\.<name>'
+exec awtest-hook -session s-1 bash 'bin/aw config reference projects'
+! stdout 'deny'

@@ -41,6 +41,10 @@ in the workspace, and it works with you there, in your own checkout.
 
 ## Set up a new workspace
 
+The quickest way is to let an agent do it: start your agent in the directory that holds your project
+repositories, and give it [the onboarding prompt](onboarding-prompt.md). It installs aw if needed and
+runs the steps below, asking you what is yours to decide. To run them yourself:
+
 In the directory that will hold the workspace, which can be a Git repository or a plain directory of
 project repositories:
 
@@ -71,7 +75,8 @@ workspace that is already configured, and `aw setup <lane>` to retry a lane's se
 
 Hooks see your environment, so `GENERATE_API=NO aw onboard` reaches them. To keep a setting, put it in
 `workspace.toml` under `[projects.<name>.env]`. The [configuration reference](reference/config.md)
-lists every key, and `aw config explain <key>` says where a value comes from.
+lists every key (`aw config reference` prints it), and `aw config explain <key>` says where a value
+comes from.
 
 ### Files Git does not have
 

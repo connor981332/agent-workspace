@@ -31,4 +31,4 @@ Read the guide for the topic before you act on it. Each is a file beside this on
 - `publishing.md`: commits, branches, pushing, merge requests, rebases.
 - `refusals.md`: what aw's refusals, questions and warnings mean, and what to do about each.
 
-This workspace's own facts, such as its projects, team commands and resources, are in aw's generated block in `AGENTS.md` and in `workspace.toml`. `bin/aw config explain <key>` says what a key does and where its value came from.
+This workspace's own facts, such as its projects, team commands and resources, are in aw's generated block in `AGENTS.md` and in `workspace.toml`. `bin/aw config explain <key>` says what a key does and where its value came from, and `bin/aw config reference [table]` lists the keys, those not set yet included.

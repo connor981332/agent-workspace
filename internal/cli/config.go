@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/ui"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -64,11 +66,11 @@ func newConfigCmd() *cobra.Command {
 
 The configuration has three layers: framework defaults, the team layer (workspace.toml) and the
 individual layer (~/.config/agent-workspace/<namespace>.toml). Keys are dotted paths, such as
-lanes.max or projects.web.runner. The reference is docs/reference/config.md.`,
+lanes.max or projects.web.runner. aw config reference lists every key with its meaning.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error { return cmd.Help() }),
 	}
-	cmd.AddCommand(newConfigGetCmd(), newConfigExplainCmd(), newConfigValidateCmd(), newConfigGeneratedCmd())
+	cmd.AddCommand(newConfigGetCmd(), newConfigExplainCmd(), newConfigReferenceCmd(), newConfigValidateCmd(), newConfigGeneratedCmd())
 	return cmd
 }
 
@@ -93,7 +95,7 @@ func newConfigGetCmd() *cobra.Command {
 			v, ok := c.Get(path)
 			if !ok {
 				if _, known := c.Explain(path); known {
-					return fmt.Errorf("%s is not set → see docs/reference/config.md for its meaning", path)
+					return fmt.Errorf("%s is not set → aw config reference %s gives its meaning", path, path[0])
 				}
 				return unknownKey(path)
 			}
@@ -108,11 +110,34 @@ func newConfigGetCmd() *cobra.Command {
 	return cmd
 }
 
+func newConfigReferenceCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "reference [table]",
+		Short: "Print every configuration key with its type, default and meaning",
+		Long: `Print the configuration reference: every key, with its type, default and meaning, as Markdown.
+Name a table, such as projects or lanes, for that table alone. It needs no workspace, so it works
+before a key is configured.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: run(func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				_, err := io.WriteString(cmd.OutOrStdout(), config.Reference())
+				return err
+			}
+			text, tables := config.ReferenceTable(args[0])
+			if tables != nil {
+				return problem.Errorf("%s is not a configuration table", args[0]).WithFix("name one of " + strings.Join(tables, ", "))
+			}
+			_, err := io.WriteString(cmd.OutOrStdout(), text)
+			return err
+		}),
+	}
+}
+
 func unknownKey(p config.Path) error {
 	if keys := config.KeysEnding(p); len(keys) > 0 && len(keys) <= 5 {
 		return fmt.Errorf("%s is not a configuration key on its own → did you mean %s? A <name> is the name of a project, server or other entry", p, strings.Join(keys, " or "))
 	}
-	return fmt.Errorf("%s is not a configuration key → see docs/reference/config.md for the keys", p)
+	return fmt.Errorf("%s is not a configuration key → aw config reference %s lists the keys", p, p[0])
 }
 
 // unknownName explains a key that names a project, resource, command or data entry that does not

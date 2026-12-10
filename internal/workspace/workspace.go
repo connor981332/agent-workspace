@@ -82,6 +82,20 @@ func Find(dir string) (*Workspace, error) {
 
 // GitCommonDir returns the common Git directory of the repository whose working tree is dir,
 // reading .git and commondir as Git does.
+// SamePath reports whether two paths name the same place, through symbolic links: Git records a
+// resolved path where aw may hold one through a link.
+func SamePath(a, b string) bool {
+	if a == "" || b == "" {
+		return a == b
+	}
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
 func GitCommonDir(dir string) (string, error) {
 	dotgit := filepath.Join(dir, ".git")
 	info, err := os.Lstat(dotgit)

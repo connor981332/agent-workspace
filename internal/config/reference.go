@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -35,6 +36,21 @@ The configuration schema version is ` + fmt.Sprint(SchemaVersion) + ` (` + "`[wo
 		renderTable(&b, Path{k}, schema.fields[k], 2)
 	}
 	return b.String()
+}
+
+// ReferenceTable renders one top-level table of the reference, such as "projects" or "[lanes]",
+// for an agent that needs the keys of a table the workspace does not configure yet. The second
+// result lists the tables when the name is none of them.
+func ReferenceTable(name string) (string, []string) {
+	name = strings.Trim(strings.TrimSpace(name), "[]")
+	name, _, _ = strings.Cut(name, ".")
+	n, ok := schema.fields[name]
+	if !ok {
+		return "", slices.Clone(schema.order)
+	}
+	var b strings.Builder
+	renderTable(&b, Path{name}, n, 2)
+	return strings.TrimLeft(b.String(), "\n"), nil
 }
 
 func renderTable(b *strings.Builder, p Path, n *node, level int) {

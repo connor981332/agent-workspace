@@ -63,8 +63,19 @@ projects run in devcontainers or use shared infrastructure. `aw doctor` checks a
 
 ## Get started
 
-Several commands only work from your own terminal, not from inside an agent session. `aw` will tell
-an agent to ask you when it tries one. Run the steps below yourself.
+### With an agent
+
+Start your agent in the directory that holds your project repositories, and give it this prompt:
+
+```text
+Set up Agent Workspace (aw) for the projects in this directory. Follow the guide at
+https://raw.githubusercontent.com/connor981332/agent-workspace/master/docs/agent-setup.md and run
+each command yourself. Ask me the questions that are mine, and stop with a proposal for me to review.
+```
+
+It installs `aw`, creates the workspace and proposes a configuration for you to review, following
+[docs/agent-setup.md](docs/agent-setup.md). You answer its questions and approve the prompts your
+harness shows. The steps below are what it does, if you would rather run them yourself.
 
 ### Setting up a new workspace
 
@@ -250,6 +261,7 @@ To check or debug configuration:
 aw config validate             # report every problem
 aw config get lanes.max        # the effective value
 aw config explain lanes.max    # and which layer set it
+aw config reference lanes      # every key in [lanes], with its meaning
 ```
 
 The full reference is [`docs/reference/config.md`](docs/reference/config.md).
