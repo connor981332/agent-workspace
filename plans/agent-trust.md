@@ -8,13 +8,13 @@
   this plan); `fix/move-to-lane-ignored-worktrees` (#193, merged: a bug found on the way);
   `feat/agent-trust-1` (#194, merged: Phase 1); `feat/agent-trust-2` (#195, merged:
   Phase 2); `feat/agent-trust-3` (#196, merged: Phase 3); `feat/agent-trust-4` (#197, merged: Phase 4);
-  `feat/agent-trust-5` (Phase 5). Nothing is merged without the owner's word; check that Phase 5 is
-  before starting Phase 6.
+  `feat/agent-trust-5` (#198, merged: Phase 5); `feat/agent-trust-6` (Phase 6). Nothing is merged
+  without the owner's word; check that Phase 6 is before starting Phase 7.
 - **Done:** principles revised; every default rule and owner-only command sorted; the owner's
-  decisions recorded ("Decisions" below); Phases 1 to 5 implemented, with what they found in
-  "Phase 1: findings" to "Phase 5: findings"
-- **In progress:** Phase 5's review
-- **Next step:** Phase 6, on a new branch from origin/master once Phase 5 is merged; each phase
+  decisions recorded ("Decisions" below); Phases 1 to 6 implemented, with what they found in
+  "Phase 1: findings" to "Phase 6: findings"
+- **In progress:** Phase 6's review
+- **Next step:** Phase 7, on a new branch from origin/master once Phase 6 is merged; each phase
   updates this block when it finishes. A pull request that touches the hook's packages needs a
   "Hot path" section in its description, or CI's lint job fails.
 
@@ -210,6 +210,23 @@ The owner settled the open questions on 2026-12-08:
   "Reject" cancelled it.
 - **Not covered:** Codex's `apply_patch` (a file edit) cannot be rewritten into a question, so a file
   edit for the human is still refused in Codex, as are calls in a declared harness.
+
+## Phase 6: findings
+
+- **Done as listed:** R11, `onboarding.md` and `ux.md`'s command table now say that an agent may run
+  setup and onboarding; `trust.md`'s list of documents describing the earlier behavior is gone, and
+  so is the spec index's pointer to it.
+- **Two more relays, found on the way, removed:**
+  - **The refusal for a session with no lane** (with `owner_sessions = "lane"`) told the agent to ask
+    the human to run `aw pair --session <id>`. The sorting puts granting pairing in the guard tier,
+    so the agent now runs it itself, and the hook asks the human
+    (`owner/pair-asked-in-place`).
+  - **The `aw` skill's refusals guide** told the agent to give the human "a command that only the
+    human runs". Those are questions now, and the guide says so; only where the harness cannot ask
+    does the agent pass the command on.
+- **Left as it is:** the CLI's own refusal for an agent no hook has seen ("ask the human to run it in
+  their own terminal", `internal/cli/pair.go`) and `aw config generated --apply`'s fix. Without
+  hooks, nothing can ask, so those are not relays aw could remove.
 
 ## The sorting
 

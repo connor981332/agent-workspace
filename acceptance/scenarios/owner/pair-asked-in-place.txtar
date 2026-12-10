@@ -1,0 +1,28 @@
+# With owner_sessions = "lane", a session in the owner checkout with no lane is told to run the grant
+# itself: granting pairing is in the guard tier, so the hook asks the human in place, and once they
+# approve, the command runs for the agent (plans/agent-trust.md, phase 6). The human is not sent to a
+# terminal to type it.
+# req: R60
+# source: spec (no candidate source)
+# milestone: M3
+
+workspace shop --init
+owner-sessions lane
+owner-may-change
+exec aw setup
+
+! exec awtest-hook -session live-1 write web/src/app.ts
+stderr 'run bin/aw pair --session claude:live-1, which asks'
+! stderr 'ask the human to make'
+
+exec awtest-hook -session live-1 bash 'bin/aw pair --session claude:live-1'
+stdout '"permissionDecision":"ask"'
+stdout 'grants a pair session'
+
+# Approved, it runs in the agent's session: aw's hooks are installed, so the hook has decided.
+env CLAUDE_CODE_SESSION_ID=live-1
+exec aw pair --session claude:live-1
+stdout 'now a pair session'
+env CLAUDE_CODE_SESSION_ID=
+exec awtest-hook -session live-1 write web/src/app.ts
+! stdout .

@@ -454,17 +454,18 @@ func (s Scope) isSecret(abs string) bool {
 	return slices.Contains(s.Secrets, abs) || slices.ContainsFunc(s.Secrets, func(sec string) bool { return shell.Resolve(sec) == abs })
 }
 
-// attachHint names both ways forward. The grant is spelled out with this session's ID, because the
-// human chooses the session by naming it, and only the agent's harness knows the ID.
+// attachHint names both ways forward. The grant is spelled out with this session's ID, because only
+// the agent's harness knows it: the agent runs it, and the hook asks the human in place (granting
+// pairing is in the guard tier, plans/agent-trust.md), rather than having them type it.
 func (s Scope) attachHint() string {
-	pair := "aw pair"
+	pair := "or the human can start a pair session with aw pair"
 	if s.Session != "" {
-		pair = "aw pair --session " + shell.Quote(s.Session)
+		pair = "or, if the human wants this session to work here with them, run bin/aw pair --session " + shell.Quote(s.Session) + ", which asks them"
 	}
 	if s.PreviousLane != "" {
-		return `this session released its lane; run bin/aw attach ` + shell.Quote(s.PreviousLane) + ` to take it back, or bin/aw attach "<other work>" for a new one; or ask the human to make this a pair session by running ` + pair
+		return `this session released its lane; run bin/aw attach ` + shell.Quote(s.PreviousLane) + ` to take it back, or bin/aw attach "<other work>" for a new one; ` + pair
 	}
-	return `run bin/aw attach "<what you are working on>" to claim a lane, and work there; or ask the human to make this a pair session by running ` + pair
+	return `run bin/aw attach "<what you are working on>" to claim a lane, and work there; ` + pair
 }
 
 // unattachedWrite is the owner checkout's rule, so a file elsewhere on the machine is not its concern.

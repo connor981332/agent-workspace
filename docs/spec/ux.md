@@ -44,7 +44,7 @@ The CLI is part of the design, not an afterthought. Most of the tool's value is 
 | `aw archives [--restore <name>[/<time>] [--branch b]]` | both | List what discard and reset archived; make a branch from one to start a lane on |
 | `aw pull` | human | Fetch origin in every owner checkout, fast-forwarding those on the default branch, so new lanes start from the newest work |
 | `aw pair` / `aw move-to-lane` / `aw try` | human | Work in the owner checkout ([owner-checkout.md](owner-checkout.md)) |
-| `aw setup` / `aw doctor` / `aw inspect` / `aw rehearse` | human; an agent may rehearse its own onboarding lane | Onboarding and diagnosis |
+| `aw setup` / `aw doctor` / `aw inspect` / `aw rehearse` | both | Onboarding and diagnosis; an agent may run setup before aw's hooks exist ([trust.md](trust.md), "Bootstrap"), and rerunning it is safe |
 | `aw snapshot <name>` / `aw restore <name>` / `aw snapshots` | both | Named copies of a lane's data, shared across the workspace |
 | `aw setup <lane>` | both | Rerun a lane's prepare, then its setup from the first incomplete step; an agent may do this for its own lane |
 | `aw config explain <key>` | both | Effective value and where it came from |
@@ -53,8 +53,8 @@ The CLI is part of the design, not an afterthought. Most of the tool's value is 
 | `aw webhook <provider>` | both | Send a provider's sandbox webhooks to this lane |
 | `aw plan new\|list\|promote` / `aw check-docs` | both | Plans and their conventions |
 | `aw inspect` / `aw doctor --projects` | both | Facts about the projects, and the deterministic project check |
-| `aw onboard` | human | Agent-proposed configuration in a lane |
-| `aw audit [--focus text]` | human | A conversation with an agent about the existing configuration, against the repositories and this aw; agreed changes go in a lane (`aw onboard --review` starts it too) |
+| `aw onboard [--lane]` | both | Set the workspace up and have an agent propose its configuration, in place in the owner checkout, or in a lane of its own with `--lane`; run by an agent, it hands that agent the task instead of starting another ([onboarding.md](onboarding.md)) |
+| `aw audit [--focus text]` | both | A conversation with an agent about the existing configuration, against the repositories and this aw; agreed changes go in a lane (`aw onboard --review` starts it too); run by an agent, it hands that agent the task |
 | `aw changelog [--since v]` | both | What changed in aw, by default since `[workspace] audited_with`; `--json` names the keys each item touches |
 | `aw add project <alias> [url]` | human in the owner checkout; both in a lane | Adding a repository: in the owner checkout it also clones it; in a lane it changes the lane's `workspace.toml` and `.gitignore` for review, and `aw setup` clones it after the merge |
 | `aw delegate` | human | Expiring, scoped maintenance authority ([owner-checkout.md](owner-checkout.md#delegation)) |

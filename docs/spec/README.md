@@ -45,9 +45,8 @@ never what anyone waits on.
 10. **Every failure names its fix.**
 
 *Principles 2, 3, 5 and 7 were revised on 2026-12-06, with the matching principles in the
-repository's `AGENTS.md`, which wins where the two differ. Until the agent-trust work is done,
-parts of the other documents still describe the earlier behavior: [trust.md](trust.md) lists
-them.*
+repository's `AGENTS.md`, which wins where the two differ. [trust.md](trust.md) says what earns each
+tier, and the other documents follow it (plans/agent-trust.md).*
 
 ## Three levels
 

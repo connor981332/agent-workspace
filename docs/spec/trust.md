@@ -145,13 +145,3 @@ it judges that right. Taking another live session's work away stays with the hum
 - **Winding it down.** `aw park`, `aw sweep --apply` for what is proven merged, and `aw discard` for a lane
   no running session holds, which archives its branches. Discarding a held lane is a question, for a pair
   session too.
-
-## Where the other documents still describe the earlier behavior
-
-Until `plans/agent-trust.md` is carried out, these still describe the earlier behavior, and they
-change with the work that changes it:
-
-- [requirements.md](requirements.md): R11 (`bin/aw setup`
-  run by a person).
-- [onboarding.md](onboarding.md) and [ux.md](ux.md): `aw onboard` starting its own agent, and the
-  command table's "Who" column for setup and onboarding.

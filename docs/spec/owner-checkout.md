@@ -79,12 +79,14 @@ An agent working in the human's own checkout, alongside them, is a **pair sessio
   lane with `aw attach`, and is a pair session again when it releases it. A session that started in a
   lane, or whose lane was discarded or recycled under it, is not.
 - **With `owner_sessions = "lane"`, the human grants it.** `aw pair` launches the default harness in the owner checkout with the pair role.
-  For a session already running in the owner checkout, the human runs `aw pair --session
+  For a session already running in the owner checkout, the grant is `aw pair --session
   <harness>:<id>`. A harness alone knows its session's ID, so the refusal an unattached session
-  receives spells out that command for it. The grant always succeeds: a session holding a lane
+  receives spells out that command, and the agent runs it: granting pairing is in the guard tier, so
+  the hook asks the human in place ([trust.md](trust.md)), and the human does not type it. The grant always succeeds: a session holding a lane
   releases it, with a warning when the lane has uncommitted work, which stays there. Such a
   session does not attach: `aw attach` names `aw move-to-lane` instead. Only the human can grant
-  pairing: as with delegations, hooks refuse an agent that tries to grant pairing or edit its record.
+  pairing: as with delegations, the hook asks them, refuses where the harness cannot ask, and refuses
+  an agent that edits its record.
 - **aw's own rules do not apply.** A pair session acts for the human: it may write anywhere in the
   owner checkout and in the lanes, change the workspace's own instructions, hooks and configuration,
   run the human's `aw` commands (`aw upgrade`, `aw discard`, `aw sweep --apply`, granting another
