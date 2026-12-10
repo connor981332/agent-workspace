@@ -73,7 +73,12 @@ prompts.
 ## Tiers
 
 Each protection is in the tier of whoever has to act (AGENTS.md, "How a protection should behave").
-A harness that cannot ask (Codex and OpenCode today) refuses what would be asked, and says so.
+Every built-in harness asks through its own prompt: Claude Code and Grok directly, OpenCode through
+its permission prompt, and Codex, for a shell command, by asking about `aw approve`, which then runs
+the command you approved. What a harness cannot ask about is refused, and the refusal says so: a Codex
+file edit, a Codex older than 0.131.0, an older OpenCode, and a harness you declared yourself. If you
+let your harness approve on your behalf (OpenCode's `--auto`, Codex's automatic reviewer), its answer
+counts as yours, and these questions can go through without you seeing them.
 
 | Tier | Who acts | The guards' rules in it |
 |---|---|---|

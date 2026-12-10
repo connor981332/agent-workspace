@@ -66,8 +66,9 @@ lane back.
 A session in the owner checkout with no lane can diagnose without claiming one. Commands classified
 as read-only by their subcommand and flags run, including read-only Git and a `curl` that only asks
 for a URL. A command that visibly changes the owner checkout is refused with the attach and pair
-instructions. A command aw cannot classify, such as an interpreter, goes to the human, and a harness
-that cannot ask refuses it with the same instructions. The rule is about the owner's workspace, so
+instructions. A command aw cannot classify, such as an interpreter, goes to the human, and where the
+harness cannot ask about it (trust.md, "The human decides in place") it is refused with the same
+instructions. The rule is about the owner's workspace, so
 writes elsewhere on the machine are not its concern.
 
 ## Pair sessions
@@ -127,8 +128,8 @@ plans/owner-housekeeping.md):
 
 A refusal names what a write would change: the owner's files, a lane it does not hold, aw's state,
 or shared Git metadata, never "the owner checkout" for another lane's file, and never `attach` for
-a lane attach cannot take. It names the exact covering grant, and a harness that cannot ask in place
-(Codex, OpenCode) gets the one command the human runs.
+a lane attach cannot take. It names the exact covering grant, and where the harness cannot ask in place
+(trust.md, "The human decides in place") it gets the one command the human runs.
 
 Reports stay offline (R2): `aw sweep` shows forge answers a mutating sweep recorded, with their age,
 and names `aw sweep --refresh`, which fetches each lane's recorded base and asks the forge. Every

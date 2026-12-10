@@ -89,6 +89,10 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 		capturePurpose(p) // advice for the dashboard: whatever happens here, the prompt goes through
 		return Allow
 	}
+	if p.Event == PermissionRequest {
+		noteAsked(p) // Codex is asking the human: aw approve may now run the call it stands for
+		return Allow // and Codex's own prompt decides
+	}
 	if p.Event != PreToolUse && p.Event != SessionStart {
 		return Allow // no tool call to decide
 	}
@@ -103,33 +107,30 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 		fmt.Fprintln(stdout, startContext(*scope)+notesContext(notes.open)+personalContext(scope.Namespace))
 		return Allow
 	}
-	scope.AskSupported = a.ask
+	// Codex asks through its own approval prompt, for a shell command, once aw can rewrite the call.
+	viaApproval := a.name == "codex" && p.Call.Tool == policy.Shell
+	scope.AskSupported = a.ask || p.CanAsk || viaApproval
 	d := policy.Decide(*scope, p.Call)
-	t.Mark("decide")
-	if d.Verdict == policy.Ask && a.ask && (d.Rule == "owner-only" || d.Rule == "team-guard") && p.Session != "" {
-		if parsed, err := shell.Parse(p.Call.Command, shell.Dir{Logical: p.Cwd, Physical: shell.Resolve(p.Cwd), Known: true}, nil); err == nil {
-			for _, c := range parsed.Commands {
-				if c.Name() != "aw" && c.Name() != "bin/aw" {
-					continue
-				}
-				words := []string{}
-				for _, w := range c.Args[1:] {
-					if !w.Known {
-						words = nil
-						break
-					}
-					words = append(words, w.Text)
-				}
-				if len(words) > 0 {
-					if words[0] == "delegate" {
-						_ = state.RecordGrantOffer(notes.stateDir, p.Harness+":"+p.Session, words[1:])
-					}
-					if words[0] == "sweep" || words[0] == "archives" || words[0] == "config" {
-						_ = state.RecordGrantOffer(notes.stateDir, p.Harness+":"+p.Session, words)
-					}
-				}
+	if d.Verdict == policy.Ask && viaApproval {
+		rewritten, ok := codexApproval(p, *scope, notes.stateDir, d)
+		if !ok {
+			scope.AskSupported = false
+			d = policy.Decide(*scope, p.Call)
+		} else {
+			t.Mark("decide")
+			if notes.session != 0 {
+				_ = state.RecordSessionWaiting(notes.stateDir, notes.session, waitingText(d.Message()))
 			}
+			if notes.touch > 0 {
+				_ = state.TouchLeases(notes.stateDir, notes.touch) // as for any other call
+			}
+			fmt.Fprintln(stdout, rewritten)
+			return Allow
 		}
+	}
+	t.Mark("decide")
+	if d.Verdict == policy.Ask && scope.AskSupported && (d.Rule == "owner-only" || d.Rule == "team-guard") && p.Session != "" {
+		OfferGrants(notes.stateDir, p.Harness+":"+p.Session, p.Call.Command, p.Cwd)
 	}
 	code := a.reply(p, d, stdout, stderr)
 	// A question for the human shows as waiting on you until the session's next call (best effort).
