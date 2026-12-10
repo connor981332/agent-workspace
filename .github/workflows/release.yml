@@ -137,7 +137,8 @@ jobs:
           "$RUNNER_TEMP/gobin/aw" version | grep -F "aw ${GITHUB_REF_NAME#v} "
       - name: Acceptance suite against the published assets
         working-directory: acceptance
-        run: go test -count=1 ./...
+        # The same limit as CI's acceptance job: Go's default stopped the suite on macOS Intel in v0.9.0.
+        run: go test -count=1 -timeout 18m ./...
 
   # bin/aw setup from a fresh clone against the published release: a clean Ubuntu container, with
   # only what R11 allows plus cosign, and a macOS runner.
