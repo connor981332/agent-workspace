@@ -2,6 +2,27 @@
 
 Newest first. A line starting with **Breaking:** is called out by `aw upgrade`.
 
+## 0.9.0
+
+- **Breaking:** a session started in the owner checkout is now a pair session, working there with the human, instead of being sent to a lane at its first write. `owner_sessions = "lane"` under `[user]` brings the old behavior back. `"normal"` is read as pair, and `aw upgrade` removes it from `workspace.toml`. A pair session may take a lane with `aw attach` and comes back when it releases it, and it is told when other sessions or lanes change the files it changes.
+- **Breaking:** aw no longer writes `CLAUDE.md` or `CLAUDE.local.md`, because Claude Code reads `AGENTS.md` only while neither exists. The personal layer reaches Claude Code at session start, like the other harnesses. `aw setup` removes the block earlier releases wrote to `CLAUDE.local.md` and deletes a file that held nothing else; `aw doctor` warns when a file at the workspace root hides `AGENTS.md`.
+- An agent can set a workspace up: `aw init`, `setup`, `add` and `onboard` run for it until the checkout is set up, and `aw onboard` and `aw audit`, run by an agent, hand it the task instead of starting a second harness. The session that ran the first setup is a pair session from the start, so the hooks it installs do not stop it. `docs/onboarding-prompt.md` is a prompt that has an agent install aw, create the workspace and propose a rehearsed configuration, following `docs/agent-setup.md`. `install.sh` ends by naming the next command.
+- What aw cannot read, such as a command name, path or Git option built from a variable, a script piped to a shell, or a command it cannot parse, is asked about instead of refused. Commands that were the human's alone, such as `aw upgrade`, `aw sweep --pushed --apply` or `aw pair --session`, are asked about too. The agent is told how to write the call so that nobody is asked; what no configuration allows is still refused.
+- Codex and OpenCode ask the human in their own approval prompts. In Codex a shell command that needs the human comes as `…/bin/aw approve <code>`, followed by why and the command, and runs once if approved; this needs Codex 0.131.0 or newer and a project Codex trusts, and file edits are still refused. If you turn on OpenCode's `--auto` or Codex's automatic reviewer, they can approve these questions for you.
+- While `workspace.toml` is invalid, a pair session may fix it, and everything else is a question rather than a stop.
+- A lane may create, switch and rename branches. aw records each one, and status, handoff, push, change sets, backups, discard and sweep cover all of them. A lane is recycled only when every one is proven merged. The base branch and branches the lane did not make stay refused.
+- Agents can coordinate lanes: starting, parking and cleaning up lanes is allowed in the owner checkout and a note in a lane, and discarding a lane a running session holds is a question. `aw new` from an agent's shell opens the session in the multiplexer, in the background, with an identity of its own, and `--prompt` briefs it.
+- Agents get the `aw` skill, a folder of guides that loads when a task touches the workspace. `AGENTS.md`'s generated block is shorter, and adds a "This workspace" section composed from `workspace.toml`: projects, team commands, shared resources and each lane's data.
+- aw ships two onboarding skills, `workspace-design` and `workspace-audit`. The readiness audit is folded into `workspace-design`, and skills aw stops shipping are removed by `aw setup` and `aw upgrade`, unless you edited or ejected them. Both skills review the instructions agents get, and offer each change.
+- `aw upgrade --eject` sticks for skill files, and `aw doctor` notes an ejected skill when this aw ships a newer one.
+- `aw config reference [table]` prints every configuration key with its type, default and meaning, outside a workspace and while the configuration is broken.
+- `aw rehearse <lane>` works for a lane that has not checked out every project.
+- In a workspace that is not a Git repository, files a lane writes beside the projects keep the lane, so `aw sweep` and `aw discard` no longer remove them. `aw init`, `doctor` and `onboard` say what a workspace outside Git costs, and recommend a repository without requiring one.
+- `aw move-to-lane` works in a repository that already has lanes, and moves the session that ran it.
+- `aw doctor` no longer reports `core.hooksPath was changed` in a workspace reached through a symbolic link.
+- A lane can delete a branch it made with Git 2.34 and 2.39, a finished lane no longer reads "changed since its handoff" because of files `aw setup` wrote, and `aw changeset` gives the forge the target branch's name.
+- A session started from an agent's shell no longer inherits that agent's session variables, a session whose harness never started shows as waiting on the human, and a lane is released when the multiplexer cannot open its session. With both Herdrs installed, aw uses Herdr Core's own tool in its terminals.
+
 ## 0.8.1
 
 - `aw setup <lane>` runs the lane's `prepare` steps again before retrying the rest, so a tool installed after `prepare` left it out of the lane's env file reaches the lane. Data is not provisioned again, and a project's first use by `aw run`, `aw serve` or `aw use` does not rerun `prepare`.
