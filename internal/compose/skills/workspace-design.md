@@ -7,7 +7,7 @@ description: Design this workspace's lanes, resources, providers and lifecycle h
 
 Agents propose, the tool verifies, a human approves. You are writing a proposal. Do not commit to the default branch.
 
-aw adapts to the projects as they are. A project change is an option you offer, with its tradeoffs, never a requirement you impose. For how any configuration key works, run `bin/aw config explain <key>` rather than guessing; the steps below say what to decide, not how each key works.
+aw adapts to the projects as they are. A project change is an option you offer, with its tradeoffs, never a requirement you impose. For how any configuration key works, run `bin/aw config explain <key>`, and for the keys a table has, `bin/aw config reference <table>`, rather than guessing; the steps below say what to decide, not how each key works.
 
 1. Run `bin/aw inspect --json`, and reason from its facts instead of rediscovering them. If the workspace itself is not a Git repository (`bin/aw doctor` says it is kept as plain files, with the tradeoffs), tell the human once what that costs and that aw recommends a repository, and let them choose. It is not required: carry on either way.
 2. Find the alternatives the projects already offer, and stop to ask the human about each before you write any configuration. Existing tooling says what the team prefers, so read it as a statement, not as noise. Look for:

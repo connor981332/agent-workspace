@@ -8,14 +8,15 @@
   this plan); `fix/move-to-lane-ignored-worktrees` (#193, merged: a bug found on the way);
   `feat/agent-trust-1` (#194, merged: Phase 1); `feat/agent-trust-2` (#195, merged:
   Phase 2); `feat/agent-trust-3` (#196, merged: Phase 3); `feat/agent-trust-4` (#197, merged: Phase 4);
-  `feat/agent-trust-5` (#198, merged: Phase 5); `feat/agent-trust-6` (Phase 6). Nothing is merged
-  without the owner's word; check that Phase 6 is before starting Phase 7.
+  `feat/agent-trust-5` (#198, merged: Phase 5); `feat/agent-trust-6` (#199, merged: Phase 6);
+  `feat/agent-trust-7` (Phase 7). Nothing is merged or released without the owner's word.
 - **Done:** principles revised; every default rule and owner-only command sorted; the owner's
-  decisions recorded ("Decisions" below); Phases 1 to 6 implemented, with what they found in
-  "Phase 1: findings" to "Phase 6: findings"
-- **In progress:** Phase 6's review
-- **Next step:** Phase 7, on a new branch from origin/master once Phase 6 is merged; each phase
-  updates this block when it finishes. A pull request that touches the hook's packages needs a
+  decisions recorded ("Decisions" below); Phases 1 to 6 implemented, and Phase 7's
+  prompt, guide and installer, with what they found in "Phase 1: findings" to "Phase 7: findings"
+- **In progress:** Phase 7's review
+- **Next step:** the rest of Phase 7, once its pull request is merged: a release (0.9.0) with the
+  owner's word, then the owner's own end-to-end check, giving the prompt to a new session in a
+  directory of repositories. The website quoting the prompt is left for the site's own work. A pull request that touches the hook's packages needs a
   "Hot path" section in its description, or CI's lint job fails.
 
 The principles are in agent-workspace's `AGENTS.md` (principles 2, 3, 4 and 8) and in
@@ -227,6 +228,26 @@ The owner settled the open questions on 2026-12-08:
 - **Left as it is:** the CLI's own refusal for an agent no hook has seen ("ask the human to run it in
   their own terminal", `internal/cli/pair.go`) and `aw config generated --apply`'s fix. Without
   hooks, nothing can ask, so those are not relays aw could remove.
+
+## Phase 7: findings
+
+- **Where the prompt and the guide live:** `docs/onboarding-prompt.md` holds the prompt, and the
+  README quotes it (a coverage test checks the quote, and that `install.sh` names the same guide).
+  The guide is `docs/agent-setup.md`, linked by its raw URL on master, which an agent can read as
+  plain text. The site is left alone, as asked, so it does not quote the prompt yet.
+- **The guide asks about a multiplexer after onboarding,** not before: the individual layer it is set
+  in exists only once onboarding has written it. A pair session may edit that file without asking.
+- **Fixed before the guide, as Phase 1 asked:**
+  - `aw config reference [table]` prints the reference from the schema, outside a workspace too, and
+    the guard lets it run while the configuration is broken, like `explain`. The messages that sent
+    an agent to `docs/reference/config.md`, a file in aw's repository only, name it instead.
+  - `aw rehearse <lane>` copies each project the lane has not checked out, at the commit a new lane
+    would start it from, so a lane that used some projects can be rehearsed.
+  - `aw doctor` compares the hooks path through symbolic links, so a workspace reached through one
+    no longer reports `core.hooksPath was changed`.
+- **Left for the owner:** the release, which needs their word, and the end-to-end check, which needs
+  a person to answer the harness's prompts. It needs the release first: `install.sh` installs the
+  newest release, and the guide is read from master.
 
 ## The sorting
 

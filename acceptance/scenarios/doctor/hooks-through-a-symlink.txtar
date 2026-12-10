@@ -1,0 +1,15 @@
+# A workspace reached through a symbolic link (every scenario's is) keeps its Git hooks: setup
+# records the resolved path, and doctor compares it through the link, so it does not report
+# core.hooksPath as changed, with a fix (aw setup) that could not clear it.
+# req: R12
+# source: plans/agent-trust.md, phase 1 findings
+# milestone: M12
+
+owner-may-change
+workspace shop --init
+exec git init -q -b main
+exec aw setup
+exec git -C web config --local --get core.hooksPath
+stdout '/real/'
+exec aw doctor
+! stdout 'core.hooksPath was changed'

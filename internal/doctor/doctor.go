@@ -449,7 +449,7 @@ func checkHooksPath(ctx context.Context, owner string, c *config.Config, add fun
 			continue
 		}
 		switch {
-		case configured(dir, "core.hooksPath") == filepath.Join(common, "aw", "hooks"):
+		case workspace.SamePath(configured(dir, "core.hooksPath"), filepath.Join(common, "aw", "hooks")):
 		case configured(dir, "aw.teamHooksPath") == "":
 			notSet = append(notSet, rel)
 		default:

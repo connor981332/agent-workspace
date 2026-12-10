@@ -1,4 +1,4 @@
-# install.sh puts a verified aw in the install directory, and refuses a download with the wrong
+# install.sh puts a verified aw in the install directory and names the next command, and refuses a download with the wrong
 # checksum, leaving nothing behind.
 # req: R15
 # source: plan §6
@@ -7,6 +7,9 @@
 env AW_INSTALL_DIR=$WORK/inst
 exec sh $AW_REPO/install.sh
 stdout 'Installed aw '$AW_VERSION
+stdout 'is not on your PATH'
+stdout 'Next: run '$WORK'/inst/aw init in the directory that holds your project repositories'
+stdout 'docs/agent-setup.md'
 exists $WORK/inst/aw
 exec $WORK/inst/aw version
 stdout '^aw '$AW_VERSION' '

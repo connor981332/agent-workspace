@@ -111,7 +111,13 @@ mkdir -p "$dir"
 chmod 755 "$tmp/aw"
 mv -f "$tmp/aw" "$dir/aw"
 echo "Installed aw $version in $dir"
+aw=aw
 case :$PATH: in
 *:"$dir":*) ;;
-*) echo "Add $dir to your PATH." ;;
+*)
+	aw=$dir/aw
+	echo "$dir is not on your PATH: add it, or run $aw by its full path."
+	;;
 esac
+echo "Next: run $aw init in the directory that holds your project repositories, or $aw setup in a workspace someone else set up."
+echo "An agent setting aw up for someone follows https://raw.githubusercontent.com/$repo/master/docs/agent-setup.md"

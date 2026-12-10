@@ -756,7 +756,7 @@ func parseLocks(team *doc) ([]lockPattern, Errors) {
 		}
 		if !patternMatchesSchema(p) {
 			errs = append(errs, &Error{Pos: team.at(where), Key: where.String(), Msg: fmt.Sprintf("%q matches no configuration key", s),
-				Fix: "check the key's spelling against docs/reference/config.md"})
+				Fix: "check the key's spelling against aw config reference"})
 			continue
 		}
 		locks = append(locks, lockPattern{text: s, path: p})

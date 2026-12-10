@@ -114,6 +114,9 @@ func (m *Manager) BuildRehearsal(ctx context.Context, l state.Lane, id string, s
 	if r.Cfg, err = config.Load(r.Owner); err != nil {
 		return r, fmt.Errorf("the lane's configuration is invalid: %w", err)
 	}
+	if err := m.copyUnused(ctx, r.Cfg, repos, r.Owner, say); err != nil {
+		return r, err
+	}
 	problems, skipped := checkIsolated(ctx, r.Owner, m.Cfg.Workspace.Namespace, r.Cfg)
 	for _, s := range skipped {
 		say("skipped, as an accepted finding: " + s)
@@ -163,34 +166,15 @@ func (r *Rehearsal) writeIndividual(namespace string) error {
 // cloneInto clones a repository at the lane's head, on a branch named like the owner's, then lays the
 // lane's uncommitted changes over it.
 func (m *Manager) cloneInto(ctx context.Context, x state.LaneRepo, dst string) error {
-	owner := filepath.Join(m.WS.Owner, m.relOf(x))
 	head, err := run.In(x.Path).Line(ctx, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return err
 	}
-	branch, err := run.In(owner).Line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	branch, err := cloneAt(ctx, filepath.Join(m.WS.Owner, m.relOf(x)), head, dst)
 	if err != nil {
-		branch = "main" // the owner is trying something: any name will do here
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	if _, err := run.In(filepath.Dir(dst)).Run(ctx, "clone", "--quiet", "--shared", "--no-checkout", "--", owner, dst); err != nil {
 		return err
 	}
 	g := run.In(dst)
-	if _, err := g.Run(ctx, "update-ref", "refs/heads/aw-rehearsal-base", head); err != nil {
-		return err
-	}
-	if _, err := g.Run(ctx, "symbolic-ref", "HEAD", "refs/heads/aw-rehearsal-base"); err != nil {
-		return err
-	}
-	if _, err := g.Run(ctx, "reset", "--quiet", "--hard", head); err != nil {
-		return err
-	}
-	if _, err := g.Run(ctx, "branch", "--quiet", "-M", branch); err != nil {
-		return err
-	}
 	if err := overlayChanges(ctx, x.Path, dst); err != nil {
 		return err
 	}
@@ -205,6 +189,67 @@ func (m *Manager) cloneInto(ctx context.Context, x state.LaneRepo, dst string) e
 		return err
 	}
 	return originAtHead(ctx, g, branch)
+}
+
+// cloneAt clones the owner's repository at head, on a branch named like the owner's, and returns
+// that name.
+func cloneAt(ctx context.Context, owner, head, dst string) (string, error) {
+	branch, err := run.In(owner).Line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		branch = "main" // the owner is trying something: any name will do here
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", err
+	}
+	if _, err := run.In(filepath.Dir(dst)).Run(ctx, "clone", "--quiet", "--shared", "--no-checkout", "--", owner, dst); err != nil {
+		return "", err
+	}
+	g := run.In(dst)
+	for _, args := range [][]string{
+		{"update-ref", "refs/heads/aw-rehearsal-base", head},
+		{"symbolic-ref", "HEAD", "refs/heads/aw-rehearsal-base"},
+		{"reset", "--quiet", "--hard", head},
+		{"branch", "--quiet", "-M", branch},
+	} {
+		if _, err := g.Run(ctx, args...); err != nil {
+			return "", err
+		}
+	}
+	return branch, nil
+}
+
+// copyUnused gives the copy each project the lane has not checked out, at the commit a new lane
+// would start it from, so that a lane which used only some projects can still be rehearsed.
+func (m *Manager) copyUnused(ctx context.Context, c *config.Config, repos []state.LaneRepo, dst string, say func(string)) error {
+	have := map[string]bool{}
+	for _, x := range repos {
+		have[m.relOf(x)] = true
+	}
+	for _, name := range sortedKeys(c.Projects) {
+		p := c.Projects[name]
+		if p.Directory == "." || p.Lanes == "shared" || have[p.Directory] {
+			continue
+		}
+		if _, err := workspace.GitCommonDir(filepath.Join(m.WS.Owner, p.Directory)); err != nil {
+			continue // not cloned: the rehearsal's own lanes say so
+		}
+		if entries, _ := os.ReadDir(filepath.Join(dst, p.Directory)); len(entries) > 0 {
+			continue
+		}
+		plan, err := m.planRepo(ctx, name, p.Directory, "", nil)
+		if err != nil {
+			return err
+		}
+		say("copying " + p.Directory + ", which the lane has not used")
+		branch, err := cloneAt(ctx, plan.owner, plan.baseSHA, filepath.Join(dst, p.Directory))
+		if err != nil {
+			return err
+		}
+		if err := originAtHead(ctx, run.In(filepath.Join(dst, p.Directory)), branch); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // originAtHead makes the copy's origin/<branch> its head, and origin's default branch. A new lane
