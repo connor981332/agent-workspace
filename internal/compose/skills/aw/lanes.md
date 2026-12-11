@@ -18,6 +18,7 @@ For a session in the owner checkout, when the human wants work done by other age
 
 ## Finishing
 
+- At the end of the session, review the friction it met with the session-review skill (`aw-session-review`); its findings can go in the handoff summary.
 - When you stop, or hand the work off for review with merge requests still open, run `bin/aw finish --summary "<what was done, and what to check>"`. It records the exact head of every repository and the handoff note, gives back the lane's seats, and releases the lane, so that the next session can pick the work up.
 - It refuses while a repository has uncommitted work or is on a branch that is not the lane's, and lists every problem. Fix them all, then run it again.
 - `bin/aw detach` releases the lane without a handoff.
