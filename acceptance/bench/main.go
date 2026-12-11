@@ -369,7 +369,10 @@ func newFixture(tmp, awBin string) (*fixture, error) {
 			return nil, fmt.Errorf("building aw: %v\n%s", err, out)
 		}
 	}
-	versionOut, err := exec.Command(awBin, "version", "--json").Output()
+	// AW_LAUNCHED: the binary answers for itself, not the pinned release of a workspace around us.
+	versionCmd := exec.Command(awBin, "version", "--json")
+	versionCmd.Env = append(os.Environ(), "AW_LAUNCHED=1")
+	versionOut, err := versionCmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("%s version --json: %v", awBin, err)
 	}
