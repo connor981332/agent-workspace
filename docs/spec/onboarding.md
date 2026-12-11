@@ -23,9 +23,10 @@ team.
 
 They can be invoked from any supported harness, or through `aw onboard`.
 
-There are two onboarding skills, workspace-design and workspace-audit, and a daily skill, `aw`, for
-working in a workspace (R96). The daily skill is a folder: a short `SKILL.md` and topic guides
-beside it, which an agent reads when the task needs them. Claude Code and Codex get it in their
+There are two onboarding skills, workspace-design and workspace-audit, a daily skill, `aw`, for
+working in a workspace (R96), and `file-issue`, for reporting bugs and feature requests to aw itself.
+The daily skill is a folder: a short `SKILL.md` and topic guides beside it, which an agent reads
+when the task needs them. Claude Code and Codex get it in their
 skill folders, and Grok and OpenCode read Claude Code's, so it has no command file. Each of its
 files is managed on its own, under `<skill>/<file>` in `skills/shipped.txt`. `AGENTS.md`'s block
 names it: without that line, Claude Code loaded it for fewer everyday tasks (plans/agent-context.md,

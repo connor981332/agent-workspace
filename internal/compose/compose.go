@@ -473,11 +473,11 @@ func shipped(name, hash string) bool {
 	return false
 }
 
-// Skills are the skills aw ships, by name: the daily skill and the onboarding skills. A skill is
-// one file, skills/<name>.md, which each harness gets as its aw-<name> skill or command; or a
-// folder, skills/<name>/, whose SKILL.md and guides each harness that reads skill folders gets as
-// <name>/.
-var Skills = []string{"aw", "workspace-design", "workspace-audit"}
+// Skills are the skills aw ships, by name: the daily skill, the onboarding skills, and the skill
+// for reporting issues to aw. A skill is one file, skills/<name>.md, which each harness gets as its
+// aw-<name> skill or command; or a folder, skills/<name>/, whose SKILL.md and guides each harness
+// that reads skill folders gets as <name>/.
+var Skills = []string{"aw", "workspace-design", "workspace-audit", "file-issue"}
 
 // units are the files of the skills aw ships, by their names in shipped.txt and the embedded
 // skills/: a single-file skill's name, or <skill>/<file> for a file of a folder skill, such as
