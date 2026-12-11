@@ -427,7 +427,8 @@ func implicitServers(c *config.Config) bool {
 }
 
 // teardown removes the two lanes and what they made, and confirms that nothing is left. Whatever a
-// lane's setup wrote is committed first, because aw discard rightly refuses to lose uncommitted work.
+// lane's setup wrote in a worktree is committed first, because aw discard rightly refuses to lose
+// uncommitted work.
 func (r *rehearsal) teardown(ctx context.Context, ws *workspace.Workspace, c *config.Config, made []laneRun) error {
 	dir, err := ws.StateDir()
 	if err != nil {
@@ -445,7 +446,9 @@ func (r *rehearsal) teardown(ctx context.Context, ws *workspace.Workspace, c *co
 			}
 		}
 		for _, w := range worktrees {
-			if _, err := os.Stat(w); err != nil {
+			// A lane root that is a plain directory has no .git of its own, and git run there would
+			// commit whatever checkout is around it: the owner's.
+			if _, err := os.Lstat(filepath.Join(w, ".git")); err != nil {
 				continue
 			}
 			g := gitrun.In(w)
