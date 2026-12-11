@@ -14,7 +14,8 @@ stderr 'holds no seat'
 exec aw serve stack
 exec aw webhook stripe
 stdout 'stripe webhooks now come to one, at http://localhost:3100/hooks'
-grep 'forward http://localhost:3100/hooks' $WORK/listen.log
+# The forwarder starts in the background, so its log can come after aw webhook returns.
+exec sh -c 'i=0; until grep -q "forward http://localhost:3100/hooks" "$WORK/listen.log" 2>/dev/null; do i=$((i+1)); test $i -lt 500 || exit 1; sleep 0.02; done'
 cd ../02
 exec aw serve stack
 exec aw webhook stripe
