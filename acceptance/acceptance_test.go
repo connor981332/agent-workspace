@@ -200,9 +200,12 @@ func nextVersion(v string) string {
 // testVersion is the version the runner gives the aw it builds, so that aw init can pin it.
 const testVersion = "0.0.0-acceptance"
 
-// binaryVersion asks the binary under test for its version.
+// binaryVersion asks the binary under test for its version. AW_LAUNCHED makes it answer for itself:
+// without it, aw run from a checkout inside a workspace hands over to that workspace's pinned release.
 func binaryVersion(bin string) (string, error) {
-	out, err := exec.Command(bin, "version", "--json").Output()
+	cmd := exec.Command(bin, "version", "--json")
+	cmd.Env = append(os.Environ(), "AW_LAUNCHED=1")
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("%s version --json: %v", bin, err)
 	}
