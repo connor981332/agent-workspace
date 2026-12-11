@@ -1,0 +1,30 @@
+# In a workspace repository with no commit yet, a lane's root is a plain directory inside the owner
+# checkout. aw rehearse commits what a lane's setup wrote before discarding it, and must not run that
+# from such a directory, where git would commit the owner's own files.
+# req: R87
+# source: onboarding.md
+# milestone: M11
+
+owner-may-change
+workspace shop --init
+# The workspace repository is initialised, and nothing is committed in it yet.
+exec rm -rf .git
+exec git init -q
+
+exec aw rehearse
+stdout 'The rehearsal passed'
+! exec git rev-parse --verify --quiet HEAD
+exec git diff --cached --name-only
+! stdout .
+
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+
+[projects.web]
+directory = "web"
