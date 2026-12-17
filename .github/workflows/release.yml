@@ -1,4 +1,4 @@
-# The release workflow (plans/release-candidate.md §6). On a v* tag it builds with GoReleaser and
+# The release workflow. On a v* tag it builds with GoReleaser and
 # publishes a GitHub Release, then runs the acceptance suite on all four platforms against the
 # published assets, downloaded as a user's launcher would get them.
 #

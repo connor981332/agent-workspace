@@ -1,4 +1,4 @@
-// Package archtest checks the dependency rules in plans/release-candidate.md §4.3 with go list, so
+// Package archtest checks the dependency rules in docs/dev/contracts.md §4.3 with go list, so
 // that they hold without anyone remembering them.
 package archtest
 

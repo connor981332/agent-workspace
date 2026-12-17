@@ -1,5 +1,4 @@
-// Package cmds holds the acceptance suite's custom testscript commands (plans/release-candidate.md
-// §3.3). Each is documented in acceptance/README.md, so that another runner could interpret the
+// Package cmds holds the acceptance suite's custom testscript commands. Each is documented in acceptance/README.md, so that another runner could interpret the
 // same scenario files.
 package cmds
 

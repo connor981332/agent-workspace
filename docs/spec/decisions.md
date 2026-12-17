@@ -131,7 +131,7 @@ A session started directly in the workspace claims a lane on its first write, no
 **Alternative:** claim at session start. **Cost of this choice:** the first edit in each session hits a
 guard message and the agent must run `aw attach`.
 
-*Superseded 2026-12-08 (plans/agent-trust.md, phase 2):* a session started in the owner checkout works
+*Superseded 2026-12-08:* a session started in the owner checkout works
 there with the human, and takes a lane when the work should run apart. Lazy claiming is what
 `owner_sessions = "lane"` gives. **Cost:** two agents can edit one tree, so aw tells each of them about
 the other.
@@ -171,14 +171,14 @@ session, every finding in `findings.md`.
 
 - A workspace may be plain files. Only its projects must be Git repositories. Its state is then in
   `.aw/state`, a lane root is a plain directory, and onboarding runs as a pair session, because there
-  is no branch to review. *Extended 2026-12-08 (plans/agent-trust.md, phase 1):* aw recommends a Git
+  is no branch to review. *Extended 2026-12-08:* aw recommends a Git
   repository and does not require one. The state stays in `.aw/state` if the workspace becomes one
   later, and files that only a plain lane root has count as the lane's work.
 - `aw onboard` includes `aw setup`. `aw setup` stays for a fresh clone of a configured workspace, which
   needs no agent, and for retrying a lane.
 - aw creates no `CLAUDE.md`. Claude Code stops reading `AGENTS.md` by itself when a `CLAUDE.md` or
   `CLAUDE.local.md` exists, so aw still adds the import to an existing `CLAUDE.md` and to the
-  `CLAUDE.local.md` it writes. *Superseded 2026-12-05 (plans/agent-context.md):* aw causes neither
+  `CLAUDE.local.md` it writes. *Superseded 2026-12-05:* aw causes neither
   file to exist, directly or indirectly, and edits neither. The personal layer goes into each
   session's start context instead of `CLAUDE.local.md`. `aw doctor` warns when a file at the
   workspace root hides `AGENTS.md`, and `aw audit` offers to move a team's `CLAUDE.md` into

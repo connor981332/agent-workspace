@@ -1,6 +1,6 @@
 #!/bin/sh
 # Requires the "Hot path" section of the PR description to be filled in when the PR changes a
-# hot-path package (plans/release-candidate.md §4.3 rule 3 and §5.4; speed.md: "A pull request
+# hot-path package (docs/dev/contracts.md §4.3 rule 3 and speed.md: "A pull request
 # that adds work to the hot path must say why in its description").
 #
 # Usage: check-hot-path.sh <base-sha> <head-sha>, with the PR description in $PR_BODY.

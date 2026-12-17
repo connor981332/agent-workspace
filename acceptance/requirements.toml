@@ -1,6 +1,6 @@
-# Requirements R1 to R95 with the milestone from which each must be covered, copied from
-# plans/release-candidate.md §2. A test (coverage/plan_test.go) fails if the two disagree.
-# The coverage check (§3.6) uses this file. See acceptance/README.md.
+# Requirements R1 to R96 with the milestone from which each must be covered, copied from
+# docs/dev/contracts.md. A test (coverage/coverage_test.go) fails if the two disagree.
+# The coverage check uses this file. See acceptance/README.md.
 
 # The latest milestone whose scenarios must pass. Scenarios of later milestones are pending.
 current = "M12"

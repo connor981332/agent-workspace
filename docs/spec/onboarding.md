@@ -30,8 +30,7 @@ The daily skill is a folder: a short `SKILL.md` and topic guides beside it, whic
 when the task needs them. Claude Code and Codex get it in their
 skill folders, and Grok and OpenCode read Claude Code's, so it has no command file. Each of its
 files is managed on its own, under `<skill>/<file>` in `skills/shipped.txt`. `AGENTS.md`'s block
-names it: without that line, Claude Code loaded it for fewer everyday tasks (plans/agent-context.md,
-"To verify first"). A skill aw stops shipping is retired: the next
+names it: without that line, Claude Code loaded it for fewer everyday tasks. A skill aw stops shipping is retired: the next
 `aw setup` or `aw upgrade` deletes its files when they hold what aw wrote. A file someone edited
 stays until they choose, as for any managed file: `--take` deletes it and `--eject` keeps it as the
 team's. `skills/shipped.txt` lists every version aw ever shipped, so the retired skills need no list
@@ -112,7 +111,7 @@ Findings, each with its fix:
 - Secrets read in ways that break through links, or printed in logs.
 - Absolute paths that differ between host and container.
 - A `CLAUDE.md` in the project, which a Claude Code session started inside the project reads
-  instead of the workspace's `AGENTS.md` (plans/agent-context.md, "To verify first"). The project
+  instead of the workspace's `AGENTS.md`. The project
   change is an `AGENTS.md` in the project, which Claude Code reads together with the workspace's.
 
 Each finding goes into one of three groups: a gap in aw, reported as a request for aw; a real lane
