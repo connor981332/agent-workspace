@@ -1,0 +1,71 @@
+# Resolve host executables in the selected project for owner and lane sessions.
+# req: R25 R30 R51 R60
+# source: GitHub issues #187 and #209
+# milestone: M2
+
+owner-may-change
+workspace shop --init
+exec sh $WORK/prepare.sh
+env PATH=$WORK/caller:$PATH
+session lookup-owner claude
+exec awtest-hook -session lookup-owner session-start -
+exec aw whoami --json
+json stdout .pair true
+exec sh $WORK/check.sh web owner
+
+exec aw attach 'test host lookup'
+cd .worktrees/01
+exec sh $WORK/decoy.sh
+exec sh $WORK/check.sh web lane
+
+-- prepare.sh --
+set -eu
+mkdir -p "$WORK/caller" "$WORK/project" web/bin
+printf '#!/bin/sh\necho caller\n' > "$WORK/caller/awtest-runtime"
+printf '#!/bin/sh\necho project\n' > "$WORK/project/awtest-runtime"
+printf '#!/bin/sh\necho only-project\n' > "$WORK/project/awtest-only"
+chmod +x "$WORK/caller/awtest-runtime" "$WORK/project/"*
+printf '\n[projects.web.env]\nPATH = "%s/project:/usr/bin:/bin"\n' "$WORK" >> workspace.toml
+cat > web/bin/rails <<'SCRIPT'
+#!/bin/sh
+printf '%s\n' "$1"
+pwd -P
+exit 37
+SCRIPT
+chmod +x web/bin/rails
+echo denied > web/bin/denied
+git -C web add bin
+git -C web commit -qm 'add project executables'
+git -C web push -q origin HEAD
+git add workspace.toml
+git commit -qm 'set project PATH'
+git push -q origin HEAD
+sh "$WORK/decoy.sh"
+-- decoy.sh --
+set -eu
+mkdir -p bin
+printf '#!/bin/sh\necho decoy\n' > bin/rails
+chmod 644 bin/rails
+-- check.sh --
+set -eu
+project=$1
+dir=$(aw run "$project" /bin/pwd -P)
+case "$2:$dir" in
+    owner:*/shop/web|lane:*/shop/web/.worktrees/01) ;;
+    *) echo "unexpected project directory $dir" >&2; exit 1 ;;
+esac
+for executable in bin/rails ./bin/rails "$dir/bin/rails"; do
+    status=0
+    out=$(aw run "$project" "$executable" 'literal $HOME') || status=$?
+    test "$status" = 37
+    test "$out" = "literal \$HOME
+$dir"
+done
+test "$(aw run "$project" awtest-runtime)" = project
+test "$(aw run "$project" sh -c awtest-runtime)" = project
+test "$(aw run "$project" awtest-only)" = only-project
+if aw run "$project" bin/missing 2>"$WORK/error"; then exit 1; fi
+grep -F 'command not found' "$WORK/error"
+grep -F "project directory" "$WORK/error"
+if aw run "$project" bin/denied 2>"$WORK/error"; then exit 1; fi
+grep -F 'permission denied' "$WORK/error"

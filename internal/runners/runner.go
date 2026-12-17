@@ -60,7 +60,7 @@ func (d *Devcontainer) Run(ctx context.Context, dir string, env, argv []string, 
 		return 1, err
 	}
 	if s.Interactive() {
-		return RunHost(dir, env, append(append([]string{"docker"}, d.ExecArgs(id, dir, env, "-it")...), argv...), s)
+		return runInteractiveDocker(dir, env, append(d.ExecArgs(id, dir, env, "-it"), argv...), s)
 	}
 	return procs.Keep(procs.KeepSpec{Exec: d.ExecArgs(id, dir, env, "-i"), Container: id, User: d.User, Argv: argv, Env: env}, s.In, s.Out, s.Err)
 }

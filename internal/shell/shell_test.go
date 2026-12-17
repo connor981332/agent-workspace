@@ -171,3 +171,91 @@ func TestRecursiveFunctionIsAnError(t *testing.T) {
 		t.Error("no error")
 	}
 }
+
+const pathExpansionReport = `env PATH="$HOME/.rbenv/shims:$PATH" bin/aw serve monolith --wait`
+
+func TestParsePathExpansionWithoutEnv(t *testing.T) {
+	start := Dir{Logical: "/work", Physical: "/work", Known: true}
+	p, err := Parse(pathExpansionReport, start, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := p.Commands[0].Args[1], (Word{Text: "PATH=/.rbenv/shims:"}); got != want {
+		t.Errorf("PATH argument = %+v, want %+v", got, want)
+	}
+}
+
+func TestOptionalExpansionEnvironment(t *testing.T) {
+	t.Setenv("HOME", "/inherited/home")
+	t.Setenv("PATH", "/inherited/bin")
+	start := Dir{Logical: "/work", Physical: "/work", Known: true}
+	for _, tc := range []struct {
+		name string
+		env  *Env
+		home string
+	}{
+		{name: "absent"},
+		{name: "empty", env: &Env{}},
+		{name: "populated", env: &Env{Home: "/a home"}, home: "/a home"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			known := tc.home != ""
+			src := `echo $HOME "$HOME" ~/notes "~" "$HOME/bin:$PATH" '$HOME'; HOME='/local home'; echo $HOME "$HOME"; echo "$(echo "$HOME"; sh -c 'echo "$HOME"')"; eval 'echo "$HOME"'`
+			p, err := Parse(src, start, tc.env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got [][]Word
+			for _, c := range p.Commands {
+				if c.Name() == "echo" {
+					got = append(got, c.Args[1:])
+				}
+			}
+			want := [][]Word{
+				{{tc.home, false}, {tc.home, known}, {tc.home + "/notes", known}, {"~", true}, {tc.home + "/bin:", false}, {"$HOME", true}},
+				{{"/local home", false}, {"/local home", true}},
+				{{"/local home", true}},
+				{{tc.home, known}},
+				{{"", false}},
+				{{"/local home", true}},
+			}
+			if !slices.EqualFunc(got, want, slices.Equal[[]Word, Word]) {
+				t.Errorf("echo arguments = %+v, want %+v", got, want)
+			}
+
+			p, err = Parse(`cd; echo "$PWD"`, start, tc.env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantDir := start
+			wantDir.Known = known
+			if known {
+				wantDir = start.Cd(tc.home)
+			}
+			if got := p.Commands[1].Dir; got != wantDir {
+				t.Errorf("directory after cd = %+v, want %+v", got, wantDir)
+			}
+		})
+	}
+}
+
+func FuzzParseExpansion(f *testing.F) {
+	for _, src := range []string{
+		pathExpansionReport,
+		`echo ~/file "$HOME" "${HOME:-$PWD}" <(echo "$HOME")`,
+		`cd; HOME='a b'; echo $HOME "$HOME" "$(sh -c 'echo "$HOME"')"`,
+		`eval 'printf "%s" "$HOME"'`,
+	} {
+		f.Add(src)
+	}
+	start := Dir{Logical: "/", Physical: "/", Known: true}
+	f.Fuzz(func(t *testing.T, src string) {
+		if len(src) > 512 {
+			return
+		}
+		for _, env := range []*Env{nil, {}, {Home: "/a home"}} {
+			// Rejected syntax is fine. A panic in any environment fails the test.
+			_, _ = Parse(src, start, env)
+		}
+	})
+}

@@ -39,6 +39,10 @@ environment (AW_LANE, AW_LANE_NAME, AW_LANE_ROOT, AW_LANE_STATE, AW_PROJECT, AW_
 AW_OWNER, AW_NAMESPACE, AW_HOSTNAME, AW_TOOL, and the project's env file). In the owner checkout,
 in the owner's checkout of the project.
 
+On the host, relative executable paths start in the project directory. Bare names use the
+project's effective PATH. If a relative or empty PATH entry supplies the first executable,
+aw asks for an absolute PATH entry or an explicit command path.
+
 Arguments, standard input, the exit status and signals pass through unchanged. With no command it
 runs the project's [projects.<p>] run.`,
 		Args: cobra.MinimumNArgs(1),
