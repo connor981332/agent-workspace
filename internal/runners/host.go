@@ -3,13 +3,15 @@ package runners
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/gitenv"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
@@ -21,13 +23,95 @@ func RunHost(dir string, env, argv []string, s Stdio) (int, error) {
 	if len(argv) == 0 {
 		return 2, errors.New("no command to run")
 	}
-	path, err := exec.LookPath(argv[0])
+	childEnv := append(gitenv.Without(os.Environ()), env...)
+	path, err := projectExecutable(dir, argv[0], childEnv)
 	if err != nil {
-		return 127, fmt.Errorf("%s: command not found → check the command, or the project's PATH", argv[0])
+		switch {
+		case errors.Is(err, exec.ErrDot):
+			return 126, problem.Errorf("%s: found through a relative PATH entry", argv[0]).WithFix("use an absolute PATH entry or an explicit executable path")
+		case errors.Is(err, exec.ErrNotFound):
+			return 127, problem.Errorf("%s: command not found", argv[0]).WithFix("check the project's PATH")
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+			return 127, problem.Errorf("%s: command not found in project directory %q", argv[0], dir).WithFix("check the executable path")
+		default:
+			return 126, problem.Errorf("%s: cannot execute in project directory %q: %w", argv[0], dir, err).WithFix("check the executable and its permissions")
+		}
 	}
-	cmd := exec.Command(path, argv[1:]...)
-	cmd.Dir = dir
-	cmd.Env = append(gitenv.Without(os.Environ()), env...)
+	return runHostCommand(path, dir, childEnv, argv[1:], s)
+}
+
+// projectExecutable uses explicit paths with LookPath to retain Go's permission checks
+// without consulting or changing the caller's PATH.
+func projectExecutable(dir, name string, env []string) (string, error) {
+	switch name {
+	case "", ".", "..":
+		return "", exec.ErrNotFound
+	}
+	if filepath.IsAbs(name) {
+		return exec.LookPath(name)
+	}
+	if !filepath.IsAbs(dir) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		dir = cwd + "/" + dir
+	}
+	if strings.Contains(name, "/") {
+		// Let the OS resolve symlinks before any subsequent ".." components.
+		return exec.LookPath(dir + "/" + name)
+	}
+	var path string
+	for i := len(env) - 1; i >= 0; i-- {
+		if value, ok := strings.CutPrefix(env[i], "PATH="); ok {
+			path = value
+			break
+		}
+	}
+	var unavailable error
+	for _, entry := range filepath.SplitList(path) {
+		relative := !filepath.IsAbs(entry)
+		if relative {
+			entry = dir + "/" + entry
+		}
+		candidate, err := exec.LookPath(entry + "/" + name)
+		if err == nil {
+			if relative {
+				return "", exec.ErrDot
+			}
+			return candidate, nil
+		}
+		if unavailable == nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			// Keep the failure reason without exposing directories from PATH.
+			var lookup *exec.Error
+			if errors.As(err, &lookup) {
+				err = lookup.Err
+			}
+			var file *os.PathError
+			if errors.As(err, &file) {
+				err = file.Err
+			}
+			unavailable = err
+		}
+	}
+	if unavailable != nil {
+		return "", unavailable
+	}
+	return "", exec.ErrNotFound
+}
+
+// The interactive Docker client is a host tool, located through the caller's PATH.
+func runInteractiveDocker(dir string, env, args []string, s Stdio) (int, error) {
+	path, err := exec.LookPath("docker")
+	if err != nil {
+		return 127, problem.New("docker: command not found", "check the command, or the project's PATH")
+	}
+	return runHostCommand(path, dir, append(gitenv.Without(os.Environ()), env...), args, s)
+}
+
+func runHostCommand(path, dir string, env, args []string, s Stdio) (int, error) {
+	cmd := exec.Command(path, args...)
+	cmd.Dir, cmd.Env = dir, env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.In, s.Out, s.Err
 	// Off a terminal the command gets its own process group, so that a signal reaches everything it
 	// started. On a terminal it stays in the foreground group, so that it can read the terminal;
@@ -58,7 +142,7 @@ func RunHost(dir string, env, argv []string, s Stdio) (int, error) {
 			}
 		}
 	}()
-	err = cmd.Wait()
+	err := cmd.Wait()
 	close(done)
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
