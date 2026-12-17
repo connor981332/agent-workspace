@@ -1,0 +1,20 @@
+# R55 and R56: unknown expansions still reach the normal decision, and approval inspection can
+# read a request when it has no environment. A protected write takes precedence over an ask.
+# req: R55 R56
+# source: GitHub issue #208
+# milestone: M12
+
+workspace shop --init
+safeguards
+exec aw attach 'shell expansions'
+cd .worktrees/01
+
+exec awtest-hook bash 'env PATH="$HOME/.rbenv/shims:$PATH" bin/aw serve monolith --wait'
+stdout '"permissionDecision":"ask"'
+stdout 'write the path literally'
+
+exec awtest-hook -harness codex permission-request 'env PATH="$HOME/.rbenv/shims:$PATH" bin/aw serve monolith --wait'
+! stderr .
+
+! exec awtest-hook bash 'env PATH="$HOME/.rbenv/shims:$PATH" bin/aw serve monolith --wait; echo x > ../../README.md'
+stderr 'is outside lane shell-expansions'

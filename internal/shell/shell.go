@@ -63,11 +63,15 @@ type Parsed struct {
 // maxDepth bounds bash -c and eval nesting.
 const maxDepth = 4
 
-// parse reads a shell command into its simple commands, in order, tracking cd. Anything it cannot
-// parse is an error, which the caller turns into a deny.
+// Parse reads a shell command into its simple commands, in order, tracking cd. A nil env
+// supplies no environment values. Anything it cannot parse is an error for the caller to handle.
 func Parse(src string, start Dir, env *Env) (*Parsed, error) {
+	var values Env
+	if env != nil {
+		values = *env
+	}
 	p := &Parsed{}
-	if err := p.parseInto(src, start, env, 0, false, nil); err != nil {
+	if err := p.parseInto(src, start, values, 0, false, nil); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -75,7 +79,7 @@ func Parse(src string, start Dir, env *Env) (*Parsed, error) {
 
 // parseInto walks src. sc is the shell it runs in: eval's, or nil for a new shell (the whole input,
 // or sh -c), which then also walks the functions it defines but never calls.
-func (p *Parsed) parseInto(src string, start Dir, env *Env, depth int, nested bool, sc *scope) error {
+func (p *Parsed) parseInto(src string, start Dir, env Env, depth int, nested bool, sc *scope) error {
 	if depth > maxDepth {
 		return fmt.Errorf("the command nests shells more than %d deep", maxDepth)
 	}
@@ -100,14 +104,14 @@ func (p *Parsed) parseInto(src string, start Dir, env *Env, depth int, nested bo
 	return nil
 }
 
-// env is what word evaluation knows: the home directory.
+// Env supplies the home directory to word evaluation. An empty Home is unknown.
 type Env struct {
 	Home string
 }
 
 type walker struct {
 	p     *Parsed
-	env   *Env
+	env   Env
 	depth int
 	sc    *scope
 }
@@ -667,6 +671,10 @@ func (w *walker) record(cmd Command, d *Dir) error {
 		switch target {
 		case "":
 			target = w.env.Home
+			if target == "" {
+				d.Known = false
+				return nil
+			}
 		case "-":
 			d.Known = false
 			return nil
@@ -899,21 +907,20 @@ func (w *walker) part(p syntax.WordPart, d Dir, first, quoted bool) (string, boo
 		if p.Param == nil || p.Excl || p.Length || p.Index != nil || p.Slice != nil || p.Repl != nil || p.Exp != nil || p.Names != 0 || p.Width {
 			return "", false
 		}
-		if v, ok := w.sc.vars[p.Param.Value]; ok {
-			// Unquoted, the shell splits a value on spaces and expands globs in it, and an empty one
-			// vanishes: then it is not this one word.
-			if !quoted && (v.Text == "" || strings.ContainsAny(v.Text, " \t\n*?[")) {
-				return v.Text, false
+		v, assigned := w.sc.vars[p.Param.Value]
+		if !assigned {
+			switch p.Param.Value {
+			case "HOME":
+				v = Word{Text: w.env.Home, Known: w.env.Home != ""}
+			case "PWD":
+				v = Word{Text: d.Logical, Known: d.Known}
 			}
-			return v.Text, v.Known
 		}
-		switch p.Param.Value {
-		case "HOME":
-			return w.env.Home, w.env.Home != ""
-		case "PWD":
-			return d.Logical, d.Known
+		// Unquoted, the shell can split the value, expand globs in it or drop an empty word.
+		if !quoted && (v.Text == "" || strings.ContainsAny(v.Text, " \t\n*?[")) {
+			return v.Text, false
 		}
-		return "", false
+		return v.Text, v.Known
 	case *syntax.CmdSubst:
 		// $(pwd) is the one substitution whose value is known.
 		if len(p.Stmts) == 1 && len(p.Stmts[0].Redirs) == 0 {

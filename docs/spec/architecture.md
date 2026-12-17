@@ -197,6 +197,9 @@ Every tool call from a hooked harness passes through one decision path:
 3. Shell commands are parsed into a syntax tree with `mvdan.cc/sh`. Every simple command, redirect and
    literal path is extracted. Substitutions whose value cannot be known make any path decision that
    depends on them a question for the human ([trust.md](trust.md), "Uncertainty costs one tier").
+   When approval inspection supplies no environment, environment-dependent expansions remain
+   unknown. The parser uses values it can derive from the command and does not read the host
+   environment or execute expansions.
 4. Rules run in order: path boundary (after resolving links), role permissions, owner-only commands,
    destructive Git, container management, process killing, direct server starts, secret access,
    publication policy, team guards, delegation.
