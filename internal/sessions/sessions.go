@@ -182,15 +182,15 @@ func Gone(s state.Session) bool { return s.State == state.SessionActive && !s.Al
 
 // LivePID is a process proven to belong to this session now, rather than a dead primary PID or
 // an uncheckable process. Unknown still protects automatic cleanup; explicit detach can release it.
-func LivePID(s state.Session) int {
+func LivePID(s state.Session) int { return liveProcess(s).PID }
+
+func liveProcess(s state.Session) state.Process {
 	for _, p := range s.Processes() {
-		if p.PID > 0 && p.Start != "" {
-			if start, err := platform.ProcessIdentity(p.PID); err == nil && start == p.Start {
-				return p.PID
-			}
+		if platform.SessionProcessMatches(p.PID, p.Start) {
+			return p
 		}
 	}
-	return 0
+	return state.Process{}
 }
 
 // Paired reports whether a session is a pair session, which acts for the human: one the human granted,

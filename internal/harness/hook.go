@@ -490,7 +490,7 @@ type attached struct {
 func recordStart(stateDir string, p Payload, s state.Session) {
 	s.Harness, s.HarnessSession = p.Harness, p.Session
 	if pid := platform.HarnessAncestor(os.Getpid(), p.Harness); pid > 0 {
-		if start, err := platform.ProcessIdentity(pid); err == nil {
+		if start, err := platform.SessionProcessIdentity(pid); err == nil {
 			s.PID, s.PIDStart = pid, start
 		}
 	}
@@ -514,7 +514,7 @@ func attachment(s *state.Store, stateDir string, p Payload) (attached, error) {
 		// A plain harness can /clear without AW_SESSION. Preserve this exact process's scope;
 		// its new ID must not get a different scope from the directory of its next hook.
 		if pid := platform.HarnessAncestor(os.Getpid(), p.Harness); pid > 0 {
-			if start, e := platform.ProcessIdentity(pid); e == nil {
+			if start, e := platform.SessionProcessIdentity(pid); e == nil {
 				rec, err = state.SessionByProcess(s.DB(), p.Harness, pid, start)
 				if err == nil {
 					rec.HarnessSession, rec.PID, rec.PIDStart, rec.Joined = p.Session, pid, start, nil
@@ -557,7 +557,7 @@ func attachment(s *state.Store, stateDir string, p Payload) (attached, error) {
 	}
 	pid, start := 0, ""
 	if pid = platform.HarnessAncestor(os.Getpid(), p.Harness); pid > 0 {
-		start, _ = platform.ProcessIdentity(pid)
+		start, _ = platform.SessionProcessIdentity(pid)
 	}
 	if starting || adopted || pid > 0 {
 		_ = state.RecordSessionIdentity(stateDir, rec.ID, p.Session, pid, start, starting)

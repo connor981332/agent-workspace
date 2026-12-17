@@ -23,10 +23,8 @@ func NewGrant(workspace string, s state.Session, ttl time.Duration) (Grant, erro
 	if s.State != state.SessionActive || s.HarnessSession == "" || s.Started == "" || !s.Alive() || (s.LaneGeneration > 0 && (s.Released == "" || s.Home == state.HomeLane)) {
 		return g, problem.New("housekeeping requires an existing running owner session", "detach from the lane first, or start an owner session")
 	}
-	g.PID = LivePID(s)
-	if g.PID > 0 {
-		g.ProcessStart, _ = platform.ProcessIdentity(g.PID)
-	}
+	process := liveProcess(s)
+	g.PID, g.ProcessStart = process.PID, process.Start
 	if ttl < 0 || ttl > state.MaxDelegation || (ttl > 0 && ttl < 5*time.Minute) {
 		return g, fmt.Errorf("--ttl must be from 5m to 8h")
 	}
@@ -60,8 +58,7 @@ func CurrentGrant(q state.Querier, workspace string, s state.Session) (Grant, bo
 			continue
 		}
 		if v.PID > 0 && v.ProcessStart != "" {
-			start, e := platform.ProcessIdentity(v.PID)
-			if e != nil || start != v.ProcessStart || !s.Has(v.PID, start) {
+			if !platform.SessionProcessMatches(v.PID, v.ProcessStart) || !s.Has(v.PID, v.ProcessStart) {
 				continue
 			}
 		} else if v.PID != 0 || v.ProcessStart != "" || v.Expires == nil || v.Session != s.HarnessSession || v.Started != s.Started || len(s.Processes()) > 0 {

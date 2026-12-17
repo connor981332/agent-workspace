@@ -84,6 +84,12 @@ PID and start identity cease holding under older records of the same harness. Ot
 resuming the older session remain protected. Sweep shows a live process even when the primary
 process has exited and a resumed one remains.
 
+On Linux, a command in a different PID namespace may see a different process at a recorded PID,
+or no process at all. Both observations leave an active session's hold in place. Sessions recorded
+in a nested namespace can be recovered from that namespace. For records without namespace
+information, use the host process namespace to detect an exited holder or a reused PID. The hold
+does not identify the caller or give the caller lane access.
+
 Older versions can leave a placeholder with neither a PID nor any process in `session_processes`.
 There is no recorded terminal reference either. Absence of that evidence cannot prove the terminal
 closed: a live harness without hooks, or one whose hooks could not write, looks identical. Such a

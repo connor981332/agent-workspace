@@ -103,13 +103,18 @@ const gitConfig = `[user]
 `
 
 // Condition adds the suite's conditions: [root] (running as root, which can write anywhere) and
-// [git-content] (a Git that can compare a lane's content with its base: 2.38 or later).
+// [git-content] (a Git that can compare a lane's content with its base: 2.38 or later),
+// and [nested-pid] (a Linux host where bubblewrap can mount a child process view).
 func Condition(cond string) (bool, error) {
 	switch cond {
 	case "root":
 		return os.Geteuid() == 0, nil
 	case "git-content":
 		return gitContent(), nil
+	case "nested-pid":
+		namespace, err := os.Readlink("/proc/self/ns/pid")
+		return err == nil && namespace == "pid:[4026531836]" &&
+			exec.Command("bwrap", "--bind", "/", "/", "--unshare-pid", "--proc", "/proc", "true").Run() == nil, nil
 	}
 	return false, fmt.Errorf("unknown condition %q", cond)
 }
