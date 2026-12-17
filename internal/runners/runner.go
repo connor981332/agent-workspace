@@ -2,12 +2,8 @@ package runners
 
 import (
 	"context"
-	"errors"
 	"io"
-	"os"
-	"os/exec"
 
-	"github.com/connor981332/agent-workspace/internal/gitx/gitenv"
 	"github.com/connor981332/agent-workspace/internal/procs"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
@@ -64,15 +60,7 @@ func (d *Devcontainer) Run(ctx context.Context, dir string, env, argv []string, 
 		return 1, err
 	}
 	if s.Interactive() {
-		// Docker is a host tool, located through the caller's PATH.
-		path, err := exec.LookPath("docker")
-		if err != nil {
-			return 127, errors.New("docker: command not found → check the command, or the project's PATH")
-		}
-		cmd := exec.Command(path, append(d.ExecArgs(id, dir, env, "-it"), argv...)...)
-		cmd.Dir = dir
-		cmd.Env = append(gitenv.Without(os.Environ()), env...)
-		return runHostCommand(cmd, s)
+		return runInteractiveDocker(dir, env, append(d.ExecArgs(id, dir, env, "-it"), argv...), s)
 	}
 	return procs.Keep(procs.KeepSpec{Exec: d.ExecArgs(id, dir, env, "-i"), Container: id, User: d.User, Argv: argv, Env: env}, s.In, s.Out, s.Err)
 }

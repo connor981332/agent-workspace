@@ -3,7 +3,6 @@ package runners
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -12,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/gitenv"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
@@ -28,18 +28,16 @@ func RunHost(dir string, env, argv []string, s Stdio) (int, error) {
 	if err != nil {
 		switch {
 		case errors.Is(err, exec.ErrDot):
-			return 126, fmt.Errorf("%s: found through a relative PATH entry → use an absolute PATH entry or an explicit executable path", argv[0])
+			return 126, problem.Errorf("%s: found through a relative PATH entry", argv[0]).WithFix("use an absolute PATH entry or an explicit executable path")
 		case errors.Is(err, exec.ErrNotFound):
-			return 127, fmt.Errorf("%s: command not found → check the project's PATH", argv[0])
+			return 127, problem.Errorf("%s: command not found", argv[0]).WithFix("check the project's PATH")
 		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
-			return 127, fmt.Errorf("%s: command not found → check the executable path from project directory %q", argv[0], dir)
+			return 127, problem.Errorf("%s: command not found in project directory %q", argv[0], dir).WithFix("check the executable path")
 		default:
-			return 126, fmt.Errorf("%s: cannot execute in project directory %q: %w", argv[0], dir, err)
+			return 126, problem.Errorf("%s: cannot execute in project directory %q: %w", argv[0], dir, err).WithFix("check the executable and its permissions")
 		}
 	}
-	cmd := exec.Command(path, argv[1:]...)
-	cmd.Dir, cmd.Env = dir, childEnv
-	return runHostCommand(cmd, s)
+	return runHostCommand(path, dir, childEnv, argv[1:], s)
 }
 
 // projectExecutable uses explicit paths with LookPath to retain Go's permission checks
@@ -102,7 +100,18 @@ func projectExecutable(dir, name string, env []string) (string, error) {
 	return "", exec.ErrNotFound
 }
 
-func runHostCommand(cmd *exec.Cmd, s Stdio) (int, error) {
+// The interactive Docker client is a host tool, located through the caller's PATH.
+func runInteractiveDocker(dir string, env, args []string, s Stdio) (int, error) {
+	path, err := exec.LookPath("docker")
+	if err != nil {
+		return 127, problem.New("docker: command not found", "check the command, or the project's PATH")
+	}
+	return runHostCommand(path, dir, append(gitenv.Without(os.Environ()), env...), args, s)
+}
+
+func runHostCommand(path, dir string, env, args []string, s Stdio) (int, error) {
+	cmd := exec.Command(path, args...)
+	cmd.Dir, cmd.Env = dir, env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.In, s.Out, s.Err
 	// Off a terminal the command gets its own process group, so that a signal reaches everything it
 	// started. On a terminal it stays in the foreground group, so that it can read the terminal;
