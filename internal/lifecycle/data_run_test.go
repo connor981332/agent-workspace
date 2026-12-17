@@ -266,21 +266,51 @@ func TestRunRecycledDuringActivation(t *testing.T) {
 			if err := state.RecordLaneData(tx, 1, "db", "lane_1_dev"); err != nil {
 				return err
 			}
-			return state.PlanSetup(tx, 1, 2, true, Names(LanePlan(f.c, true, nil, nil, nil)))
+			if err := state.PlanSetup(tx, 1, 2, true, Names(LanePlan(f.c, true, nil, nil, nil))); err != nil {
+				return err
+			}
+			return state.SetSetupRunner(tx, 1, 12345, "replacement")
 		}); err != nil {
 			f.t.Error(err)
 		}
 	}
-	// The run's own generation is gone, so it has nothing left to report as failed.
-	_ = f.run([]string{"api"})
+	if err := f.run([]string{"api"}); !errors.Is(err, state.ErrStale) {
+		t.Fatalf("recycled setup returned %v, want stale", err)
+	}
 	a, err := state.ActivationOf(f.store.DB(), 1, 2, "db")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if a.Holder != (state.Owner{PID: 12345, Start: "replacement"}) {
+		t.Fatalf("old runner cleared the replacement holder: %+v", a.Holder)
 	}
 	if a.Status != state.StepPending || !slices.Equal(a.Owned, []string{"lane_1_dev"}) {
 		t.Fatalf("generation 2: %+v", a)
 	}
 	if slices.Contains(f.order(), "api.prepare") {
 		t.Fatalf("api's steps ran after its data's activation went stale: %v", f.order())
+	}
+}
+
+func TestSetupFinishPreservesReplacementInSameGeneration(t *testing.T) {
+	f := newRunFixture(t, dataWorkspace(true))
+	if err := f.run([]string{}); err != nil {
+		t.Fatal(err)
+	}
+	f.during = func(data string) {
+		if data == "db" {
+			if err := f.store.Write(context.Background(), func(tx *sql.Tx) error {
+				return state.SetSetupRunner(tx, 1, os.Getpid(), "replacement")
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.run([]string{"api"}); !errors.Is(err, state.ErrStale) {
+		t.Fatalf("superseded setup returned %v, want stale", err)
+	}
+	holder, err := state.LaneSetup(f.store.DB(), 1)
+	if err != nil || holder.PIDStart != "replacement" {
+		t.Fatalf("replacement holder = %+v, err = %v", holder, err)
 	}
 }

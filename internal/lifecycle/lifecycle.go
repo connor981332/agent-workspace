@@ -579,7 +579,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			r.say("warning: %v", err)
 		}
 	}
-	return r.finish(ctx)
+	return r.finish(ctx, done.me)
 }
 
 type begun struct {
@@ -812,7 +812,7 @@ func InstallStamp(run string, files []string, dir string) string {
 }
 
 // finish moves the lane on, gives up the setup, and reports the first failure.
-func (r *Runner) finish(ctx context.Context) error {
+func (r *Runner) finish(ctx context.Context, me state.Owner) error {
 	// Scoped data this run did not activate waits for a use, as its projects' steps do.
 	waits := map[string]bool{}
 	for _, s := range r.plan(r.Store.DB(), false) {
@@ -823,6 +823,18 @@ func (r *Runner) finish(ctx context.Context) error {
 	var failed *state.Step
 	// The record of how setup ended is written even when it was stopped.
 	err := r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+		// A late provider can return after another setup took over this lane.
+		// Clearing its runner would allow a third setup to start concurrently.
+		holder, err := state.LaneSetup(tx, r.Lane.Number)
+		if errors.Is(err, state.ErrNotFound) {
+			return state.ErrStale
+		}
+		if err != nil {
+			return err
+		}
+		if holder.Generation != r.Lane.Generation || holder.PID != me.PID || holder.PIDStart != me.Start {
+			return state.ErrStale
+		}
 		steps, err := state.Steps(tx, r.Lane.Number, r.Lane.Generation)
 		if err != nil {
 			return err
