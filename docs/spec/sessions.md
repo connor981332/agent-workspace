@@ -67,6 +67,10 @@ grant to a session that was already paired (R60). A later attach can still take 
 `owner_sessions = "pair"` (R61). If the grant arrives during a lane build, aw keeps the grant
 and leaves a successful build available as a lane with no session holding it. A failed or canceled
 build cleans up its own reservation without changing any newer session decision.
+The seats a grant gives back are the leases and places in line the lane held when the grant was
+decided. Cleanup that runs after another session has taken the lane, or a recycled lane with the
+same number, leaves that holder's seats, places in line and servers alone, and running it again
+changes nothing.
 
 `detach` cannot widen anything: it only returns a session to a scope it already had. A session whose
 lane was discarded or recycled under it is refused until it attaches again, also where pair is the
