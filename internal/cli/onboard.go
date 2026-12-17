@@ -147,6 +147,22 @@ func pairSetupSession(cmd *cobra.Command, ws *workspace.Workspace) (string, erro
 	return who.Harness + ":" + who.Session, savePair(cmd.Context(), w.Store, rec)
 }
 
+// ownerInstallStamp compares the saved owner stamp with the current install inputs.
+func ownerInstallStamp(stateDir, name string, p *config.Project, dir string) (path, want string, err error) {
+	path = filepath.Join(stateDir, "owner", name+".install-stamp")
+	want = lifecycle.InstallStamp(p.Install, p.InstallStamp, dir)
+	have, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		err = errors.New("install stamp is missing")
+	case err != nil:
+		err = fmt.Errorf("cannot read install stamp: %w", err)
+	case string(have) != want:
+		err = errors.New("install stamp has changed")
+	}
+	return path, want, err
+}
+
 // installOwner installs dependencies in the owner checkout, skipping those whose stamp has not
 // changed. A project in a container needs its container, which starts only if the human says so
 // (R49). One failure does not stop the rest, and the first is returned.
@@ -222,9 +238,8 @@ func installOwner(cmd *cobra.Command, ws *workspace.Workspace, c *config.Config,
 			fail(name, err)
 			continue
 		}
-		stampPath := filepath.Join(stateDir, "owner", name+".install-stamp")
-		stamp := lifecycle.InstallStamp(p.Install, p.InstallStamp, where.Dir)
-		if have, err := os.ReadFile(stampPath); err == nil && string(have) == stamp {
+		stampPath, stamp, stampErr := ownerInstallStamp(stateDir, name, p, where.Dir)
+		if stampErr == nil {
 			continue
 		}
 		log := filepath.Join(stateDir, "owner", "logs", "setup", name+".install.log")

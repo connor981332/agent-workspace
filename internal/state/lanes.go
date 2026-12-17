@@ -183,7 +183,7 @@ func (s Session) Alive() bool {
 	if len(procs) == 0 {
 		return true
 	}
-	return slices.ContainsFunc(procs, func(p Process) bool { return platform.Alive(p.PID, p.Start) })
+	return slices.ContainsFunc(procs, func(p Process) bool { return platform.SessionAlive(p.PID, p.Start) })
 }
 
 func loadJoined(q Querier, sessions []*Session) error {

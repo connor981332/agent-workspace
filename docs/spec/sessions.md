@@ -67,6 +67,10 @@ grant to a session that was already paired (R60). A later attach can still take 
 `owner_sessions = "pair"` (R61). If the grant arrives during a lane build, aw keeps the grant
 and leaves a successful build available as a lane with no session holding it. A failed or canceled
 build cleans up its own reservation without changing any newer session decision.
+The seats a grant gives back are the leases and places in line the lane held when the grant was
+decided. Cleanup that runs after another session has taken the lane, or a recycled lane with the
+same number, leaves that holder's seats, places in line and servers alone, and running it again
+changes nothing.
 
 `detach` cannot widen anything: it only returns a session to a scope it already had. A session whose
 lane was discarded or recycled under it is refused until it attaches again, also where pair is the
@@ -83,6 +87,12 @@ inherit it in `AW_SESSION`. When a process registers a different harness session
 PID and start identity cease holding under older records of the same harness. Other processes
 resuming the older session remain protected. Sweep shows a live process even when the primary
 process has exited and a resumed one remains.
+
+On Linux, a command in a different PID namespace may see a different process at a recorded PID,
+or no process at all. Both observations leave an active session's hold in place. Sessions recorded
+in a nested namespace can be recovered from that namespace. For records without namespace
+information, use the host process namespace to detect an exited holder or a reused PID. The hold
+does not identify the caller or give the caller lane access.
 
 Older versions can leave a placeholder with neither a PID nor any process in `session_processes`.
 There is no recorded terminal reference either. Absence of that evidence cannot prove the terminal

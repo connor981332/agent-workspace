@@ -1075,6 +1075,8 @@ func isReadOnly(c shell.Command) bool {
 			return false
 		}
 		switch sub {
+		case "symbolic-ref":
+			return args[0].Text == "symbolic-ref" && symbolicRefOnlyReads(rest)
 		case "branch":
 			if hasArg(rest, "--list") || hasShortFlag(rest, 'l') {
 				return !hasArg(rest, "--delete", "--move", "--copy", "--force") && !hasShortFlag(rest, 'd') && !hasShortFlag(rest, 'D') && !hasShortFlag(rest, 'm') && !hasShortFlag(rest, 'M') && !hasShortFlag(rest, 'c') && !hasShortFlag(rest, 'C')
@@ -1098,6 +1100,13 @@ func isReadOnly(c shell.Command) bool {
 			return st == "" || st == "show"
 		}
 		return gitReadOnly[sub] && !hasArg(rest, "--output")
+	case "glab":
+		return len(args) == 5 &&
+			literalArg(args[0], "mr") && literalArg(args[1], "view") &&
+			args[2].Known && isDigits(args[2].Text) &&
+			literalArg(args[3], "--output") && literalArg(args[4], "json")
+	case "dbq":
+		return len(args) == 1 && (literalArg(args[0], "--help") || literalArg(args[0], "--version"))
 	case "curl":
 		return curlOnlyReads(args)
 	case "sed":
@@ -1108,6 +1117,33 @@ func isReadOnly(c shell.Command) bool {
 		return !hasArg(args, "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls")
 	}
 	return readOnly[name]
+}
+
+func literalArg(arg shell.Word, text string) bool {
+	return arg.Known && arg.Text == text
+}
+
+// symbolicRefOnlyReads recognizes one ref with optional display flags. An unquoted
+// glob can expand into multiple operands, so glob characters are excluded.
+func symbolicRefOnlyReads(args []shell.Word) bool {
+	if len(args) == 0 {
+		return false
+	}
+	ref := args[len(args)-1]
+	if !ref.Known || ref.Text == "" || strings.HasPrefix(ref.Text, "-") || strings.ContainsAny(ref.Text, "*?[") {
+		return false
+	}
+	for _, arg := range args[:len(args)-1] {
+		if !arg.Known {
+			return false
+		}
+		switch arg.Text {
+		case "-q", "--quiet", "--short":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // curlBareFlags and curlValueOptions are the curl options that neither write a file nor send a body.

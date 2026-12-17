@@ -579,10 +579,11 @@ func (r *Runner) Run(ctx context.Context) error {
 			r.say("warning: %v", err)
 		}
 	}
-	return r.finish(ctx)
+	return r.finish(ctx, done.me)
 }
 
 type begun struct {
+	me       state.Owner // this process, which holds the lane's setup
 	fromPool bool
 	finished map[string]bool
 	mu       sync.Mutex
@@ -596,7 +597,7 @@ func (r *Runner) begin(ctx context.Context) (*begun, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &begun{finished: map[string]bool{}, ready: map[string]bool{}}
+	b := &begun{me: state.Owner{PID: pid, Start: start}, finished: map[string]bool{}, ready: map[string]bool{}}
 	err = r.Store.Write(ctx, func(tx *sql.Tx) error {
 		if s, err := state.LaneSetup(tx, r.Lane.Number); err == nil {
 			if alive(s) && s.PID != pid {
@@ -670,6 +671,9 @@ func (r *Runner) step(ctx context.Context, s Step, b *begun) bool {
 			b.mu.Unlock()
 		}
 	}
+	if s.Phase == PhaseData {
+		return r.activate(ctx, s, b, log)
+	}
 	end := func(status, detail string, exit *int) bool {
 		// Recording the end must survive a stop: the context may be why the step ended.
 		if err := r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
@@ -687,15 +691,6 @@ func (r *Runner) step(ctx context.Context, s Step, b *begun) bool {
 	}
 	if ctx.Err() != nil {
 		return end(state.StepFailed, "stopped before it ran", nil)
-	}
-	if s.Phase == PhaseData {
-		r.say("%s: running", s.Name)
-		if err := r.Provision(ctx, s.Data, b.fromPool); err != nil {
-			r.say("%s: %v", s.Name, err)
-			return end(state.StepFailed, err.Error(), nil)
-		}
-		r.say("%s: done", s.Name)
-		return end(state.StepDone, "", nil)
 	}
 	dir, env, err := r.Where(s.Project)
 	if err != nil {
@@ -749,6 +744,55 @@ func (r *Runner) step(ctx context.Context, s Step, b *begun) bool {
 	return end(state.StepDone, "", &code)
 }
 
+// activate runs a data step: it claims the block's activation, provisions it with no transaction
+// open, and records the result only if the lane's generation and setup are still this run's, so a
+// provider that returns after the lane was recycled or taken over records nothing about readiness.
+// What the provider made is recorded as the lane's as it goes, either way.
+func (r *Runner) activate(ctx context.Context, s Step, b *begun, log string) bool {
+	var a state.Activation
+	var claimed bool
+	if err := r.Store.Write(ctx, func(tx *sql.Tx) error {
+		var err error
+		a, claimed, err = state.ClaimActivation(tx, state.Claim{Lane: r.Lane.Number, Generation: r.Lane.Generation,
+			Data: s.Data, Owner: b.me, Live: liveOwner, Log: log})
+		return err
+	}); err != nil {
+		r.say("%s: %v", s.Name, err)
+		return false
+	}
+	if !claimed {
+		if !a.Ready() {
+			r.say("%s: %s %s", s.Name, a.Status, a.Detail)
+		}
+		return a.Ready()
+	}
+	var err error
+	if ctx.Err() != nil {
+		err = errors.New("stopped before it ran")
+	} else {
+		r.say("%s: running", s.Name)
+		err = r.Provision(ctx, s.Data, b.fromPool)
+	}
+	status, detail := state.StepDone, ""
+	if err != nil {
+		status, detail = state.StepFailed, err.Error()
+		r.say("%s: %v", s.Name, err)
+	}
+	// Recording the end must survive a stop: the context may be why the step ended.
+	if werr := r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+		return state.CompleteActivation(tx, r.Lane.Number, r.Lane.Generation, s.Data, b.me, status, detail)
+	}); werr != nil {
+		r.say("%s: could not record its end: %v", s.Name, werr)
+		return false
+	}
+	if err == nil {
+		r.say("%s: done", s.Name)
+	}
+	return err == nil
+}
+
+func liveOwner(o state.Owner) bool { return alive(state.Setup{PID: o.PID, PIDStart: o.Start}) }
+
 // InstallStamp is the hash of the install command and the contents of its stamp files, so that a
 // checkout reinstalls when either changes. A first install has no stamp to compare with.
 func InstallStamp(run string, files []string, dir string) string {
@@ -768,7 +812,7 @@ func InstallStamp(run string, files []string, dir string) string {
 }
 
 // finish moves the lane on, gives up the setup, and reports the first failure.
-func (r *Runner) finish(ctx context.Context) error {
+func (r *Runner) finish(ctx context.Context, me state.Owner) error {
 	// Scoped data this run did not activate waits for a use, as its projects' steps do.
 	waits := map[string]bool{}
 	for _, s := range r.plan(r.Store.DB(), false) {
@@ -779,6 +823,18 @@ func (r *Runner) finish(ctx context.Context) error {
 	var failed *state.Step
 	// The record of how setup ended is written even when it was stopped.
 	err := r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+		// A late provider can return after another setup took over this lane.
+		// Clearing its runner would allow a third setup to start concurrently.
+		holder, err := state.LaneSetup(tx, r.Lane.Number)
+		if errors.Is(err, state.ErrNotFound) {
+			return state.ErrStale
+		}
+		if err != nil {
+			return err
+		}
+		if holder.Generation != r.Lane.Generation || holder.PID != me.PID || holder.PIDStart != me.Start {
+			return state.ErrStale
+		}
 		steps, err := state.Steps(tx, r.Lane.Number, r.Lane.Generation)
 		if err != nil {
 			return err

@@ -259,6 +259,82 @@ func TestUnattached(t *testing.T) {
 	}
 }
 
+func TestInformationalCommands(t *testing.T) {
+	f := newFixture(t)
+	unattached, lane := f.scope(Unattached), f.scope(Lane)
+	unattached.AskSupported, lane.AskSupported = true, true
+
+	reads := []tcase{
+		{"glab mr view 21 --output json", Allow, ""},
+		{"dbq --help", Allow, ""},
+		{"dbq --version", Allow, ""},
+		{"git symbolic-ref HEAD", Allow, ""},
+		{"git symbolic-ref -q HEAD", Allow, ""},
+		{"git symbolic-ref --quiet --short HEAD", Allow, ""},
+		{"git branch --list; git symbolic-ref --short HEAD; git log -1 --oneline", Allow, ""},
+	}
+	run(t, unattached, f.owner, reads)
+	run(t, lane, f.owner, reads)
+
+	unclassified := []tcase{
+		{"glab mr view $MR --output json", Ask, "attach"},
+		{"glab mr view name --output json", Ask, "attach"},
+		{"glab mr view 21 --output $FORMAT", Ask, "attach"},
+		{"glab mr view 21 --output text", Ask, "attach"},
+		{"glab mr view 21 --output json --web", Ask, "attach"},
+		{"glab mr view 21 22 --output json", Ask, "attach"},
+		{"dbq query local 'select 1'", Ask, "attach"},
+		{"dbq --help --unknown", Ask, "attach"},
+		{"dbq --version extra", Ask, "attach"},
+		{"dbq $OPTION", Ask, "attach"},
+		{"git symbolic-ref --unknown HEAD", Ask, "attach"},
+		{"git symbolic-ref $REF", Ask, "attach"},
+		{"git symbolic-ref HEAD$SUFFIX", Ask, "attach"},
+		{"git symbolic-ref refs/heads/*", Ask, "attach"},
+		{"git symbolic-ref --short", Ask, "attach"},
+		{"git --unknown symbolic-ref HEAD", Ask, "attach"},
+	}
+	run(t, unattached, f.owner, unclassified)
+	for i := range unclassified {
+		unclassified[i].want, unclassified[i].rule = Deny, "boundary"
+	}
+	run(t, lane, f.owner, unclassified)
+
+	publication := []tcase{
+		{"glab mr update 21 --title revised", Ask, "publication"},
+		{"glab mr merge 21", Ask, "publication"},
+		{"glab mr create --title new", Ask, "publication"},
+	}
+	run(t, lane, f.lane, publication)
+	for i := range publication {
+		publication[i].rule = "attach"
+	}
+	run(t, unattached, f.owner, publication)
+
+	guarded := []tcase{
+		{"git symbolic-ref -m message HEAD refs/heads/other", Ask, "git"},
+		{"git symbolic-ref HEAD refs/heads/other", Ask, "git"},
+		{"git symbolic-ref HEAD $REF", Ask, "git"},
+		{"git symbolic-ref --delete refs/heads/other", Ask, "git"},
+		{"git symbolic-ref -d refs/heads/other", Ask, "git"},
+		{"git branch --list; git symbolic-ref HEAD; git log -1; git symbolic-ref HEAD refs/heads/other", Ask, "git"},
+	}
+	run(t, unattached, f.owner, guarded)
+	run(t, lane, f.lane, guarded)
+
+	writes := []tcase{
+		{"glab mr view 21 --output json > {owner}/out.json", Deny, "attach"},
+		{"dbq --help 2> {owner}/help.txt", Deny, "attach"},
+		{"git symbolic-ref HEAD >> {owner}/ref.txt", Deny, "attach"},
+		{"git branch --list; git symbolic-ref HEAD; git log -1; touch {owner}/out", Deny, "attach"},
+	}
+	run(t, unattached, f.owner, writes)
+	for i := range writes {
+		writes[i].rule = "boundary"
+	}
+	run(t, lane, f.lane, writes)
+}
+
 // forRole adapts the lane's expectations to a pair session, which aw's own rules (owner-only
 // commands, direct server starts) do not apply to.
 func forRole(role Role, cases []tcase) []tcase {

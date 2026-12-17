@@ -496,7 +496,7 @@ func (m *Manager) waitBuilt(ctx context.Context, who sessions.Identity, decision
 	}
 	start := ""
 	if who.PID > 0 {
-		start, _ = platform.ProcessIdentity(who.PID)
+		start, _ = platform.SessionProcessIdentity(who.PID)
 	}
 	var c *Claimed
 	err := m.Store.Write(ctx, func(tx *sql.Tx) error {
@@ -559,7 +559,7 @@ func (m *Manager) attach(tx *sql.Tx, who sessions.Identity, previous state.Sessi
 		s.Home = state.HomeLane
 	}
 	if who.PID > 0 {
-		s.PIDStart, _ = platform.ProcessIdentity(who.PID)
+		s.PIDStart, _ = platform.SessionProcessIdentity(who.PID)
 	}
 	_, err := state.SaveSession(tx, s)
 	return err

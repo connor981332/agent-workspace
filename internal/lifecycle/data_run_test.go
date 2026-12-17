@@ -27,7 +27,8 @@ type runFixture struct {
 
 	mu        sync.Mutex
 	provision map[string]int
-	fail      map[string]bool // data blocks whose provisioning fails
+	fail      map[string]bool   // data blocks whose provisioning fails
+	during    func(data string) // runs while a block is provisioned, when set
 }
 
 func newRunFixture(t *testing.T, c *config.Config) *runFixture {
@@ -65,6 +66,9 @@ func (f *runFixture) run(projects []string) error {
 			defer f.mu.Unlock()
 			f.provision[data]++
 			f.append("data." + data)
+			if f.during != nil {
+				f.during(data)
+			}
 			if f.fail[data] {
 				return errors.New("the provider is unreachable")
 			}
@@ -236,5 +240,77 @@ func TestRunScopedEager(t *testing.T) {
 	}
 	if s := f.laneState(); s != state.LaneClaimed {
 		t.Errorf("lane is %s", s)
+	}
+}
+
+// A lane recycled while its scoped data is provisioned records nothing about the old generation's
+// readiness when the provider returns, and the new generation starts unactivated.
+func TestRunRecycledDuringActivation(t *testing.T) {
+	f := newRunFixture(t, dataWorkspace(true))
+	if err := f.run([]string{}); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	f.during = func(data string) {
+		if data != "db" {
+			return
+		}
+		if err := f.store.Write(context.Background(), func(tx *sql.Tx) error {
+			l, err := state.LaneByNumber(tx, 1)
+			if err != nil {
+				return err
+			}
+			l.Generation = 2
+			if err := state.UpdateLane(tx, l); err != nil {
+				return err
+			}
+			if err := state.RecordLaneData(tx, 1, "db", "lane_1_dev"); err != nil {
+				return err
+			}
+			if err := state.PlanSetup(tx, 1, 2, true, Names(LanePlan(f.c, true, nil, nil, nil))); err != nil {
+				return err
+			}
+			return state.SetSetupRunner(tx, 1, 12345, "replacement")
+		}); err != nil {
+			f.t.Error(err)
+		}
+	}
+	if err := f.run([]string{"api"}); !errors.Is(err, state.ErrStale) {
+		t.Fatalf("recycled setup returned %v, want stale", err)
+	}
+	a, err := state.ActivationOf(f.store.DB(), 1, 2, "db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Holder != (state.Owner{PID: 12345, Start: "replacement"}) {
+		t.Fatalf("old runner cleared the replacement holder: %+v", a.Holder)
+	}
+	if a.Status != state.StepPending || !slices.Equal(a.Owned, []string{"lane_1_dev"}) {
+		t.Fatalf("generation 2: %+v", a)
+	}
+	if slices.Contains(f.order(), "api.prepare") {
+		t.Fatalf("api's steps ran after its data's activation went stale: %v", f.order())
+	}
+}
+
+func TestSetupFinishPreservesReplacementInSameGeneration(t *testing.T) {
+	f := newRunFixture(t, dataWorkspace(true))
+	if err := f.run([]string{}); err != nil {
+		t.Fatal(err)
+	}
+	f.during = func(data string) {
+		if data == "db" {
+			if err := f.store.Write(context.Background(), func(tx *sql.Tx) error {
+				return state.SetSetupRunner(tx, 1, os.Getpid(), "replacement")
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.run([]string{"api"}); !errors.Is(err, state.ErrStale) {
+		t.Fatalf("superseded setup returned %v, want stale", err)
+	}
+	holder, err := state.LaneSetup(f.store.DB(), 1)
+	if err != nil || holder.PIDStart != "replacement" {
+		t.Fatalf("replacement holder = %+v, err = %v", holder, err)
 	}
 }

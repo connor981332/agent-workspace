@@ -100,6 +100,15 @@ func LeaseOf(q Querier, lane int, resource string) (Lease, error) {
 	return l, err
 }
 
+// LeaseByID returns one lease.
+func LeaseByID(q Querier, id int) (Lease, error) {
+	l, err := scanLease(q.QueryRow(`SELECT `+leaseColumns+` FROM leases WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return l, ErrNotFound
+	}
+	return l, err
+}
+
 // InsertLease records a lease and returns its id.
 func InsertLease(tx *sql.Tx, l Lease) (int, error) {
 	var id int

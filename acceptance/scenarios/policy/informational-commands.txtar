@@ -1,0 +1,45 @@
+# Narrow metadata and help calls from an unpaired owner session need no lane.
+# The hook still checks each command, each written path and the enabled safeguards.
+# req: R58 R60 R72
+# source: GitHub #189
+# milestone: M12
+
+workspace shop --init
+owner-sessions lane
+safeguards
+exec awtest-hook -harness codex bash 'glab mr view 21 --output json'
+! stdout .
+exec awtest-hook -harness codex bash 'dbq --help; dbq --version'
+! stdout .
+exec awtest-hook -harness codex bash 'git branch --list; git symbolic-ref -q --short HEAD; git log -1 --oneline'
+! stdout .
+
+exec awtest-hook bash 'glab mr view "$MR" --output json'
+stdout '"permissionDecision":"ask"'
+exec awtest-hook bash 'dbq query local "select 1"'
+stdout '"permissionDecision":"ask"'
+exec awtest-hook bash 'git symbolic-ref --unknown HEAD'
+stdout '"permissionDecision":"ask"'
+! exec awtest-hook bash 'glab mr view 21 --output json > mr.json'
+stderr 'not attached to a lane'
+! exec awtest-hook bash 'git symbolic-ref HEAD && touch marker'
+stderr 'not attached to a lane'
+
+session s-1 claude
+exec aw attach 'read metadata'
+cd .worktrees/01
+exec awtest-hook -session s-1 bash 'glab mr view 21 --output json; dbq --help; git symbolic-ref HEAD'
+! stdout .
+exec awtest-hook -session s-1 bash 'glab mr update 21 --title revised'
+stdout '"permissionDecision":"ask"'
+stdout 'acts on GitLab'
+exec awtest-hook -session s-1 bash 'glab mr merge 21'
+stdout '"permissionDecision":"ask"'
+exec awtest-hook -session s-1 bash 'glab mr create --title new'
+stdout '"permissionDecision":"ask"'
+exec awtest-hook -session s-1 bash 'git symbolic-ref -d refs/heads/old'
+stdout '"permissionDecision":"ask"'
+stdout 'writes refs directly'
+exec awtest-hook -session s-1 bash 'git symbolic-ref HEAD && git symbolic-ref HEAD refs/heads/other'
+stdout '"permissionDecision":"ask"'
+stdout 'writes refs directly'

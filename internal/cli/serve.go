@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/app"
 	"github.com/connor981332/agent-workspace/internal/broker"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/timing"
@@ -60,10 +62,33 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 				return err
 			}
 			// A server needs what its project's setup makes, and a held seat should not wait for it.
+			checkedOwnerProjects := make(map[string]bool)
 			for _, full := range r.Servers {
 				project, _, _ := strings.Cut(full, ".")
-				if err := w.AwaitSetup(cmd.Context(), m, project, nil, cmd.ErrOrStderr()); err != nil {
+				if h.Lane != 0 {
+					if err := w.AwaitSetup(cmd.Context(), m, project, nil, cmd.ErrOrStderr()); err != nil {
+						return err
+					}
+					continue
+				}
+				if checkedOwnerProjects[project] {
+					continue
+				}
+				checkedOwnerProjects[project] = true
+				p := w.Cfg.Projects[project]
+				if p == nil || p.Install == "" {
+					continue
+				}
+				where, err := m.LocateIn(0, project)
+				if err != nil {
 					return err
+				}
+				if _, _, err := ownerInstallStamp(filepath.Dir(w.Store.Path()), project, p, where.Dir); err != nil {
+					fix := "run bin/aw setup"
+					if p.InContainer() {
+						fix += " --containers"
+					}
+					return problem.Errorf("%s: %v", project, err).WithFix(fix)
 				}
 			}
 			if r.Kind == "token" && h.Lane > 0 {

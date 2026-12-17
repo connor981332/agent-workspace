@@ -126,7 +126,7 @@ func ResumeArgs(harness, session string) ([]string, bool) { return launch.Resume
 func PromptArgs(harness, prompt string) []string { return launch.PromptArgs(harness, prompt) }
 
 // ProcessStart is what tells a running process from a later one with the same PID.
-func ProcessStart(pid int) (string, error) { return platform.ProcessIdentity(pid) }
+func ProcessStart(pid int) (string, error) { return platform.SessionProcessIdentity(pid) }
 
 // HarnessAncestor is the PID of the nearest ancestor of pid running the named harness, or 0.
 func HarnessAncestor(pid int, harness string) int { return platform.HarnessAncestor(pid, harness) }

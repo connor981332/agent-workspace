@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 )
 
 // ErrUnknown means a process's identity cannot be read (for example, permission). Callers treat
@@ -29,6 +30,56 @@ func Alive(pid int, identity string) bool {
 		return true
 	}
 	return got == identity
+}
+
+// SessionProcessIdentity scopes newly recorded sessions to their process view.
+func SessionProcessIdentity(pid int) (string, error) {
+	start, err := ProcessIdentity(pid)
+	if err != nil {
+		return "", err
+	}
+	view, host := sessionProcessView()
+	if host {
+		return start, nil // retain the legacy encoding on the host
+	}
+	if view == "" {
+		return "", ErrUnknown
+	}
+	return view + "/" + start, nil
+}
+
+// SessionProcessMatches requires a positive identity match, including the recording
+// view for scoped records. Legacy records retain their original comparison.
+func SessionProcessMatches(pid int, identity string) bool {
+	if pid <= 0 || identity == "" {
+		return false
+	}
+	view, start, scoped := strings.Cut(identity, "/")
+	if scoped {
+		current, _ := sessionProcessView()
+		if current == "" || current != view {
+			return false
+		}
+	} else {
+		start = identity
+	}
+	got, err := ProcessIdentity(pid)
+	return err == nil && got == start
+}
+
+// SessionAlive treats an inconclusive observation as a hold. A bare Linux start
+// identity can only establish death from the initial PID namespace.
+func SessionAlive(pid int, identity string) bool {
+	view, start, scoped := strings.Cut(identity, "/")
+	if scoped {
+		current, _ := sessionProcessView()
+		return current != view || current == "" || Alive(pid, start)
+	}
+	if Alive(pid, identity) {
+		return true
+	}
+	_, host := sessionProcessView()
+	return !host
 }
 
 // HarnessAncestor returns the nearest ancestor of pid that goes by name, or 0. A hook or a tool
