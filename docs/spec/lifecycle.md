@@ -124,6 +124,15 @@ workspace level. `install` is not a hook but a per-project key with a stamp, jou
 lane reinstalls when the command or the contents of the files in `install_stamp` change. A project
 whose lanes are `shared` runs the owner's checkout, so its lanes do not install.
 
+In the owner checkout, `aw serve` checks the recorded install stamp of each server project with an
+`install` command before requesting a resource seat. If a stamp is missing, unreadable, or out of
+date, run `bin/aw setup` (with `--containers` for a container install) and retry. Use `aw run` for
+repair commands even when the stamp is stale.
+
+The stamp records the install command and the contents of the declared `install_stamp` files.
+With no files declared, it records the command alone. A matching stamp can remain after installed
+dependencies are deleted or edited. The stamp records no server readiness information.
+
 ```toml
 [lifecycle]                         # workspace level
 prepare = "scripts/lane-env"        # write every project's env file
