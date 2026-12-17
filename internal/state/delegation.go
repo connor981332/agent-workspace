@@ -70,7 +70,7 @@ func SetLaneRole(tx *sql.Tx, lane int, role string) error {
 // MovePairSession turns the live pair session into a session of a lane, when aw move-to-lane moves
 // the work it was doing. It returns how many sessions moved.
 func MovePairSession(tx *sql.Tx, lane, generation int) (int64, error) {
-	res, err := tx.Exec(`UPDATE sessions SET pair = 0, lane = ?, lane_generation = ? WHERE pair = 1 AND state = ?`, lane, generation, SessionActive)
+	res, err := tx.Exec(`UPDATE sessions SET decision = decision + 1, pair = 0, lane = ?, lane_generation = ? WHERE pair = 1 AND state = ?`, lane, generation, SessionActive)
 	if err != nil {
 		return 0, err
 	}
@@ -79,7 +79,7 @@ func MovePairSession(tx *sql.Tx, lane, generation int) (int64, error) {
 
 // MoveSession makes one session hold a lane, when it moves its own work there.
 func MoveSession(tx *sql.Tx, id, lane, generation int) (int64, error) {
-	res, err := tx.Exec(`UPDATE sessions SET pair = 0, lane = ?, lane_generation = ?, released = '' WHERE id = ?`, lane, generation, id)
+	res, err := tx.Exec(`UPDATE sessions SET decision = decision + 1, pair = 0, lane = ?, lane_generation = ?, released = '' WHERE id = ?`, lane, generation, id)
 	if err != nil {
 		return 0, err
 	}

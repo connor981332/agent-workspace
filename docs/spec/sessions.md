@@ -62,6 +62,12 @@ The scope changes like a stack one deep. The session's *home* is the scope it st
 | `aw pair --session <h:id>` (the human) | anything | pair. If the lane it leaves has uncommitted work, it warns, since the work stays in the lane | released |
 | session end, process death | any | — | released |
 
+A human pairing grant takes precedence over an attach that was already pending, including a renewed
+grant to a session that was already paired (R60). A later attach can still take a lane where
+`owner_sessions = "pair"` (R61). If the grant arrives during a lane build, aw keeps the grant
+and leaves a successful build available as a lane with no session holding it. A failed or canceled
+build cleans up its own reservation without changing any newer session decision.
+
 `detach` cannot widen anything: it only returns a session to a scope it already had. A session whose
 lane was discarded or recycled under it is refused until it attaches again, also where pair is the
 default: it still believes it is working in that lane. A session whose home is a lane stays in that lane's scope after it releases it.
