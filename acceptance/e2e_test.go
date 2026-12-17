@@ -12,7 +12,7 @@ import (
 	"github.com/rogpeppe/go-internal/testscript"
 )
 
-// TestE2E runs the end-to-end suite against real Docker containers (plans/release-candidate.md §7).
+// TestE2E runs the end-to-end suite against real Docker containers.
 // It runs only when AW_E2E=1, in the e2e-docker job. Each scenario gets containers of its own, named
 // in E2E_PG and E2E_REDIS, which are removed afterwards.
 func TestE2E(t *testing.T) {

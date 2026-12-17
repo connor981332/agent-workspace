@@ -63,7 +63,7 @@ asked, and the agent goes on with the result in its context. aw never makes a pe
 command from an agent to a terminal and its output back again. A refusal whose fix is "ask the
 human to run this in their own terminal" is a bug, except in the cases below.
 
-- **Every built-in harness asks, through its own prompt** (plans/agent-trust.md, Phase 5). Claude
+- **Every built-in harness asks, through its own prompt**. Claude
   Code and Grok take a hook's question. OpenCode's plugin asks through OpenCode's permission prompt.
   Codex cannot be asked by a hook, so for a shell command aw rewrites the call to `aw approve <code>`,
   which a rule aw writes (`.codex/rules/aw.rules`) makes Codex ask about; Codex's approval hook tells

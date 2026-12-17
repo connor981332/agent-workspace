@@ -1,5 +1,5 @@
 // Package run runs Git as a subprocess, for operations that need Git's full logic: worktrees,
-// branches, merges and ancestry. It is not on the hot path (plans/release-candidate.md §4.3).
+// branches, merges and ancestry. It is not on the hot path (docs/dev/contracts.md §4.3).
 package run
 
 import (

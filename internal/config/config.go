@@ -3,7 +3,7 @@
 // enforces team locks (R7), records where every key came from (R8), decodes strictly with errors
 // that name the file, the line and the fix (R9), and compiles the result to a cache.
 //
-// This package is on the hot path (plans/release-candidate.md §4.3): it may not import os/exec or
+// This package is on the hot path (docs/dev/contracts.md §4.3): it may not import os/exec or
 // net, directly or transitively.
 package config
 

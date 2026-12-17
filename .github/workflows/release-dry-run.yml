@@ -1,5 +1,5 @@
 # A rehearsal of the release workflow's build and signing, without publishing anything or needing
-# approval (plans/release-candidate.md §7). Run by hand, on a branch, before tagging:
+# approval. Run by hand, on a branch, before tagging:
 #   gh workflow run release-dry-run.yml --ref <branch>
 name: release-dry-run
 

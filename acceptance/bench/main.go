@@ -1,4 +1,4 @@
-// Command bench measures aw's latency budgets (plans/release-candidate.md §5).
+// Command bench measures aw's latency budgets.
 //
 //	go run ./bench [-aw path] [-milestone M1] [-mode absolute|relative] [-baseline file] [-out file]
 //

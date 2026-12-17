@@ -1,6 +1,6 @@
 # Acceptance suite
 
-The black-box definition of what `aw` does (R92; [plan §3](../plans/release-candidate.md#3-acceptance-suite)).
+The black-box definition of what `aw` does (R92).
 It drives the `aw` binary, its launcher and real Git, as a user or an agent would. `docker`,
 `devcontainer`, forge CLIs, database clients and harnesses are replaced by recording stubs. The
 suite needs no Docker and no network (R91).
@@ -29,7 +29,7 @@ scenario: a short script, then the files it needs. The header is comment lines a
 
 ```
 # One sentence on the behavior.
-# req: R25 R26          requirements it covers (plan §2)
+# req: R25 R26          requirements it covers
 # source: C1 test_generic.py::HostLaneTests::test_single_repo_lane_from_init_to_cleanup
 # milestone: M2         from which it must pass (required)
 # changed: why the expected result differs from the candidate's, when it does
@@ -86,9 +86,6 @@ root, which can write where the scenario expects a permission error.
 | `lane-commit <NN> [<project>/]<file> <message>` | As the lane's agent: appends the message to the file in lane NN's worktree (the lane root, or the project's), then adds and commits it. |
 | `git-merge <repo> <branch>`, `git-squash …`, `git-cherry-pick …` | As the human, in the owner checkout's repository (`.` or a project directory): merge the branch into the current branch (a merge commit, one squashed commit, or the commits cherry-picked), then push. The owner snapshot is taken again afterwards. |
 
-The custom commands still to come (`hook`, `decision`, …)
-are listed in plan §3.3 and are added with the milestones that need them.
-
 ## Test tools
 
 `tools/` holds small programs the runner builds and puts on every scenario's `PATH`:
@@ -117,7 +114,7 @@ and that lanes, new branches and state do not.
 ## Coverage
 
 `coverage/` checks that `requirements.toml` lists exactly the requirements in
-[requirements.md](../docs/spec/requirements.md), with the first milestone the plan's §2 gives each,
+[requirements.md](../docs/spec/requirements.md), with the first milestone the [coverage table](../docs/dev/contracts.md) gives each,
 that every `# req:` tag names a real requirement, and that every requirement whose milestone has
 been reached is cited by a scenario that runs. A requirement no scenario can show is marked
 `covered_by = "bench"` (a latency budget, checked by the benchmarks) or `covered_by = "ci"` (the

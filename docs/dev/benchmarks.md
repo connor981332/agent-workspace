@@ -1,7 +1,7 @@
 # Benchmarks on developer laptops
 
 The budgets in [speed.md](../spec/speed.md) are defined on a developer laptop, and enforced here. CI
-looks for regressions against master ([plan §5.2](../../plans/release-candidate.md#52-ci-enforcement)).
+looks for regressions against master.
 At each milestone exit and before each release, a maintainer runs the bench on a Linux laptop and on
 an Apple Silicon Mac, with the machine idle and on power, and records the results here. The release
 workflow refuses a tag whose milestone has no Linux laptop result:
@@ -445,7 +445,7 @@ regression also passes under `go test -race ./internal/sandbox`; full unit/vet/a
 
 ### Linux laptop, 2026-11-17, v0.5.0 candidate (lazy worktrees)
 
-The same laptop, candidate code at `4f94011` (plans/dogfood-0.4.md Phases 1 to 3). Full absolute run
+The same laptop, candidate code at `4f94011`. Full absolute run
 with `TMPDIR=~/.cache/aw-tmp GOTMPDIR=~/.cache/aw-tmp go run ./bench`; no other aw tests or builds
 ran during measurement; host load was about 2. The fixture now lists its four projects in
 `[lanes] eager`, so lane operations measure the same work as before. Every absolute budget passes.

@@ -1,4 +1,4 @@
-// The acceptance suite (plans/release-candidate.md §3). It treats aw as an executable only: this
+// The acceptance suite. It treats aw as an executable only: this
 // module never imports the main module (imports_test.go checks that).
 //
 //	go test ./...                       build aw from the repository and run every scenario

@@ -17,8 +17,7 @@ of the product, not an add-on.
 ## Principles, in priority order
 
 When two of these conflict, the one higher on the list wins.
-Where the code doesn't follow a principle yet, new work follows the principle; `plans/` says
-what is in progress.
+Where the code differs, new work follows the principle.
 
 1. **Never lose work.** aw destroys only work it has proven merged, and it archives the tip unless
    the history itself is in the base. When it can't tell, the answer is "unproven," never a
@@ -92,5 +91,4 @@ for an agent in front of the person, or the person's prose in front of the agent
 
 - Acceptance scenarios build aw at runtime: run them with `-count=1` and
   `TMPDIR=~/.cache/aw-tmp`.
-- Plans live in `plans/` and follow the status convention in `plans/README.md`. Numbered
-  requirements are in `docs/spec/requirements.md`; cite them by number.
+- Numbered requirements are in `docs/spec/requirements.md`; cite them by number.

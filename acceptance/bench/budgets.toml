@@ -1,4 +1,4 @@
-# Latency budgets (plans/release-candidate.md §5.1). spec names the row of the budget table in
+# Latency budgets. spec names the row of the budget table in
 # docs/spec/speed.md; budgets_test.go fails if a budget here differs from the spec's. Operations
 # whose milestone has not been reached are listed but not run.
 

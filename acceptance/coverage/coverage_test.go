@@ -1,5 +1,5 @@
-// Package coverage is the coverage check (plans/release-candidate.md §3.6). It keeps
-// requirements.toml, the spec's requirement list, the plan's §2 table and the scenarios' "# req:"
+// Package coverage is the coverage check. It keeps
+// requirements.toml, the spec's requirement list, the coverage table and the scenarios' "# req:"
 // tags in agreement, and fails when a requirement whose milestone has been reached has no scenario
 // that runs.
 package coverage_test
@@ -18,7 +18,7 @@ import (
 const (
 	requirementsToml = "../requirements.toml"
 	requirementsSpec = "../../docs/spec/requirements.md"
-	plan             = "../../plans/release-candidate.md"
+	contracts        = "../../docs/dev/contracts.md"
 	scenarios        = "../scenarios"
 )
 
@@ -71,15 +71,15 @@ func TestTomlListsExactlyTheSpecRequirements(t *testing.T) {
 	}
 }
 
-func TestTomlMatchesThePlan(t *testing.T) {
+func TestTomlMatchesCoverageTable(t *testing.T) {
 	reqs, _, _ := load(t)
-	data, err := os.ReadFile(plan)
+	data, err := os.ReadFile(contracts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows := regexp.MustCompile(`(?m)^\| R([0-9]+) \| [^|]* \| ([^|]*) \|`).FindAllStringSubmatch(string(data), -1)
 	if len(rows) == 0 {
-		t.Fatalf("found no §2 rows in %s", plan)
+		t.Fatalf("found no coverage rows in %s", contracts)
 	}
 	first := regexp.MustCompile(`M[0-9]+`)
 	for _, row := range rows {
@@ -88,9 +88,9 @@ func TestTomlMatchesThePlan(t *testing.T) {
 		got, ok := reqs.Req[key]
 		switch {
 		case !ok:
-			t.Errorf("%s is in the plan's §2 but not in requirements.toml", key)
+			t.Errorf("%s is in the coverage table but not in requirements.toml", key)
 		case got.Milestone != want:
-			t.Errorf("%s: requirements.toml says %s, the plan's §2 says %s (%q)", key, got.Milestone, want, row[2])
+			t.Errorf("%s: requirements.toml says %s, the coverage table says %s (%q)", key, got.Milestone, want, row[2])
 		}
 	}
 }

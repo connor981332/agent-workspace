@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const specPath = "../../plans/release-candidate.md"
+const specPath = "../../docs/dev/contracts.md"
 
 // specBlock returns the lines of the first code block after heading in the specification.
 func specBlock(t *testing.T, heading string) []string {
@@ -65,13 +65,13 @@ func TestSpecNamesEveryPackage(t *testing.T) {
 	have := internalPackages(t)
 	for _, p := range have {
 		if !listed[p] {
-			t.Errorf("%s is not in §4.2 of plans/release-candidate.md", p)
+			t.Errorf("%s is not in §4.2 of docs/dev/contracts.md", p)
 		}
 	}
 	for p := range listed {
 		if strings.HasPrefix(p, "internal/") || p == entryPoint {
 			if !slices.Contains(have, p) {
-				t.Errorf("§4.2 of plans/release-candidate.md lists %s, which holds no package", p)
+				t.Errorf("§4.2 of docs/dev/contracts.md lists %s, which holds no package", p)
 			}
 		}
 	}
@@ -104,7 +104,7 @@ func TestImportsFollowTheLayers(t *testing.T) {
 		}
 		lf, ok := layer[from]
 		if !ok {
-			t.Errorf("%s is on no line of §4.3 of plans/release-candidate.md", from)
+			t.Errorf("%s is on no line of §4.3 of docs/dev/contracts.md", from)
 			continue
 		}
 		for _, imp := range p.Imports {

@@ -1,4 +1,4 @@
-# The end-to-end suite with real Docker, Postgres and Redis (plans/release-candidate.md §7). It runs
+# The end-to-end suite with real Docker, Postgres and Redis. It runs
 # on PRs that touch what it covers, nightly, and before each release.
 name: e2e
 

@@ -38,7 +38,7 @@ expected but can follow.
 
 - **R11.** A new team member, or the agent they work with, runs one command after cloning,
   `bin/aw setup`, with nothing installed beforehand except `sh`, `git`, `curl` or `wget`, and
-  `sha256sum` or `shasum`. *Amended 2026-12-10 (plans/agent-trust.md, phase 6):* it was the
+  `sha256sum` or `shasum`. *Amended 2026-12-10:* it was the
   person's to run; an agent may run it where aw's hooks are not installed yet ([trust.md](trust.md),
   "Bootstrap"), and anywhere it is set up already, since rerunning it is safe (R12).
 - **R12.** `setup` is idempotent and safe to rerun after any failure.
@@ -65,9 +65,8 @@ expected but can follow.
 
 - **R21.** A lane has a worktree, on the lane's branch, in each project configured for lanes that it
   uses: the eager projects from its claim, and any other from its first use (`aw use`, `aw run`,
-  `aw serve`), with the projects each one needs. It has its own provisioned data. (Amended by
-  plans/dogfood-0.4.md: it was a worktree in every project.) A lane owns every branch made in it, and
-  its handoff, status and cleanup cover all of them. (Amended 2026-12-08, plans/agent-trust.md, phase 4:
+  `aw serve`), with the projects each one needs. It has its own provisioned data. (Amended in 0.4: it was a worktree in every project.) A lane owns every branch made in it, and
+  its handoff, status and cleanup cover all of them. (Amended 2026-12-08:
   it had one branch.)
 - **R22.** A lane is identified to people by a name derived from its purpose, never by a GUID.
 - **R23.** Lanes belong to work. A lane survives the end, crash or restart of any session attached to
@@ -86,8 +85,7 @@ expected but can follow.
   pool size or past the retention age are destroyed.
 - **R27.** Abandoning unmerged work requires an explicit command, and the branches are archived under
   `refs/aw/archive/` before anything is removed. An agent may do it, except to a lane that another
-  running session holds, which is the human's decision. (Amended 2026-12-08, plans/agent-trust.md,
-  phase 4: every discard was the human's.)
+  running session holds, which is the human's decision. (Amended 2026-12-08: every discard was the human's.)
 - **R28.** Lane creation refuses a project branch that fails the project's lane guards, such as a
   branch whose database configuration predates per-lane names.
 
@@ -150,14 +148,13 @@ expected but can follow.
   canonical `AGENTS.md` holds the framework and team layers, and hand edits to it are detected. The
   personal layer reaches each session at its start, under R53. aw never creates a harness's own
   instructions file (`CLAUDE.md`, `CLAUDE.local.md`), because one makes its harness stop reading
-  `AGENTS.md`, and it does not edit a team's. *Amended 2026-12-05 (plans/agent-context.md):* aw no
+  `AGENTS.md`, and it does not edit a team's. *Amended 2026-12-05:* aw no
   longer adds an `@AGENTS.md` import to a harness's file. The block is a short core, what must hold
   before the first edit and a pointer to the `aw` skill (R96), then the facts aw composes from
   `workspace.toml`, within a size budget, then the team layer.
 - **R53.** Composed personal content never dirties the team repository. Every harness gets the
   personal layer in its session-start context, which states its precedence: above `AGENTS.md`, below
-  what the human says in the conversation. aw writes it to no file. *Amended 2026-12-05
-  (plans/agent-context.md):* it was written to `CLAUDE.local.md` for Claude Code, which then stopped
+  what the human says in the conversation. aw writes it to no file. *Amended 2026-12-05:* it was written to `CLAUDE.local.md` for Claude Code, which then stopped
   reading `AGENTS.md` by itself; `aw setup` removes that block.
 - **R54.** Teams can add guards and hooks that declare their requirements. A guard is declarative:
   command patterns over the parsed command and file patterns, decided in-process (`[guards.<name>]`,
@@ -166,8 +163,7 @@ expected but can follow.
   not part of the first release, because a process per tool call cannot fit the guard budget.
 - **R55.** Shell commands are parsed into a syntax tree for guard decisions. A command whose effect
   the guard cannot determine (for example a path computed at run time) goes to the human, and is refused where the harness
-  cannot ask about it; what the guard can determine of it is still decided. *Amended 2026-12-08
-  (plans/agent-trust.md, phase 3):* it was refused. Values the
+  cannot ask about it; what the guard can determine of it is still decided. *Amended 2026-12-08:* it was refused. Values the
   command itself makes known (earlier assignments, loops over literal words, functions it defines
   and calls) are followed, and a command that only reads is not refused for a path it cannot
   determine unless a rule in force depends on it.
@@ -186,8 +182,7 @@ expected but can follow.
 - **R60.** A session started in the owner checkout is a pair session. With `owner_sessions = "lane"` it is
   not, unless the human grants it, which only the human can. The grant always succeeds: a session
   holding a lane releases it, and its work stays there. A session that started in a lane, or whose
-  lane was taken from it, does not become a pair session by default. *Amended 2026-12-08
-  (plans/agent-trust.md, phase 2):* pairing was granted only by the human.
+  lane was taken from it, does not become a pair session by default. *Amended 2026-12-08:* pairing was granted only by the human.
 - **R61.** A pair session acts with the owner's seat for resources, and aw's own rules do not apply
   to it: it may change the workspace's own configuration and run the human's commands. The team's
   guards and enabled safeguards apply to it as well. A pair session may take a
@@ -202,7 +197,7 @@ expected but can follow.
 - **R63.** Changes to the workspace's own instructions, hooks, guards and configuration need human
   approval: a merge request from a lane, or a pair session the human started.
 - **R64.** The owner can grant an expiring, scoped delegation (for example routine maintenance for one
-  hour). Agents cannot grant or edit delegations. *Amended 2026-12-04 (plans/owner-housekeeping.md):*
+  hour). Agents cannot grant or edit delegations. *Amended 2026-12-04:*
   a housekeeping delegation may instead last as long as one named owner session whose running
   process aw verified, ending with that process, its self-revocation or the human's revocation; any
   other grant still needs an expiry of at most 8 hours.
@@ -279,7 +274,7 @@ expected but can follow.
 - **R96.** The framework ships a daily skill, `aw`, for working in a workspace: lanes and handoff,
   running and serving, data, publishing, and what a refusal means. It is the same in every
   workspace, managed like the onboarding skills, and `AGENTS.md`'s block names it, so that agents
-  load it when a task needs it (plans/agent-context.md, Phase 2).
+  load it when a task needs it.
 
 ## Non-functional
 

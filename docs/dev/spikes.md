@@ -1,6 +1,6 @@
 # Spikes
 
-Results of the M0 spikes in [plans/release-candidate.md](../../plans/release-candidate.md). The
+Results of the M0 spikes for the Go implementation. The
 spike code lives on the branch `spike/hot-path` (`spike/`), which is never merged; its CI runs are
 [42449948189](https://github.com/connor981332/agent-workspace/actions/runs/42449948189) (benchmarks)
 and [42450056148](https://github.com/connor981332/agent-workspace/actions/runs/42450056148) (ref

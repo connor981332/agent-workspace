@@ -46,7 +46,7 @@ never what anyone waits on.
 
 *Principles 2, 3, 5 and 7 were revised on 2026-12-06, with the matching principles in the
 repository's `AGENTS.md`, which wins where the two differ. [trust.md](trust.md) says what earns each
-tier, and the other documents follow it (plans/agent-trust.md).*
+tier, and the other documents follow it.*
 
 ## Three levels
 
@@ -97,8 +97,7 @@ shows where any value came from.
 
 ## Settled questions
 
-These were left open when the specification was written. They were settled on 2026-11-07, and the
-[implementation plan](../../plans/release-candidate.md#8-open-questions) carries out the decisions.
+These were left open when the specification was written. They were settled on 2026-11-07.
 
 1. **Upgrades take effect at once.** When the owner checkout's pin changes, every running session
    uses the new version at its next tool call, after the state backup and migration in

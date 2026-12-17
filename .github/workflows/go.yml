@@ -1,4 +1,4 @@
-# CI (plans/release-candidate.md §7).
+# CI.
 name: Go
 
 on:

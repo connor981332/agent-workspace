@@ -1,7 +1,7 @@
 # Sessions and lanes
 
 How a session gets its identity, how it changes, when a session holds a lane, and what state a lane
-is in. This is the design for Phase 5 of [plans/dogfood-0.3.md](../../plans/dogfood-0.3.md). Once
+is in. Once
 it is built, it replaces the parts of [owner-checkout.md](owner-checkout.md) and
 [lifecycle.md](lifecycle.md) that it names. It applies principles 2 ("Never strand anyone") and 7
 ("Ceremony in proportion to risk, and to who is present") in [AGENTS.md](../../AGENTS.md).
@@ -142,7 +142,7 @@ it up, since such a hook often needs what setup installs.
 
 ## Lazy worktrees
 
-From plans/dogfood-0.4.md (decisions 3 to 6). In a workspace of fifteen projects most lanes touch
+In a workspace of fifteen projects most lanes touch
 two or three, and a worktree costs time at claim and at recycle, disk, and noise in `aw lanes` and
 `aw sweep`. So a lane checks a project out on first use, as it already sets one up on first use.
 

@@ -113,8 +113,7 @@ human can grant it. A record that has expired, names another scope or claims mor
 as none. (Decided by the spec owner, 2026-11-09.)
 
 `aw delegate --scope housekeeping --session <harness>:<id>` covers one existing owner session for
-the cleanup the human asks it to do, and nothing else (decided by the owner, 2026-12-04; see
-plans/owner-housekeeping.md):
+the cleanup the human asks it to do, and nothing else (decided by the owner, 2026-12-04):
 
 - **Covered:** proof-based `aw sweep --apply` (not `--pushed`, not permanent archive pruning),
   `aw sweep --refresh`, `aw sweep --clean-ignored <lane> --apply --check <id>`,
