@@ -59,6 +59,11 @@ type Step struct {
 	Hook    *config.Hook
 	Stamp   []string // install: the files whose contents decide whether it reruns
 	Data    string   // data: the [lanes.data] block it provisions
+	// Consumers are, for scoped data, the projects whose use activates it (Consumers). None means
+	// the lane's data, provisioned when the lane is claimed.
+	Consumers []string
+	// Uses are, for a project's step, the scoped data a use of the project activates first (Uses).
+	Uses []string
 }
 
 // CheckoutHooks finds each project's own post-checkout hook, by project. Creating a lane's worktree
@@ -85,21 +90,29 @@ func CheckoutHooks(ctx context.Context, owner string, c *config.Config) map[stri
 	return out
 }
 
-// Plan returns a lane's setup steps, in order: the data, what is not specific to one project, and
-// then each project's. fromPool picks reset over setup. hooks are the projects' post-checkout hooks.
+// Plan returns a lane's setup steps, in order: the lane's data, what is not specific to one
+// project, the data scoped to projects, and then each project's. fromPool picks reset over setup.
+// hooks are the projects' post-checkout hooks.
 func Plan(c *config.Config, fromPool bool, hooks map[string]string) []Step {
-	var out []Step
+	var out, scoped []Step
 	data := make([]string, 0, len(c.Lanes.Data))
 	for name := range c.Lanes.Data {
 		data = append(data, name)
 	}
 	slices.Sort(data)
 	for _, name := range data {
-		out = append(out, Step{Name: "data." + name, Phase: PhaseData, Data: name})
+		s := Step{Name: "data." + name, Phase: PhaseData, Data: name, Consumers: Consumers(c, name)}
+		if s.Deferred() {
+			scoped = append(scoped, s)
+		} else {
+			out = append(out, s)
+		}
 	}
 	if c.Lifecycle.Prepare != nil {
 		out = append(out, Step{Name: PhasePrepare, Phase: PhasePrepare, Hook: c.Lifecycle.Prepare})
 	}
+	out = append(out, scoped...)
+	first := len(out)
 	projects := make([]string, 0, len(c.Projects))
 	for name := range c.Projects {
 		projects = append(projects, name)
@@ -128,12 +141,16 @@ func Plan(c *config.Config, fromPool bool, hooks map[string]string) []Step {
 			out = append(out, Step{Name: name + "." + phase, Phase: phase, Project: name, Hook: h})
 		}
 	}
+	for i := first; i < len(out); i++ {
+		out[i].Uses = Uses(c, out[i].Project)
+	}
 	return out
 }
 
 // LanePlan is Plan for one lane: only the projects it has checked out (all of them when have is
 // nil), and, in a lane from the pool, setup rather than reset for a project whose worktree is new
-// to it, which the recorded steps show (lazy worktrees, docs/spec/sessions.md).
+// to it, which the recorded steps show (lazy worktrees, docs/spec/sessions.md). Data scoped to
+// projects is planned once a project that uses it is checked out, and activated by its first use.
 func LanePlan(c *config.Config, fromPool bool, hooks map[string]string, have []string, recorded []string) []Step {
 	steps := Plan(c, fromPool, hooks)
 	if fromPool {
@@ -152,7 +169,13 @@ func LanePlan(c *config.Config, fromPool bool, hooks map[string]string, have []s
 	if have == nil {
 		return steps
 	}
-	return slices.DeleteFunc(steps, func(st Step) bool { return st.Project != "" && !slices.Contains(have, st.Project) })
+	used := SelectData(c, have)
+	return slices.DeleteFunc(steps, func(st Step) bool {
+		if st.Phase == PhaseData {
+			return !slices.Contains(used, st.Data)
+		}
+		return st.Project != "" && !slices.Contains(have, st.Project)
+	})
 }
 
 // FreshSteps are the names of a newly checked-out project's steps that differ in a lane from the
@@ -167,9 +190,12 @@ func FreshSteps(c *config.Config, project string) []string {
 // Lazy reports whether projects' own steps wait for their first use ([lanes] setup = "lazy").
 func Lazy(c *config.Config) bool { return c.Lanes.Setup != "eager" }
 
-// claimTime reports whether a step runs when the lane is claimed, even when setup is lazy: the data,
-// the workspace's prepare, and each project's prepare, which writes the env files commands read.
-func claimTime(s Step) bool { return s.Project == "" || s.Phase == PhasePrepare }
+// claimTime reports whether a step runs when the lane is claimed, even when setup is lazy: the lane's
+// data, the workspace's prepare, and each project's prepare, which writes the env files commands
+// read. Scoped data, and the prepare of a project that uses it, wait for the project's use.
+func claimTime(s Step) bool {
+	return !s.Deferred() && (s.Project == "" || s.Phase == PhasePrepare)
+}
 
 // AtClaim returns the steps that run as soon as a lane is claimed: all of them, or with lazy setup
 // only those not specific to one project's use.
@@ -204,10 +230,20 @@ func Names(steps []Step) []string {
 }
 
 // Needed returns the steps a command in the project waits for (S12): everything not specific to one
-// project, the project's own steps, and those it names in after.
-func Needed(project string, after []string) func(string) bool {
+// project, the project's own steps, and those it names in after. Of the data, it waits for the
+// lane's, and for the scoped data that the project or a step in after uses.
+func Needed(c *config.Config, project string, after []string) func(string) bool {
+	users := []string{project}
+	for _, a := range after {
+		users = append(users, StepProject(a))
+	}
+	data := SelectData(c, users)
 	return func(step string) bool {
-		if step == PhasePrepare || strings.HasPrefix(step, "data.") || slices.Contains(after, step) {
+		if name, ok := strings.CutPrefix(step, "data."); ok {
+			// A block no longer configured is waited for, as every data step was.
+			return c.Lanes.Data[name] == nil || slices.Contains(data, name)
+		}
+		if step == PhasePrepare || slices.Contains(after, step) {
 			return true
 		}
 		return project != "" && strings.HasPrefix(step, project+".")
@@ -456,7 +492,37 @@ func (r *Runner) plan(q state.Querier, fromPool bool) []Step {
 
 // runs reports whether this run runs step s.
 func (r *Runner) runs(s Step) bool {
-	return r.Projects == nil || claimTime(s) || slices.Contains(r.Projects, s.Project)
+	switch {
+	case r.Projects == nil:
+		return true
+	case s.Phase == PhaseData:
+		return slices.Contains(SelectData(r.Cfg, r.Projects), s.Data)
+	}
+	return claimTime(s) || slices.Contains(r.Projects, s.Project)
+}
+
+// schedule is the order a run takes: the steps at claim time one at a time, then the scoped data it
+// activates, one at a time, then each project's own steps, side by side.
+type schedule struct {
+	claim, data []Step
+	projects    map[string][]Step
+}
+
+// arrange schedules the steps of the plan this run runs.
+func (r *Runner) arrange(steps []Step) schedule {
+	out := schedule{projects: map[string][]Step{}}
+	for _, s := range steps {
+		switch {
+		case !r.runs(s):
+		case claimTime(s):
+			out.claim = append(out.claim, s)
+		case s.Phase == PhaseData:
+			out.data = append(out.data, s)
+		default:
+			out.projects[s.Project] = append(out.projects[s.Project], s)
+		}
+	}
+	return out
 }
 
 func (r *Runner) say(format string, args ...any) {
@@ -472,28 +538,29 @@ func (r *Runner) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	steps := r.plan(r.Store.DB(), done.fromPool)
-	var serial []Step
-	projects := map[string][]Step{}
-	for _, s := range steps {
-		switch {
-		case !r.runs(s):
-		case claimTime(s):
-			serial = append(serial, s)
-		default:
-			projects[s.Project] = append(projects[s.Project], s)
-		}
-	}
+	sched := r.arrange(r.plan(r.Store.DB(), done.fromPool))
 	ok := true
-	for _, s := range serial {
+	for _, s := range sched.claim {
 		if !r.step(ctx, s, done) {
 			ok = false
 			break
 		}
 	}
+	// Scoped data that failed holds back only the projects that use it.
+	var failed []string
+	if ok {
+		for _, s := range sched.data {
+			if !r.step(ctx, s, done) {
+				failed = append(failed, s.Data)
+			}
+		}
+	}
 	if ok {
 		var wg sync.WaitGroup
-		for _, list := range projects {
+		for _, list := range sched.projects {
+			if slices.ContainsFunc(list[0].Uses, func(d string) bool { return slices.Contains(failed, d) }) {
+				continue
+			}
 			wg.Add(1)
 			go func(list []Step) {
 				defer wg.Done()
@@ -702,6 +769,13 @@ func InstallStamp(run string, files []string, dir string) string {
 
 // finish moves the lane on, gives up the setup, and reports the first failure.
 func (r *Runner) finish(ctx context.Context) error {
+	// Scoped data this run did not activate waits for a use, as its projects' steps do.
+	waits := map[string]bool{}
+	for _, s := range r.plan(r.Store.DB(), false) {
+		if s.Phase == PhaseData && !r.runs(s) {
+			waits[s.Name] = true
+		}
+	}
 	var failed *state.Step
 	// The record of how setup ended is written even when it was stopped.
 	err := r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
@@ -713,7 +787,7 @@ func (r *Runner) finish(ctx context.Context) error {
 		pending := false
 		for _, s := range steps {
 			// A lazy setup leaves the projects it was not asked for until they are first used.
-			ran := r.Projects == nil || StepProject(s.Name) == "" || slices.Contains(r.Projects, StepProject(s.Name))
+			ran := r.Projects == nil || (StepProject(s.Name) == "" && !waits[s.Name]) || slices.Contains(r.Projects, StepProject(s.Name))
 			pending = pending || (ran && !s.Finished())
 		}
 		if err := state.SetSetupRunner(tx, r.Lane.Number, 0, ""); err != nil {

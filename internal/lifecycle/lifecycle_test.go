@@ -24,7 +24,7 @@ func TestPlan(t *testing.T) {
 }
 
 func TestNeeded(t *testing.T) {
-	want := Needed("web", []string{"api.setup"})
+	want := Needed(&config.Config{}, "web", []string{"api.setup"})
 	for step, ok := range map[string]bool{
 		"prepare": true, "data.db": true, "web.install": true, "web.setup": true, "api.setup": true,
 		"api.install": false, "webby.setup": false,

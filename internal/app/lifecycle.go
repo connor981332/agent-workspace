@@ -164,7 +164,7 @@ func (w *App) AwaitSetup(ctx context.Context, m *lanes.Manager, project string, 
 			return err
 		}
 	}
-	need := lifecycle.Needed(project, after)
+	need := lifecycle.Needed(w.Cfg, project, after)
 	said, tried := "", false
 	// With lazy setup, the first command that needs a project sets it up, here in the foreground,
 	// once nothing else is running the lane's setup (docs/spec/sessions.md, "Lazy per-project setup").
