@@ -113,6 +113,10 @@ type Data struct {
 	Terminate     bool              `json:"terminate"`
 	Service       string            `json:"service"`
 	Env           map[string]string `json:"env"`
+	// Projects are the projects whose use activates this data, rather than the lane's claim (#192).
+	// nil means every lane gets it when it is claimed. It is internal until the key is released, so
+	// no file can set it yet; lifecycle.SelectData says what it selects.
+	Projects []string `json:"-"`
 }
 
 // Role is a team role's permissions (R65).
@@ -866,6 +870,7 @@ func (c *Config) check(team *doc) Errors {
 	}
 
 	c.checkEager(fail)
+	c.checkDataProjects(fail)
 	for _, name := range sortedMap(c.Prerequisites) {
 		if c.Prerequisites[name].Check == "" {
 			fail(Path{"prerequisites", name}, "has no check", `add check = "<a command that exits 0 when it is met>"`)
@@ -1148,6 +1153,32 @@ func (c *Config) checkEager(fail func(Path, string, string)) {
 			fail(Path{"lanes", "eager"}.index(i), fmt.Sprintf("there is no project named %q", name), "known projects: "+strings.Join(sortedMap(c.Projects), ", "))
 		case p.Lanes == "shared":
 			fail(Path{"lanes", "eager"}.index(i), fmt.Sprintf("project %s is shared, so lanes have no worktree of it", name), "remove it from eager")
+		}
+	}
+}
+
+// checkDataProjects checks the projects that activate each data block: a list that is there names
+// at least one, each once, and only projects the workspace has.
+func (c *Config) checkDataProjects(fail func(Path, string, string)) {
+	for _, name := range sortedMap(c.Lanes.Data) {
+		d := c.Lanes.Data[name]
+		if d == nil || d.Projects == nil {
+			continue
+		}
+		p := Path{"lanes", "data", name, "projects"}
+		if len(d.Projects) == 0 {
+			fail(p, "names no project, so nothing would ever activate this data", "name the projects that use it, or remove projects so that every lane gets it")
+			continue
+		}
+		seen := map[string]bool{}
+		for i, project := range d.Projects {
+			switch _, ok := c.Projects[project]; {
+			case !ok:
+				fail(p.index(i), fmt.Sprintf("there is no project named %q", project), "known projects: "+strings.Join(sortedMap(c.Projects), ", "))
+			case seen[project]:
+				fail(p.index(i), fmt.Sprintf("names %s again", project), "remove the repeat")
+			}
+			seen[project] = true
 		}
 	}
 }

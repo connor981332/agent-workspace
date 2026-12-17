@@ -94,6 +94,8 @@ func TestMistakesAreErrors(t *testing.T) {
 		{"bad project name", minimal + "[projects.Web]\n", `"Web" is not a valid name`, 7},
 		{"bad audited_with", strings.Replace(minimal, "schema = 1", "schema = 1\naudited_with = \"v0.2\"", 1), "workspace.audited_with: is not a version", 5},
 		{"bad declined id", minimal + "[audit.declined]\n\"Bad Id\" = \"x\"\n", `use the suggestion's id`, 8},
+		// Not released yet (#192): the key stays unknown until project-scoped data is.
+		{"data projects unreleased", minimal + "[lanes.data.db]\nprovider = \"postgres\"\nprojects = [\"web\"]\n", "lanes.data.db.projects: unknown key", 9},
 		{"step", minimal + "[commands.e2e]\nproject = \"web\"\nrun = \"x\"\nafter = [\"web.deploy\"]\n", "is not a lifecycle step", 10},
 	}
 	for _, tc := range cases {
@@ -366,5 +368,41 @@ func TestAuditKeys(t *testing.T) {
 		if KnownKey(k) {
 			t.Errorf("KnownKey(%q) = true", k)
 		}
+	}
+}
+
+// The projects that activate a data block are internal until the key is released (#192), so a
+// file cannot set them: these are the rules decoding will be held to.
+func TestDataProjects(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		projects []string
+		want     []string // key: message
+	}{
+		{"absent", nil, nil},
+		{"valid", []string{"web", "api"}, nil},
+		{"empty", []string{}, []string{"lanes.data.db.projects: names no project"}},
+		{"unknown", []string{"web", "mobile"}, []string{`lanes.data.db.projects[1]: there is no project named "mobile"`}},
+		{"duplicate", []string{"web", "api", "web"}, []string{"lanes.data.db.projects[2]: names web again"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Config{Projects: map[string]*Project{"web": {}, "api": {}}}
+			c.Lanes.Data = map[string]*Data{"db": {Provider: "postgres", Projects: tc.projects}, "cache": {Provider: "redis"}}
+			var got []string
+			c.checkDataProjects(func(p Path, msg, fix string) {
+				if fix == "" {
+					t.Errorf("%s: no fix", p)
+				}
+				got = append(got, p.String()+": "+msg)
+			})
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			for i := range got {
+				if !strings.HasPrefix(got[i], tc.want[i]) {
+					t.Errorf("got %q, want %q", got[i], tc.want[i])
+				}
+			}
+		})
 	}
 }
