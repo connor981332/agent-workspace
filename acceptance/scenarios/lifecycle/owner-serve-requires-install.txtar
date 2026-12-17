@@ -1,0 +1,114 @@
+# Owner serve checks every server project's install before requesting a seat.
+# req: R5 R12 R36 R39
+# milestone: M7
+
+owner-may-change
+workspace shop --init --repos web,api,plain
+exec aw serve plain
+exec aw stop plain
+
+# A first serve must neither install nor start a server.
+! exec aw serve stack
+stderr 'web.*install stamp is missing'
+stderr 'bin/aw setup'
+! exists $WORK/web-installs
+! exists $WORK/api-installs
+! exists $WORK/starts
+exec aw queue --json
+json stdout .resources[1].holders '[]'
+json stdout .resources[1].waiting '[]'
+
+# Repair commands still work. Setup records the install stamps.
+exec aw run web sh -c 'echo repaired > "$WORK/repair"'
+exists $WORK/repair
+exec aw setup
+grep -count=1 '^installed$' $WORK/web-installs
+grep -count=1 '^installed$' $WORK/api-installs
+exec aw serve stack
+exec aw stop stack
+grep '^web$' $WORK/starts
+grep '^api$' $WORK/starts
+rm $WORK/starts
+
+# An unreadable stamp is refused even when the install itself succeeded.
+exec mv .git/aw/owner/api.install-stamp $WORK/api.install-stamp
+mkdir .git/aw/owner/api.install-stamp
+! exec aw serve stack
+stderr 'api.*cannot read install stamp'
+stderr 'bin/aw setup'
+! exists $WORK/starts
+exec aw queue --json
+json stdout .resources[1].holders '[]'
+json stdout .resources[1].waiting '[]'
+rm .git/aw/owner/api.install-stamp
+exec mv $WORK/api.install-stamp .git/aw/owner/api.install-stamp
+
+# Pulling a lockfile update into the second project invalidates only its stamp.
+exec git clone $WORK/remotes/api.git $WORK/update
+cd $WORK/update
+exec sh -c 'echo v2 >> README.md'
+exec git add README.md
+exec git commit -m 'Update install input'
+exec git push origin main
+cd $OWNER
+exec aw pull
+grep v2 api/README.md
+! exec aw serve stack --wait
+stderr 'api.*install stamp has changed'
+stderr 'bin/aw setup'
+! exists $WORK/starts
+grep -count=1 '^installed$' $WORK/web-installs
+grep -count=1 '^installed$' $WORK/api-installs
+exec aw queue --json
+json stdout .resources[1].holders '[]'
+json stdout .resources[1].waiting '[]'
+
+exec aw setup
+grep -count=1 '^installed$' $WORK/web-installs
+grep -count=2 '^installed$' $WORK/api-installs
+exec aw serve stack
+exec aw stop stack
+
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[projects.web]
+directory = "web"
+install = "echo installed >> $WORK/web-installs"
+
+[projects.web.servers.app]
+command = "echo web >> $WORK/starts; exec sleep 60 # {port}"
+port = 37951
+
+[projects.web.servers.extra]
+command = "exec sleep 60 # {port}"
+port = 37952
+
+[projects.api]
+directory = "api"
+install = "echo installed >> $WORK/api-installs"
+install_stamp = ["README.md"]
+
+[projects.api.servers.backend]
+command = "echo api >> $WORK/starts; exec sleep 60 # {port}"
+port = 37953
+
+[projects.plain]
+directory = "plain"
+
+[projects.plain.servers.app]
+command = "exec sleep 60 # {port}"
+port = 37954
+
+[resources.plain]
+kind = "process"
+capacity = 1
+servers = ["plain.app"]
+
+[resources.stack]
+kind = "process"
+capacity = 1
+servers = ["web.app", "web.extra", "api.backend"]
