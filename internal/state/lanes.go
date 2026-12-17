@@ -546,16 +546,48 @@ func InterruptIfActive(tx *sql.Tx, id int) error {
 	return err
 }
 
-// DetachSession takes a harness's session off its lane, generation included.
-func DetachSession(tx *sql.Tx, harness, harnessSession string) error {
-	_, err := tx.Exec(`UPDATE sessions SET lane = NULL, lane_generation = NULL WHERE harness = ? AND harness_session = ?`, harness, harnessSession)
+// SessionDecision identifies an explicit scope decision. Its zero value means no record existed.
+type SessionDecision struct {
+	ID      int
+	Version int64
+}
+
+// DecisionByHarnessID reads the current decision through either the canonical ID or its launch alias.
+func DecisionByHarnessID(q Querier, harness, id string) (SessionDecision, error) {
+	var d SessionDecision
+	err := q.QueryRow(`SELECT id, decision FROM sessions WHERE harness = ?1
+		AND (harness_session = ?2 OR (?2 != '' AND issued_session = ?2))`, harness, id).Scan(&d.ID, &d.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, nil
+	}
+	return d, err
+}
+
+// UndoSessionClaim restores scope only if this claim still owns the attachment.
+func UndoSessionClaim(tx *sql.Tx, claim SessionDecision, lane Lane, previous Session) error {
+	var oldLane, oldGeneration any
+	if previous.LaneGeneration > 0 {
+		// A missing lane can still carry scope: the hook treats the old
+		// generation as evidence that the lane moved on.
+		oldGeneration = previous.LaneGeneration
+	}
+	if previous.Lane > 0 {
+		if l, err := LaneByNumber(tx, previous.Lane); err == nil && l.Generation == previous.LaneGeneration {
+			oldLane = previous.Lane
+		} else if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	_, err := tx.Exec(`UPDATE sessions SET lane = ?, lane_generation = ?, pair = ?, released = ?,
+		decision = decision + 1 WHERE id = ? AND decision = ? AND lane = ? AND lane_generation = ?`,
+		oldLane, oldGeneration, previous.Pair, previous.Released, claim.ID, claim.Version, lane.Number, lane.Generation)
 	return err
 }
 
 // DetachLaneSessions takes every session off a lane that is being recycled or destroyed. Their
 // generation stays, so that each can tell its lane moved on.
 func DetachLaneSessions(tx *sql.Tx, lane int) error {
-	_, err := tx.Exec(`UPDATE sessions SET lane = NULL WHERE lane = ?`, lane)
+	_, err := tx.Exec(`UPDATE sessions SET lane = NULL, decision = decision + 1 WHERE lane = ?`, lane)
 	return err
 }
 
@@ -626,12 +658,12 @@ func SaveSession(tx *sql.Tx, s Session) (int, error) {
 		}
 	}
 	var id int
-	err := tx.QueryRow(`INSERT INTO sessions (harness, harness_session, lane, lane_generation, purpose, state, started, last_activity, pid, pid_start, pair, home, released)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''), ?, ?, ?)
+	err := tx.QueryRow(`INSERT INTO sessions (harness, harness_session, lane, lane_generation, purpose, state, started, last_activity, pid, pid_start, pair, home, released, decision)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''), ?, ?, ?, 1)
 		ON CONFLICT (harness, harness_session) DO UPDATE SET lane = excluded.lane, lane_generation = excluded.lane_generation,
 			purpose = excluded.purpose, state = excluded.state, last_activity = excluded.last_activity,
 			pid = coalesce(excluded.pid, sessions.pid), pid_start = coalesce(excluded.pid_start, sessions.pid_start),
-			pair = excluded.pair, released = excluded.released
+			pair = excluded.pair, released = excluded.released, decision = sessions.decision + 1
 		RETURNING id`,
 		s.Harness, s.HarnessSession, lane, gen, s.Purpose, s.State, s.Started, s.LastActivity, pid, s.PIDStart, s.Pair, s.Home, s.Released).Scan(&id)
 	return id, err
@@ -640,13 +672,13 @@ func SaveSession(tx *sql.Tx, s Session) (int, error) {
 // ReleaseSession records that a session no longer holds its lane. Its scope stays the lane only
 // if the lane is its home.
 func ReleaseSession(tx *sql.Tx, id int) error {
-	_, err := tx.Exec(`UPDATE sessions SET released = ? WHERE id = ? AND released = ''`, now(), id)
+	_, err := tx.Exec(`UPDATE sessions SET released = ?, decision = decision + 1 WHERE id = ? AND released = ''`, now(), id)
 	return err
 }
 
 // HoldSession records that a session holds its lane again (aw attach from its own lane).
 func HoldSession(tx *sql.Tx, id int) error {
-	_, err := tx.Exec(`UPDATE sessions SET released = '', state = ?, last_activity = ? WHERE id = ?`, SessionActive, now(), id)
+	_, err := tx.Exec(`UPDATE sessions SET decision = decision + (released != ''), released = '', state = ?, last_activity = ? WHERE id = ?`, SessionActive, now(), id)
 	return err
 }
 

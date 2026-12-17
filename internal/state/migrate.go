@@ -244,6 +244,8 @@ var migrations = []string{
 		gone      INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (lane, project, branch)
 	) STRICT, WITHOUT ROWID`,
+	// 18: order explicit session decisions independently of hook activity and process changes.
+	`ALTER TABLE sessions ADD COLUMN decision INTEGER NOT NULL DEFAULT 0`,
 }
 
 // BackupPath is where the database is copied before migrating from schema version v.

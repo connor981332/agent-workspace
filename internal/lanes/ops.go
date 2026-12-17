@@ -47,7 +47,7 @@ func (m *Manager) setState(ctx context.Context, l state.Lane, s string) (state.L
 		if err != nil {
 			return err
 		}
-		if cur.Generation != l.Generation {
+		if !sameAllocation(cur, l) || cur.State != l.State {
 			return fmt.Errorf("lane %s changed while this ran → run the command again", Dir(l.Number, m.Cfg.Lanes.Max))
 		}
 		cur.State, cur.Updated = s, state.Now()

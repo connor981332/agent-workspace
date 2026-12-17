@@ -1,0 +1,52 @@
+# A newer human grant wins over a pending attach. A later intentional attach still works.
+# req: R23 R60 R61
+# source: GitHub issue #188
+# milestone: M3
+
+workspace solo --single --init
+exec sh $WORK/race.sh
+stderr 'human granted pairing while it was pending'
+! exists .worktrees/01
+exec aw --json
+json stdout .pair_sessions[0].harness_session pairing-race
+json stdout .pair_sessions[0].pair true
+env CODEX_THREAD_ID=pairing-race
+exec aw attach 'intentional attach' --json
+json stdout .lane 01
+
+-- race.sh --
+set -eu
+REAL_GIT=$(command -v git)
+export REAL_GIT
+mkdir "$WORK/barrier-bin"
+cp "$WORK/barrier-git" "$WORK/barrier-bin/git"
+chmod +x "$WORK/barrier-bin/git"
+mkfifo "$WORK/planning" "$WORK/resume"
+(
+    result=0
+    PATH="$WORK/barrier-bin:$PATH" CODEX_THREAD_ID=pairing-race aw attach 'stale attach' || result=$?
+    if mkdir "$WORK/paused-once" 2>/dev/null; then
+        printf 'exited\n' > "$WORK/planning"
+    fi
+    exit "$result"
+) &
+pending=$!
+read -r point < "$WORK/planning"
+test "$point" = planning
+grant=0
+aw pair --session codex:pairing-race || grant=$?
+printf 'resume\n' > "$WORK/resume"
+if wait "$pending"; then
+    echo 'stale attach succeeded' >&2
+    exit 1
+fi
+test "$grant" -eq 0
+
+-- barrier-git --
+#!/bin/sh
+set -eu
+if [ "$*" = "symbolic-ref --quiet --short HEAD" ] && mkdir "$WORK/paused-once" 2>/dev/null; then
+    printf 'planning\n' > "$WORK/planning"
+    read -r resume < "$WORK/resume"
+fi
+exec "$REAL_GIT" "$@"

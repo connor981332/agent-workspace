@@ -19,6 +19,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/platform"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sandbox"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
@@ -46,6 +47,7 @@ type Manager struct {
 	forgeCache    map[string]forgeAnswer
 	now           time.Time
 
+	beforeReserve func()                                                        // synchronizes claims at the reservation boundary in tests
 	archiveRename func(string, string) error                                    // fault-injectable transfer; nil uses os.Rename
 	archiveCopy   func(context.Context, string, string, []state.FileNode) error // nil uses durable copy
 	refMu         sync.Mutex
@@ -116,8 +118,10 @@ type repoPlan struct {
 	baseSHA string
 	track   string // remote branch to track, for --branch
 	// existing: --branch named a branch this repository already has locally.
-	existing bool
-	secrets  []string
+	existing      bool
+	warmBase      string // detached tip before switching a pooled worktree
+	createdBranch bool   // rollback may remove this branch while its tip is unchanged
+	secrets       []string
 	// localFiles are the project's declared gitignored files that are not secrets.
 	localFiles []string
 	// lacksBranch: --branch named a branch this repository does not have.
@@ -143,7 +147,11 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 	if timing.Debug() && m.Diagnostics != nil {
 		defer t.Report(m.Diagnostics, "claim")
 	}
-	ctx, err := m.authorizeRefs(ctx)
+	initial, err := m.sessionDecision(m.Store.DB(), req.Who)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = m.authorizeRefs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +164,7 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 		return nil, fmt.Errorf("no lane was created: %w", err)
 	}
 	if req.Who.Known() {
-		c, err := m.existing(ctx, req.Who, purpose)
+		c, err := m.existing(ctx, req.Who, purpose, initial)
 		if err == nil && c != nil && len(req.Projects) > 0 {
 			// Attaching again with --projects checks them out in the lane it already has.
 			if _, err := m.Use(ctx, c.Lane.Number, req.Projects); err != nil {
@@ -189,18 +197,41 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 		return nil, err
 	}
 	t.Mark("plan")
+	if m.beforeReserve != nil {
+		m.beforeReserve()
+	}
 
 	var lane state.Lane
 	var fromPool, reused bool
+	var previous state.Session
+	var decision state.SessionDecision
 	err = m.Store.Write(ctx, func(tx *sql.Tx) error {
-		if req.Who.Known() {
-			s, err := state.SessionByHarnessID(tx, req.Who.Harness, req.Who.Session)
-			if err == nil && s.Lane > 0 && s.State != state.SessionEnded {
-				if l, err := state.LaneByNumber(tx, s.Lane); err == nil && keepsLane(s, l, purpose) {
+		decision, err = m.sessionDecision(tx, req.Who)
+		if err != nil {
+			return err
+		}
+		if decision.ID != 0 {
+			previous, err = state.SessionByHarnessID(tx, req.Who.Harness, req.Who.Session)
+			if err != nil {
+				return err
+			}
+			if previous.Lane > 0 && previous.State != state.SessionEnded {
+				l, err := state.LaneByNumber(tx, previous.Lane)
+				if err != nil && !errors.Is(err, state.ErrNotFound) {
+					return err
+				}
+				// Another attach can win reservation while we plan. Join only its immediate
+				// decision, with no intervening grant or release.
+				next := previous.Released == "" && decision.Version == initial.Version+1 && (initial.ID == 0 || initial.ID == decision.ID)
+				if keepsLane(previous, l, purpose) && (decision == initial || next) {
 					lane, reused = l, true
-					return state.HoldSession(tx, s.ID)
+					return nil
 				}
 			}
+		}
+		registered := initial.ID == 0 && decision.Version == 0 && !previous.Pair && previous.Lane == 0 && previous.LaneGeneration == 0
+		if decision != initial && !registered {
+			return supersededAttach(previous)
 		}
 		lanes, err := state.Lanes(tx)
 		if err != nil {
@@ -238,13 +269,21 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 				return err
 			}
 		}
-		return m.attach(tx, req.Who, lane, purpose, req.StartsInLane)
+		if err := m.attach(tx, req.Who, previous, lane, purpose, req.StartsInLane); err != nil {
+			return err
+		}
+		decision, err = m.sessionDecision(tx, req.Who)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	if reused {
-		return m.waitBuilt(ctx, lane.Number, true)
+		c, err := m.waitBuilt(ctx, req.Who, decision, previous, lane)
+		if err == nil && len(req.Projects) > 0 {
+			_, err = m.Use(ctx, c.Lane.Number, req.Projects)
+		}
+		return c, err
 	}
 
 	t.Mark("reserve")
@@ -252,6 +291,16 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 	go func() { found <- lifecycle.CheckoutHooks(ctx, m.WS.Owner, m.Cfg) }() // alongside the build, which is the wait
 	var repos []state.LaneRepo
 	var buildErr error
+	if !fromPool {
+		if _, err := os.Lstat(m.Root(lane.Number)); !os.IsNotExist(err) {
+			// Record no filesystem ownership when the lane path was already occupied.
+			buildErr = problem.Errorf("lane path %s is unavailable", m.Root(lane.Number)).WithFix("check aw doctor before retrying")
+			if err := m.rollback(ctx, lane, nil, nil, false, false, decision, previous); err != nil {
+				return nil, errors.Join(buildErr, err)
+			}
+			return nil, buildErr
+		}
+	}
 	if fromPool {
 		var present []repoPlan
 		if present, buildErr = m.presentPlans(ctx, lane, plans, req.Branch); buildErr == nil {
@@ -263,14 +312,30 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 	}
 	hooks := <-found
 	t.Mark("build")
+	if buildErr == nil {
+		buildErr = ctx.Err()
+	}
 	if buildErr != nil {
-		if rbErr := m.rollback(ctx, lane, repos, fromPool, req.Who); rbErr != nil {
-			return nil, fmt.Errorf("%w; undoing it also failed (%v), so lane %s is left incomplete and protected → fix the cause, then run aw discard %s",
-				buildErr, rbErr, Dir(lane.Number, m.Cfg.Lanes.Max), lane.Name)
+		if rbErr := m.rollback(ctx, lane, repos, plans, fromPool, !fromPool, decision, previous); rbErr != nil {
+			return nil, problem.Errorf("%w; cleanup of lane %s also failed (%v)", buildErr, lane.Name, rbErr).
+				WithFix("check aw lanes and aw doctor before retrying")
 		}
 		return nil, buildErr
 	}
+	var superseded error
 	err = m.Store.Write(ctx, func(tx *sql.Tx) error {
+		if err := checkReservation(tx, lane); err != nil {
+			return err
+		}
+		if err := m.checkDecision(tx, req.Who, decision); err != nil {
+			var changed errAttachSuperseded
+			if !errors.As(err, &changed) {
+				return err
+			}
+			// A pairing grant releases the lane and promises its work stays there.
+			// Record the completed build, but don't return it as this session's lane.
+			superseded = fmt.Errorf("%w; the worktrees remain in lane %s", err, lane.Name)
+		}
 		if err := state.SetLaneRepos(tx, lane.Number, repos); err != nil {
 			return err
 		}
@@ -286,14 +351,20 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 			if err := state.PlanSetup(tx, lane.Number, lane.Generation, fromPool, lifecycle.Names(steps)); err != nil {
 				return err
 			}
-			if len(lifecycle.AtClaim(m.Cfg, steps)) > 0 {
+			if superseded == nil && len(lifecycle.AtClaim(m.Cfg, steps)) > 0 {
 				lane.State = state.LaneSettingUp
 			}
 		}
 		return state.UpdateLane(tx, lane)
 	})
 	if err != nil {
+		if rbErr := m.rollback(ctx, lane, repos, plans, fromPool, !fromPool, decision, previous); rbErr != nil {
+			return nil, errors.Join(err, rbErr)
+		}
 		return nil, err
+	}
+	if superseded != nil {
+		return nil, superseded
 	}
 	t.Mark("record")
 	c := &Claimed{Lane: lane, Dir: Dir(lane.Number, m.Cfg.Lanes.Max), Root: m.Root(lane.Number), Repos: repos, FromPool: fromPool,
@@ -327,15 +398,54 @@ func (e ErrPairAttach) Error() string {
 	return fmt.Sprintf("this is a pair session, which works in the owner checkout with the human and does not attach, so no lane was claimed → to give this work a branch of its own, run aw move-to-lane %q; the session stays paired", e.Purpose)
 }
 
-// existing returns the lane the session already has, waiting while another call builds it, and
-// makes the session hold it again.
-func (m *Manager) existing(ctx context.Context, who sessions.Identity, purpose string) (*Claimed, error) {
+type errAttachSuperseded struct{ paired bool }
+
+func (e errAttachSuperseded) Error() string {
+	if e.paired {
+		return "attach stopped because the human granted pairing while it was pending; the session is paired in the owner checkout"
+	}
+	return problem.New("attach stopped because the session's scope changed while it was pending", "check aw whoami before retrying").Error()
+}
+
+func supersededAttach(s state.Session) error {
+	return errAttachSuperseded{paired: s.Pair}
+}
+
+func (m *Manager) sessionDecision(q state.Querier, who sessions.Identity) (state.SessionDecision, error) {
+	if !who.Known() {
+		return state.SessionDecision{}, nil
+	}
+	return state.DecisionByHarnessID(q, who.Harness, who.Session)
+}
+
+func (m *Manager) checkDecision(q state.Querier, who sessions.Identity, expected state.SessionDecision) error {
+	got, err := m.sessionDecision(q, who)
+	if err != nil || got == expected {
+		return err
+	}
+	s, err := state.SessionByHarnessID(q, who.Harness, who.Session)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return err
+	}
+	return supersededAttach(s)
+}
+
+// existing returns the lane the session already has and makes the session hold it again.
+func (m *Manager) existing(ctx context.Context, who sessions.Identity, purpose string, decision state.SessionDecision) (*Claimed, error) {
 	s, err := state.SessionByHarnessID(m.Store.DB(), who.Harness, who.Session)
 	if errors.Is(err, state.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	// Let the reservation path handle any decision that raced the initial read.
+	current, err := m.sessionDecision(m.Store.DB(), who)
+	if err != nil {
+		return nil, err
+	}
+	if current != decision || s.ID != decision.ID {
+		return nil, nil
 	}
 	// Where pairing is the default, a session comes back to it after its lane, so it may take one.
 	if s.Pair && sessions.Running(s) && !m.Cfg.User.PairByDefault() {
@@ -345,51 +455,38 @@ func (m *Manager) existing(ctx context.Context, who sessions.Identity, purpose s
 		return nil, nil
 	}
 	l, err := state.LaneByNumber(m.Store.DB(), s.Lane)
-	if err != nil || !keepsLane(s, l, purpose) {
-		return nil, nil // the lane has moved on, or the session left it for other work: a new claim
+	if errors.Is(err, state.ErrNotFound) {
+		return nil, nil
 	}
-	c, err := m.waitBuilt(ctx, l.Number, true)
 	if err != nil {
 		return nil, err
 	}
-	c.Returned = s.State == state.SessionInterrupted || s.Released != ""
-	start := ""
-	if who.PID > 0 {
-		if start, err = platform.ProcessIdentity(who.PID); err != nil {
-			start = ""
-		}
+	if !keepsLane(s, l, purpose) {
+		return nil, nil
 	}
-	c.Joined = start != "" && !s.Has(who.PID, start)
-	if c.Joined || c.Returned {
-		err = m.Store.Write(ctx, func(tx *sql.Tx) error {
-			if start != "" {
-				if err := state.JoinSession(tx, s.ID, who.PID, start); err != nil {
-					return err
-				}
-			}
-			return state.HoldSession(tx, s.ID)
-		})
-	}
-	return c, err
+	return m.waitBuilt(ctx, who, decision, s, l)
 }
 
-// waitBuilt waits until another call has finished building lane n, then describes it.
-func (m *Manager) waitBuilt(ctx context.Context, n int, reused bool) (*Claimed, error) {
+// waitBuilt waits for a duplicate claim or reuses a built lane. It validates the
+// decision and the lane incarnation before joining the process or renewing the hold.
+func (m *Manager) waitBuilt(ctx context.Context, who sessions.Identity, decision state.SessionDecision, s state.Session, lane state.Lane) (*Claimed, error) {
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
-		l, err := state.LaneByNumber(m.Store.DB(), n)
-		if err != nil {
-			return nil, fmt.Errorf("lane %s disappeared while it was being created → retry aw attach", Dir(n, m.Cfg.Lanes.Max))
+		l, err := state.LaneByNumber(m.Store.DB(), lane.Number)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			return nil, err
+		}
+		if err := m.checkDecision(m.Store.DB(), who, decision); err != nil {
+			return nil, err
+		}
+		if !sameAllocation(l, lane) || l.State == state.LanePool {
+			return nil, problem.Errorf("lane %s changed while attaching", Dir(lane.Number, m.Cfg.Lanes.Max)).WithFix("retry aw attach")
 		}
 		if l.State != state.LaneClaiming {
-			repos, err := state.LaneRepos(m.Store.DB(), n)
-			if err != nil {
-				return nil, err
-			}
-			return &Claimed{Lane: l, Dir: Dir(n, m.Cfg.Lanes.Max), Root: m.Root(n), Repos: repos, Reused: reused}, nil
+			break
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("lane %s is still being created by another call after 2 minutes → check aw doctor, then retry", Dir(n, m.Cfg.Lanes.Max))
+			return nil, problem.Errorf("lane %s is still being created by another call after 2 minutes", Dir(lane.Number, m.Cfg.Lanes.Max)).WithFix("check aw doctor, then retry")
 		}
 		select {
 		case <-ctx.Done():
@@ -397,16 +494,67 @@ func (m *Manager) waitBuilt(ctx context.Context, n int, reused bool) (*Claimed, 
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
+	start := ""
+	if who.PID > 0 {
+		start, _ = platform.ProcessIdentity(who.PID)
+	}
+	var c *Claimed
+	err := m.Store.Write(ctx, func(tx *sql.Tx) error {
+		if err := m.checkDecision(tx, who, decision); err != nil {
+			return err
+		}
+		l, err := state.LaneByNumber(tx, lane.Number)
+		if err != nil {
+			return err
+		}
+		if !sameAllocation(l, lane) || l.State == state.LanePool {
+			return problem.Errorf("lane %s changed while attaching", Dir(lane.Number, m.Cfg.Lanes.Max)).WithFix("retry aw attach")
+		}
+		repos, err := state.LaneRepos(tx, l.Number)
+		if err != nil {
+			return err
+		}
+		c = &Claimed{Lane: l, Dir: Dir(l.Number, m.Cfg.Lanes.Max), Root: m.Root(l.Number), Repos: repos, Reused: true,
+			Returned: s.State == state.SessionInterrupted || s.Released != "", Joined: start != "" && !s.Has(who.PID, start)}
+		if c.Joined {
+			if err := state.JoinSession(tx, s.ID, who.PID, start); err != nil {
+				return err
+			}
+		}
+		if c.Joined || c.Returned {
+			return state.HoldSession(tx, s.ID)
+		}
+		return nil
+	})
+	return c, err
+}
+
+func sameAllocation(a, b state.Lane) bool {
+	return a.Number == b.Number && a.Generation == b.Generation && a.Created == b.Created
+}
+
+func checkReservation(q state.Querier, lane state.Lane) error {
+	l, err := state.LaneByNumber(q, lane.Number)
+	if err != nil {
+		return err
+	}
+	if !sameAllocation(l, lane) || l.State != state.LaneClaiming {
+		return problem.Errorf("lane %s's reservation changed", lane.Name).WithFix("check aw lanes")
+	}
+	return nil
 }
 
 // attach records the session as attached to the lane.
-func (m *Manager) attach(tx *sql.Tx, who sessions.Identity, lane state.Lane, purpose string, home bool) error {
+func (m *Manager) attach(tx *sql.Tx, who sessions.Identity, previous state.Session, lane state.Lane, purpose string, home bool) error {
 	if !who.Known() {
 		return nil
 	}
 	now := state.Now()
 	s := state.Session{Harness: who.Harness, HarnessSession: who.Session, Lane: lane.Number,
 		LaneGeneration: lane.Generation, Purpose: purpose, State: state.SessionActive, Started: now, LastActivity: now, PID: who.PID}
+	if previous.ID != 0 {
+		s.HarnessSession = previous.HarnessSession
+	}
 	if home {
 		s.Home = state.HomeLane
 	}
@@ -692,12 +840,26 @@ func (m *Manager) buildRepos(ctx context.Context, lane state.Lane, plans []repoP
 			} else if p.track != "" {
 				args = []string{"switch", "--quiet", "--track", "-c", p.branch, p.track}
 			}
+			base, err := run.In(p.path, noHooks...).Line(ctx, "rev-parse", "--verify", "HEAD")
+			if err != nil {
+				stopBeat()
+				return made, err
+			}
+			p.warmBase = base
+			made = append(made, state.LaneRepo{Lane: lane.Number, Project: p.project, Path: p.path, Branch: p.branch, BaseRef: p.baseRef, BaseSHA: p.baseSHA})
 			if _, err := run.In(p.path, noHooks...).Run(ctx, args...); err != nil {
 				stopBeat()
 				return made, m.gitFailure(lane, *p, err)
 			}
-			made = append(made, state.LaneRepo{Lane: lane.Number, Project: p.project, Path: p.path, Branch: p.branch, BaseRef: p.baseRef, BaseSHA: p.baseSHA})
+			p.createdBranch = !p.existing
 		} else {
+			if _, err := os.Lstat(p.path); err == nil {
+				stopBeat()
+				return made, problem.Errorf("worktree path %s already exists", p.path).WithFix("check aw doctor before retrying")
+			} else if !os.IsNotExist(err) {
+				stopBeat()
+				return made, err
+			}
 			if err := os.MkdirAll(filepath.Dir(p.path), 0o755); err != nil {
 				stopBeat()
 				return made, err
@@ -705,24 +867,24 @@ func (m *Manager) buildRepos(ctx context.Context, lane state.Lane, plans []repoP
 			// Recorded first: a Git that fails partway can leave the branch and the worktree behind.
 			made = append(made, state.LaneRepo{Lane: lane.Number, Project: p.project, Path: p.path, Branch: p.branch, BaseRef: p.baseRef, BaseSHA: p.baseSHA})
 			args := []string{"worktree", "add", "--quiet"}
+			created := ""
 			switch {
 			case p.existing:
 				args = append(args, p.path, p.branch)
 			case p.track != "":
 				args = append(args, "--track", "-b", p.branch, p.path, p.track)
+				created = p.branch
 			case strings.HasPrefix(p.branch, m.Cfg.Lanes.BranchPrefix) || !ok(g.OK(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.branch)):
 				args = append(args, "--no-track", "-b", p.branch, p.path, p.baseSHA)
+				created = p.branch
 			default:
 				args = append(args, p.path, p.branch) // an existing local branch
-			}
-			created := ""
-			if slices.Contains(args, "-b") {
-				created = p.branch
 			}
 			if _, err := worktreeGit(ctx, g, created, args...); err != nil {
 				stopBeat()
 				return made, m.gitFailure(lane, *p, err)
 			}
+			p.createdBranch = created != ""
 		}
 		stopBeat()
 		if err := linkSecrets(ctx, *p); err != nil {
@@ -839,64 +1001,86 @@ func linkSecrets(ctx context.Context, p repoPlan) error {
 	return workspace.Exclude(p.owner, excludes...)
 }
 
-// rollback undoes a failed build. Everything it removes was made moments ago by this claim, so a new
-// worktree is forced out whatever a failed step left in it, and a new branch still points at its
-// start. What never got as far as existing is skipped.
-func (m *Manager) rollback(ctx context.Context, lane state.Lane, made []state.LaneRepo, fromPool bool, who sessions.Identity) error {
-	var errs []string
-	if !fromPool {
-		for i := len(made) - 1; i >= 0; i-- {
-			r := made[i]
-			owner := filepath.Join(m.WS.Owner, m.relOf(r))
-			g := run.In(owner, noHooks...)
-			if _, err := os.Lstat(filepath.Join(r.Path, ".git")); err == nil {
-				if _, err := worktreeGit(ctx, g, "", "worktree", "remove", "--force", r.Path); err != nil {
-					errs = append(errs, err.Error())
-					continue
-				}
-			} else if _, err := worktreeGit(ctx, g, "", "worktree", "prune"); err != nil {
-				errs = append(errs, err.Error())
+// rollback undoes a failed build while its reservation still owns the lane. It
+// keeps pre-existing branches and protects any work it cannot attribute to the claim.
+func (m *Manager) rollback(ctx context.Context, lane state.Lane, made []state.LaneRepo, plans []repoPlan, fromPool, removeRoot bool, claim state.SessionDecision, previous state.Session) error {
+	// Cancellation stops the build, but cleanup must still be able to use Git and SQLite.
+	ctx = context.WithoutCancel(ctx)
+	if err := checkReservation(m.Store.DB(), lane); err != nil {
+		return err
+	}
+	var errs []error
+	for i := len(made) - 1; i >= 0; i-- {
+		r, p := made[i], plans[i]
+		g := run.In(p.owner, noHooks...)
+		if p.warmBase != "" {
+			head, err := run.In(r.Path, noHooks...).Line(ctx, "rev-parse", "--verify", "HEAD")
+			if err != nil || (head != p.warmBase && head != r.BaseSHA) {
+				errs = append(errs, fmt.Errorf("cannot verify the worktree tip in %s", r.Path))
 				continue
 			}
-			if strings.HasPrefix(r.Branch, m.Cfg.Lanes.BranchPrefix) && ok(g.OK(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+r.Branch)) {
-				if _, err := g.Run(ctx, "branch", "-D", r.Branch); err != nil {
-					errs = append(errs, err.Error())
-				}
-			}
-		}
-		if len(errs) == 0 {
-			os.RemoveAll(m.Root(lane.Number)) // the links, the owner pointer and any copied files
-		}
-	}
-	if fromPool {
-		// A warm lane keeps its worktrees: put each back at its base, without the new branch.
-		for _, r := range made {
-			if _, err := run.In(r.Path, noHooks...).Run(ctx, "switch", "--quiet", "--detach", r.BaseSHA); err != nil {
-				errs = append(errs, err.Error())
+			if _, err := run.In(r.Path, noHooks...).Run(ctx, "switch", "--quiet", "--detach", p.warmBase); err != nil {
+				errs = append(errs, err)
 				continue
 			}
-			if strings.HasPrefix(r.Branch, m.Cfg.Lanes.BranchPrefix) {
-				if _, err := run.In(r.Path).Run(ctx, "branch", "-d", r.Branch); err != nil {
-					errs = append(errs, err.Error())
+		} else if _, err := os.Lstat(filepath.Join(r.Path, ".git")); err == nil {
+			status, err := run.In(r.Path, noHooks...).Run(ctx, "status", "--porcelain=v1", "-uall")
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if workspace.WithoutMaterialized(r.Path, status) != "" {
+				errs = append(errs, fmt.Errorf("%s has changes from outside the claim", r.Path))
+				continue
+			}
+			if head, err := run.In(r.Path, noHooks...).Line(ctx, "rev-parse", "--verify", "HEAD"); err != nil || head != r.BaseSHA {
+				errs = append(errs, fmt.Errorf("cannot verify the worktree tip in %s", r.Path))
+				continue
+			}
+			if _, err := worktreeGit(ctx, g, "", "worktree", "remove", "--force", r.Path); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		if p.createdBranch {
+			ref := "refs/heads/" + r.Branch
+			if tip, err := g.Line(ctx, "rev-parse", "--verify", ref); err == nil {
+				if tip != r.BaseSHA {
+					errs = append(errs, fmt.Errorf("branch %s moved during the claim", r.Branch))
+				} else if _, err := g.Run(ctx, "update-ref", "-d", ref, tip); err != nil {
+					errs = append(errs, err)
 				}
 			}
 		}
 	}
-	if len(errs) > 0 {
-		m.Store.Write(ctx, func(tx *sql.Tx) error {
+	if len(errs) == 0 && removeRoot {
+		work, err := m.rootWork(lane.Number, nil)
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+		case len(work) > 0:
+			errs = append(errs, errors.New(rootWorkText(work)))
+		default:
+			if err := os.RemoveAll(m.Root(lane.Number)); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	err := m.Store.Write(ctx, func(tx *sql.Tx) error {
+		if err := checkReservation(tx, lane); err != nil {
+			return err
+		}
+		if claim.ID != 0 {
+			if err := state.UndoSessionClaim(tx, claim, lane, previous); err != nil {
+				return err
+			}
+		}
+		if len(errs) > 0 {
 			lane.State, lane.Updated = state.LaneIncomplete, state.Now()
 			if err := state.SetLaneRepos(tx, lane.Number, made); err != nil {
 				return err
 			}
 			return state.UpdateLane(tx, lane)
-		})
-		return errors.New(strings.Join(errs, "; "))
-	}
-	return m.Store.Write(ctx, func(tx *sql.Tx) error {
-		if who.Known() {
-			if err := state.DetachSession(tx, who.Harness, who.Session); err != nil {
-				return err
-			}
 		}
 		if fromPool {
 			lane.Name, lane.Purpose, lane.State, lane.Pooled = "", "", state.LanePool, state.Now()
@@ -904,6 +1088,7 @@ func (m *Manager) rollback(ctx context.Context, lane state.Lane, made []state.La
 		}
 		return state.DeleteLane(tx, lane.Number)
 	})
+	return errors.Join(append(errs, err)...)
 }
 
 // worktreeRetries is how many times a worktree command is tried when it meets another's half-made one.

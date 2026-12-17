@@ -247,12 +247,14 @@ func startPairSession(cmd *cobra.Command, w *app.App, harnessName string, useMux
 }
 
 func savePair(ctx context.Context, store *state.Store, s state.Session) error {
+	return store.Write(ctx, func(tx *sql.Tx) error { return recordPair(tx, s) })
+}
+
+func recordPair(tx *sql.Tx, s state.Session) error {
 	now := state.Now()
 	s.Pair, s.State, s.Started, s.LastActivity = true, state.SessionActive, now, now
-	return store.Write(ctx, func(tx *sql.Tx) error {
-		_, err := state.SaveSession(tx, s)
-		return err
-	})
+	_, err := state.SaveSession(tx, s)
+	return err
 }
 
 // grantPair makes a running session a pair session (docs/spec/sessions.md): it always succeeds, since
@@ -267,25 +269,27 @@ func grantPair(ctx context.Context, w *app.App, session string, cmd *cobra.Comma
 	if !ok || id == "" || !slices.Contains(descriptor.Names(), h) {
 		return &usageError{fmt.Errorf("--session takes <harness>:<session id>, with a harness among %v", descriptor.Names())}
 	}
-	rec, err := state.SessionByHarnessID(store.DB(), h, id)
-	switch {
-	case errors.Is(err, state.ErrNotFound):
-		rec.HarnessSession = id
-	case err != nil:
-		return err
-	}
 	var left *state.Lane
-	if rec.Lane > 0 {
-		if l, err := state.LaneByNumber(store.DB(), rec.Lane); err == nil && rec.InLane(l) {
-			left = &l
+	if err := store.Write(ctx, func(tx *sql.Tx) error {
+		rec, err := state.SessionByHarnessID(tx, h, id)
+		switch {
+		case errors.Is(err, state.ErrNotFound):
+			rec.HarnessSession = id
+		case err != nil:
+			return err
 		}
-	}
-	if err := savePair(ctx, store, state.Session{Harness: h, HarnessSession: rec.HarnessSession}); err != nil {
-		return err
-	}
-	// Processes from an earlier life of this record must not count: its next hook call records the
-	// one that is running now.
-	if err := store.Write(ctx, func(tx *sql.Tx) error { return state.ForgetSessionProcesses(tx, h, rec.HarnessSession) }); err != nil {
+		if rec.Lane > 0 {
+			if l, err := state.LaneByNumber(tx, rec.Lane); err == nil && rec.InLane(l) {
+				left = &l
+			}
+		}
+		if err := recordPair(tx, state.Session{Harness: h, HarnessSession: rec.HarnessSession}); err != nil {
+			return err
+		}
+		// Clear old processes in the same decision as the grant. A later attach can
+		// register its own process without a delayed grant cleanup removing it.
+		return state.ForgetSessionProcesses(tx, h, rec.HarnessSession)
+	}); err != nil {
 		return err
 	}
 	stdout.Printf("Session %s is now a pair session in the owner checkout.\n", session)
