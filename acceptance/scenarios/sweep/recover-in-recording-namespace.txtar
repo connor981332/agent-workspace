@@ -1,0 +1,22 @@
+# A session recorded inside a nested PID namespace can be recovered there.
+# req: R23 R80
+# source: spec (no candidate source)
+# milestone: M2
+
+[!nested-pid] skip
+workspace solo --single --init
+exec bwrap --bind / / --dev /dev --unshare-pid --proc /proc sh $WORK/session.sh
+json stdout .lanes[0].action recycle
+json stdout .lanes[0].result done
+
+-- session.sh --
+set -eu
+sleep 60 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || :' EXIT
+AW_SESSION=codex:holder AW_SESSION_PID=$pid aw attach 'check local recovery' >&2
+AW_SESSION=codex:holder aw whoami | grep -q 'attached'
+kill "$pid"
+wait "$pid" || :
+trap - EXIT
+aw sweep --apply --json

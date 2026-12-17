@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func hostProcessView() bool { return true } // macOS has no PID namespaces.
+func sessionProcessView() (string, bool) { return "", true } // macOS has no PID namespaces.
 
 // ProcessIdentity is the process's start time ("<seconds>.<microseconds>"), from sysctl.
 //
