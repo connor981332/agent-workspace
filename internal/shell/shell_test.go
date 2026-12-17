@@ -75,6 +75,41 @@ func TestWords(t *testing.T) {
 	}
 }
 
+// TestSplitDirs covers $(pwd) and $PWD in a directory whose path the shell would split or glob
+// when the expansion is unquoted: the word is unknown, while quoted it is the path itself.
+func TestSplitDirs(t *testing.T) {
+	for _, dir := range []string{"/w/my lane", "/w/lane\tx", "/w/lane*", "/w/lane?", "/w/[lane]"} {
+		start := Dir{Logical: dir, Physical: dir, Known: true}
+		for src, want := range map[string]Word{
+			`$(pwd)/x`:   {dir + "/x", false},
+			`$PWD/x`:     {dir + "/x", false},
+			`a$(pwd)`:    {"a" + dir, false},
+			`"$(pwd)"/x`: {dir + "/x", true},
+			`"$PWD/x"`:   {dir + "/x", true},
+			`a"$(pwd)"b`: {"a" + dir + "b", true},
+		} {
+			p, err := Parse("echo "+src, start, &Env{})
+			if err != nil {
+				t.Errorf("%s in %q: %v", src, dir, err)
+				continue
+			}
+			if c := p.Commands[len(p.Commands)-1]; len(c.Args) != 2 || c.Args[1] != want {
+				t.Errorf("%s in %q: %+v, want %+v", src, dir, c.Args, want)
+			}
+		}
+	}
+	// An unknown directory stays unknown, quoted or not.
+	for _, src := range []string{`$(pwd)`, `"$(pwd)"`} {
+		p, err := Parse("cd \"$X\" && echo "+src, Dir{Logical: "/w", Physical: "/w", Known: true}, &Env{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Commands[len(p.Commands)-1].Args[1]; got.Known {
+			t.Errorf("%s after cd to an unknown directory: %+v, want unknown", src, got)
+		}
+	}
+}
+
 func TestParseErrors(t *testing.T) {
 	for _, src := range []string{"echo 'open", "bash -c \"$X\"", "eval $CMD", "if then fi"} {
 		if _, err := Parse(src, Dir{Logical: "/", Physical: "/", Known: true}, &Env{}); err == nil {

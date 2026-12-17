@@ -916,23 +916,25 @@ func (w *walker) part(p syntax.WordPart, d Dir, first, quoted bool) (string, boo
 				v = Word{Text: d.Logical, Known: d.Known}
 			}
 		}
-		// Unquoted, the shell can split the value, expand globs in it or drop an empty word.
-		if !quoted && (v.Text == "" || strings.ContainsAny(v.Text, " \t\n*?[")) {
-			return v.Text, false
-		}
-		return v.Text, v.Known
+		return v.Text, v.Known && (quoted || !splits(v.Text))
 	case *syntax.CmdSubst:
 		// $(pwd) is the one substitution whose value is known.
 		if len(p.Stmts) == 1 && len(p.Stmts[0].Redirs) == 0 {
 			if call, ok := p.Stmts[0].Cmd.(*syntax.CallExpr); ok && len(call.Assigns) == 0 && len(call.Args) == 1 {
 				if lit := call.Args[0].Lit(); lit == "pwd" {
-					return d.Logical, d.Known
+					return d.Logical, d.Known && (quoted || !splits(d.Logical))
 				}
 			}
 		}
 		return "", false
 	}
 	return "", false
+}
+
+// splits reports whether an unquoted expansion with this value may not be one word as written: the
+// shell can split it on whitespace, expand globs in it or drop it when empty.
+func splits(v string) bool {
+	return v == "" || strings.ContainsAny(v, " \t\n*?[")
 }
 
 // braceExpansion reports whether an unquoted literal has a brace expansion: {a,b} or {1..3}.

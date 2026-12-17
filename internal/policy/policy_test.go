@@ -115,8 +115,15 @@ func TestBoundary(t *testing.T) {
 		{"touch " + other + "/api.env", Deny, "boundary"},
 		{"bin/aw run api npm test -- test/unit/example.ts", Allow, ""},
 		{"cat /tmp/claude-scratch/out.txt ~/.claude/notes.md", Allow, ""},
-		{"echo $(pwd)/x 2>/dev/null", Allow, ""},
+		{"echo \"$(pwd)\"/x 2>/dev/null", Allow, ""},
+		{"echo $(pwd)/x 2>/dev/null", Deny, "boundary"}, // the lane path has spaces
 		{"echo \"$PWD/x\" > out.txt", Allow, ""},
+		// The lane's path has spaces: unquoted, $(pwd) splits into words, one of them outside the
+		// lane, as $PWD does. Quoted, it is the lane's own path.
+		{"rm -rf $(pwd)/x", Deny, "computed"},
+		{"rm -rf $PWD/x", Deny, "computed"},
+		{"rm -rf \"$(pwd)\"/x", Allow, ""},
+		{"cat \"$(pwd)/file\"", Allow, ""},
 		{"echo hi > {owner}/x", Deny, "boundary"},
 		{"cp a.txt --target-directory={owner}", Deny, "boundary"}, // an option's value is a path too
 		{"cp a.txt --target-directory=api", Allow, ""},
