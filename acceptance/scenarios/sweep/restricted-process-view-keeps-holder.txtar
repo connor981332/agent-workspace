@@ -1,0 +1,30 @@
+# A process hidden by the Linux PID namespace still holds its lane. A restricted
+# dashboard or sweep cannot end it. Host recovery still detects a real exit.
+# req: R23 R80 R93
+# source: spec (no candidate source)
+# milestone: M2
+
+[!nested-pid] skip
+workspace solo --single --init
+session holder codex
+exec aw attach 'check visibility'
+exec aw --json
+json stdout .lanes[0].sessions[0].state active
+
+exec bwrap --bind / / --unshare-pid --proc /proc sh -c 'test ! -e "/proc/$AW_SESSION_PID/stat"'
+exec bwrap --bind / / --unshare-pid --proc /proc aw whoami --json
+json stdout .attached.name check-visibility
+exec bwrap --bind / / --unshare-pid --proc /proc aw --json
+json stdout .lanes[0].sessions[0].state active
+exec bwrap --bind / / --unshare-pid --proc /proc env -u AW_SESSION -u AW_SESSION_PID aw sweep --apply --json
+json stdout .lanes[0].kept held
+exists .worktrees/01
+exec aw --json
+json stdout .lanes[0].sessions[0].state active
+
+end-session holder
+exec aw --json
+json stdout .lanes[0].sessions[0].state interrupted
+exec aw sweep --apply --json
+json stdout .lanes[0].action recycle
+json stdout .lanes[0].result done

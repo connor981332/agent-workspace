@@ -12,6 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func hostProcessView() bool { return true } // macOS has no PID namespaces.
+
 // ProcessIdentity is the process's start time ("<seconds>.<microseconds>"), from sysctl.
 //
 // For a PID with no process, sysctl succeeds with an empty result, which x/sys reports as EIO, so

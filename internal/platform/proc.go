@@ -31,6 +31,13 @@ func Alive(pid int, identity string) bool {
 	return got == identity
 }
 
+// SessionAlive treats an inconclusive observation as a hold. A Linux process in
+// a nested PID namespace cannot rule out a session recorded in the host view,
+// even when that PID is visible locally with a different start time.
+func SessionAlive(pid int, identity string) bool {
+	return Alive(pid, identity) || !hostProcessView()
+}
+
 // HarnessAncestor returns the nearest ancestor of pid that goes by name, or 0. A hook or a tool
 // command is a descendant of its harness, so its ancestry names the live harness process.
 //

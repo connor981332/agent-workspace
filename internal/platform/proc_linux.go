@@ -11,6 +11,15 @@ import (
 	"strings"
 )
 
+func hostProcessView() bool {
+	// Linux assigns the initial PID namespace the fixed procfs inode
+	// PROC_PID_INIT_INO. Session records carry no namespace, so a nested
+	// namespace cannot establish that their PID is gone or reused.
+	const initialPIDNamespace = "pid:[4026531836]"
+	namespace, err := os.Readlink("/proc/self/ns/pid")
+	return err == nil && namespace == initialPIDNamespace
+}
+
 // ProcessIdentity is "<boot id>:<start time in clock ticks since boot>", from /proc. A reboot
 // changes the boot id, so no process survives it.
 func ProcessIdentity(pid int) (string, error) {
