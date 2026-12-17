@@ -654,34 +654,129 @@ func (b *Broker) Release(ctx context.Context, lane int, name string) ([]procs.Pr
 	return stop, r.EvictGrace, err
 }
 
-// ReleaseLane gives up everything a lane holds or waits for: its own leases, and nobody else's.
-func (b *Broker) ReleaseLane(ctx context.Context, lane int) error {
-	leases, err := state.Leases(b.Store.DB())
+// Holdings is what one lane held, and waited for, at one moment: the leases as they were then and
+// the requests it had in line.
+type Holdings struct {
+	Leases   []state.Lease
+	Requests []string
+}
+
+// Empty reports whether the lane held nothing and waited for nothing.
+func (h Holdings) Empty() bool { return len(h.Leases) == 0 && len(h.Requests) == 0 }
+
+// LaneHoldings reads what a lane holds and waits for now. Read it in the transaction that decides
+// the lane gives them up, so that a later holder of the same lane number is not among them.
+func LaneHoldings(q state.Querier, lane int) (Holdings, error) {
+	var h Holdings
+	leases, err := state.Leases(q)
 	if err != nil {
-		return err
+		return h, err
 	}
-	queue, err := state.QueueEntries(b.Store.DB())
-	if err != nil {
-		return err
-	}
-	names := map[string]bool{}
 	for _, l := range leases {
 		if l.Lane == lane {
-			names[l.Resource] = true
+			h.Leases = append(h.Leases, l)
 		}
+	}
+	queue, err := state.QueueEntries(q)
+	if err != nil {
+		return h, err
 	}
 	for _, e := range queue {
-		if e.Lane == lane {
-			names[e.Resource] = true
+		if e.Lane == lane && !slices.Contains(h.Requests, e.Request) {
+			h.Requests = append(h.Requests, e.Request)
 		}
 	}
-	for name := range names {
-		stop, grace, err := b.Release(ctx, lane, name)
-		if err != nil && !errors.Is(err, ErrNotHeld) {
+	return h, nil
+}
+
+// ReleaseLane gives up everything a lane holds or waits for: its own leases, and nobody else's.
+func (b *Broker) ReleaseLane(ctx context.Context, lane int) error {
+	h, err := LaneHoldings(b.Store.DB(), lane)
+	if err != nil {
+		return err
+	}
+	return b.ReleaseHoldings(ctx, h)
+}
+
+// sameLease reports whether cur is still the lease that was read as was: row ids can be reused, so
+// the holder and the moment of the grant must match too.
+func sameLease(was, cur state.Lease) bool {
+	return was.ID == cur.ID && was.Lane == cur.Lane && was.Generation == cur.Generation &&
+		was.Resource == cur.Resource && was.Granted == cur.Granted && was.LaneName == cur.LaneName
+}
+
+// ReleaseHoldings gives back exactly these leases and places in line, and passes the seats on. A
+// lease or request that is already gone, or was granted to anyone since, is left alone, so it can run
+// late, and more than once. It stops the processes of the leases it removes.
+func (b *Broker) ReleaseHoldings(ctx context.Context, h Holdings) error {
+	if h.Empty() {
+		return nil
+	}
+	snap := b.snapshot()
+	current := func(q state.Querier, was state.Lease) (state.Lease, bool, error) {
+		cur, err := state.LeaseByID(q, was.ID)
+		if errors.Is(err, state.ErrNotFound) {
+			return cur, false, nil
+		}
+		return cur, err == nil && sameLease(was, cur), err
+	}
+	// A token is given back first: if its script fails, the lease stays, and this can be retried.
+	for _, was := range h.Leases {
+		r := snap.byName[was.Resource]
+		if r.Release == "" || b.ReleaseToken == nil {
+			continue
+		}
+		cur, ok, err := current(b.Store.DB(), was)
+		if err != nil {
 			return err
 		}
-		for _, p := range stop {
-			procs.Stop(p, grace)
+		if ok && cur.Token != "" {
+			if err := b.ReleaseToken(ctx, r, cur); err != nil {
+				return err
+			}
+		}
+	}
+	type stopping struct {
+		ps    []procs.Proc
+		grace time.Duration
+	}
+	var stop []stopping
+	err := b.Store.Write(ctx, func(tx *sql.Tx) error {
+		stop = nil
+		for _, request := range h.Requests {
+			if err := state.RemoveRequest(tx, request); err != nil {
+				return err
+			}
+		}
+		for _, was := range h.Leases {
+			cur, ok, err := current(tx, was)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			ps, err := state.LeaseProcs(tx, cur.ID)
+			if err != nil {
+				return err
+			}
+			stop = append(stop, stopping{toProcs(ps), snap.byName[cur.Resource].EvictGrace})
+			if err := state.DeleteLease(tx, cur.ID); err != nil {
+				return err
+			}
+		}
+		granted, err := b.advance(tx, snap, time.Now())
+		if err != nil {
+			return err
+		}
+		return notifyGrants(tx, granted, -1)
+	})
+	if err != nil {
+		return err
+	}
+	for _, s := range stop {
+		for _, p := range s.ps {
+			procs.Stop(p, s.grace)
 		}
 	}
 	return nil

@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
+	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/policy"
@@ -257,6 +258,9 @@ func recordPair(tx *sql.Tx, s state.Session) error {
 	return err
 }
 
+// afterPairGrant, when set by a test, runs after the grant commits and before its cleanup.
+var afterPairGrant func()
+
 // grantPair makes a running session a pair session (docs/spec/sessions.md): it always succeeds, since
 // only the human runs it. A lane the session held is released, and its work stays there; when that
 // work is uncommitted, a warning says so. The session's process is not known here; its next hook
@@ -270,7 +274,9 @@ func grantPair(ctx context.Context, w *app.App, session string, cmd *cobra.Comma
 		return &usageError{fmt.Errorf("--session takes <harness>:<session id>, with a harness among %v", descriptor.Names())}
 	}
 	var left *state.Lane
+	var held broker.Holdings
 	if err := store.Write(ctx, func(tx *sql.Tx) error {
+		held = broker.Holdings{}
 		rec, err := state.SessionByHarnessID(tx, h, id)
 		switch {
 		case errors.Is(err, state.ErrNotFound):
@@ -281,6 +287,11 @@ func grantPair(ctx context.Context, w *app.App, session string, cmd *cobra.Comma
 		if rec.Lane > 0 {
 			if l, err := state.LaneByNumber(tx, rec.Lane); err == nil && rec.InLane(l) {
 				left = &l
+				// What the lane holds is read in the grant's decision: the cleanup after it gives
+				// back these leases and places in line, never those of a later holder of the lane.
+				if held, err = broker.LaneHoldings(tx, l.Number); err != nil {
+					return err
+				}
 			}
 		}
 		if err := recordPair(tx, state.Session{Harness: h, HarnessSession: rec.HarnessSession}); err != nil {
@@ -293,8 +304,11 @@ func grantPair(ctx context.Context, w *app.App, session string, cmd *cobra.Comma
 		return err
 	}
 	stdout.Printf("Session %s is now a pair session in the owner checkout.\n", session)
+	if afterPairGrant != nil {
+		afterPairGrant()
+	}
 	if left != nil {
-		if err := w.Broker().ReleaseLane(ctx, left.Number); err != nil {
+		if err := w.Broker().ReleaseHoldings(ctx, held); err != nil {
 			stderr.Printf("aw: warning: lane %s's seats could not be given back (%v) → aw stop releases them\n", ui.Clean(left.Name), err)
 		}
 		stdout.Printf("It no longer holds lane %s.\n", ui.Clean(left.Name))
