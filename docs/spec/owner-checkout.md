@@ -65,11 +65,14 @@ lane back.
 
 A session in the owner checkout with no lane can diagnose without claiming one. Commands classified
 as read-only by their subcommand and flags run, including read-only Git and a `curl` that only asks
-for a URL. A command that visibly changes the owner checkout is refused with the attach and pair
-instructions. A command aw cannot classify, such as an interpreter, goes to the human, and where the
-harness cannot ask about it (trust.md, "The human decides in place") it is refused with the same
-instructions. The rule is about the owner's workspace, so
-writes elsewhere on the machine are not its concern.
+for a URL. This includes `glab mr view <numeric-id> --output json`, standalone `dbq --help` and
+`dbq --version` (where supported), and `git symbolic-ref [-q|--quiet] [--short] <ref>` with one
+ref. Extra operands, unsupported flags and unresolved arguments fall outside these forms. Output
+redirects and the other commands in a shell batch are checked separately. A command that visibly
+changes the owner checkout is refused with the attach and pair instructions. A command aw cannot
+classify, such as an interpreter, goes to the human. Where the harness cannot ask about it (trust.md,
+"The human decides in place"), aw refuses it with the same instructions. The rule is about the
+owner's workspace, so writes elsewhere on the machine are outside its scope.
 
 ## Pair sessions
 
