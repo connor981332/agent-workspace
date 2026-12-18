@@ -702,12 +702,12 @@ eager = ["web", "api", "android", "ios"]
 [projects.web.servers.benchserve]
 command = "printf x > \"$AW_BENCH_FIFO\"; exec sleep 300"
 port = 43000
-wait_for_port = false
+ready = "true"
 
 [projects.web.servers.benchvictim]
 command = "trap '[ -n \"$AW_LANE\" ] && printf x > \"$AW_BENCH_FIFO\"; exit 0' TERM; sleep 300 & wait $!"
 port = 43500
-wait_for_port = false
+ready = "true"
 
 [resources.bench-serve]
 kind = "process"
