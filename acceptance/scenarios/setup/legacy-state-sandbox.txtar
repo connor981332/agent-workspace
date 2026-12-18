@@ -1,0 +1,43 @@
+# A Git workspace that keeps its state from before git init needs that exact state path in its
+# sandbox configuration and direct Codex launch. Each lane gets only its own project worktree.
+# req: R77, R94
+# milestone: M12
+
+stubs codex
+exec mkdir -p $WORK/plain/web
+cd $WORK/plain/web
+exec git init -q -b main
+exec git commit -q --allow-empty -m first
+cd ..
+exec aw init
+exec aw setup --harness codex
+exists .aw/state/state.db
+exec git init -q -b main
+exec aw setup
+exec git add -A
+exec git commit -q -m workspace
+grep '/plain/\.aw/state"' .codex/config.toml
+exec aw doctor
+stdout 'harness sandboxes: .* lists the aw state directory'
+stdout 'effective session permissions depend on the harness'
+
+exec aw new 'direct lane' --harness codex --projects web
+grep 'sandbox_workspace_write.writable_roots=.*plain/\.aw/state' $STUB_LOG
+grep '/web/\.worktrees/01"' .worktrees/01/.codex/config.toml
+! grep '/web/\.worktrees"' .worktrees/01/.codex/config.toml
+
+chmod 755 $WORK/myshell
+env SHELL=$WORK/myshell
+exec aw new 'manual lane' --shell --projects web
+grep '/plain/\.aw/state"' .worktrees/02/.codex/config.toml
+grep '/web/\.worktrees/02"' .worktrees/02/.codex/config.toml
+! grep '/web/\.worktrees/01"' .worktrees/02/.codex/config.toml
+! grep '/plain/\.aw"' .worktrees/02/.codex/config.toml
+grep '^codex$' $STUB_LOG
+
+exec aw open manual-lane --harness codex
+grep '^codex \[-c\] \[sandbox_workspace_write.writable_roots=.*plain/\.aw/state.*web/\.worktrees/02' $STUB_LOG
+
+-- myshell --
+#!/bin/sh
+exec codex

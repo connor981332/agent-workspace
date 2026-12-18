@@ -968,11 +968,19 @@ func (m *Manager) InstallOwnerSandbox() ([]sandbox.Result, error) {
 	return sandbox.InstallWithDirs(m.WS.Owner, m.WS.Owner, m.SandboxRoots(""), m.WorktreeDirs())
 }
 
-// SandboxRoots are the paths a harness's sandbox must allow, beyond its working directory: every
-// repository's Git directory, which holds aw's state and which sandboxes keep read-only, and the
-// lane's worktrees, when lane is a lane directory such as "03". For the owner checkout it is "".
+// SandboxRoots lists the Git directories, shared aw state and this lane's worktrees.
+// For the owner checkout lane is empty.
 func (m *Manager) SandboxRoots(lane string) []string {
-	roots := []string{filepath.Join(m.WS.Owner, ".git")}
+	var roots []string
+	ownerGit := filepath.Join(m.WS.Owner, ".git")
+	if workspace.IsGitRepo(m.WS.Owner) {
+		roots = append(roots, ownerGit)
+	}
+	// Plain workspaces and workspaces that kept their state after git init use
+	// .aw/state. Grant that directory rather than its parent.
+	if dir, err := m.WS.StateDir(); err == nil && dir != filepath.Join(ownerGit, "aw") {
+		roots = append(roots, dir)
+	}
 	for _, name := range sortedKeys(m.Cfg.Projects) {
 		p := m.Cfg.Projects[name]
 		if p.Directory != "." {

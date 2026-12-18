@@ -19,7 +19,7 @@ exec git status --porcelain
 ! stdout 'config.toml'
 ! stdout 'settings.local'
 exec aw doctor
-stdout 'harness sandboxes: Codex and Claude Code'
+stdout 'harness sandboxes: .* lists the aw state directory'
 
 exec aw attach 'one'
 cd .worktrees/01

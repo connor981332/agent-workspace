@@ -12,4 +12,4 @@ stderr 'sandbox_workspace_write.writable_roots'
 grep 'model = "mine"' .codex/config.toml
 ! grep 'writable_roots' .codex/config.toml
 exec aw doctor
-stdout 'harness sandboxes: .* does not allow'
+stdout 'harness sandboxes: .* does not list the aw state directory'
