@@ -1,0 +1,54 @@
+# A shell that aw new --shell opened in its own tab holds its lane on purpose, but records no process,
+# so aw cannot see it exit. The dashboard says the shell is what holds the lane, not an agent at work;
+# once the agent hands off it says so, and names the detach that releases the lane after the shell has
+# exited. Nothing releases the hold on its own.
+# req: R25 R77
+# source: Wave 1 and Wave 2 shell holds
+# milestone: M12
+
+workspace shop --init
+stubs tmux claude
+exec sh $WORK/use.sh tmux
+env TMUX=/tmp/tmux-1000/default,1,0
+exec aw new 'try the new parser' --shell
+stderr 'opened shell in a new tmux window, parser'
+
+# Only the shell holds it: running, and named as the shell.
+exec aw
+stdout '(?s)RUNNING\n  parser +your shell holds it, and aw cannot see whether it is still open \(it was opened in its own tab\) → once it has exited, aw detach --lane 1 --session shell:new-[0-9a-f]+'
+! stdout 'session running'
+exec aw --json
+json stdout .lanes[0].state working
+json stdout .lanes[0].sessions[0].harness shell
+json stdout .lanes[0].sessions[0].unobserved true
+
+# The agent hands off: the lane needs the human, and is still held.
+cd .worktrees/01
+exec aw finish --summary 'parser done'
+cd ../..
+exec aw
+stdout '(?s)NEEDS YOU\n  parser +handed off; your shell still holds it, and aw cannot see whether it is still open'
+exec aw --json
+json stdout .lanes[0].state working
+json stdout .lanes[0].finished false
+exec aw recap
+stdout 'handed off; your shell still holds it'
+
+# Still held later, though its work is proven merged: a missing process is never taken as an exit.
+exec aw sweep --apply
+exec aw --json
+json stdout .lanes[0].state working
+
+# Once the human knows the shell has exited, the targeted detach releases it.
+exec sh $WORK/detach.sh
+exec aw --json
+json stdout .lanes[0].state recyclable
+json stdout .lanes[0].finished true
+
+-- detach.sh --
+set -eu
+id=$(aw --json | sed -n 's/.*"id": "\(new-[0-9a-f]*\)".*/\1/p' | head -n 1)
+aw detach --lane 1 --session "shell:$id"
+-- use.sh --
+mkdir -p "$XDG_CONFIG_HOME/agent-workspace"
+printf '[user]\nmultiplexer = "%s"\n' "$1" > "$XDG_CONFIG_HOME/agent-workspace/shop.toml"

@@ -3,6 +3,7 @@ package broker
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/procs"
@@ -100,9 +101,14 @@ func TestLateReleaseLaneTakesALaterHoldersSeat(t *testing.T) {
 	if _, ok := holders(t, b, "site")[3]; ok {
 		t.Fatal("ReleaseLane by number is expected to release whatever lane 3 holds now")
 	}
-	procs.Finish(p, 0)
-	if procs.Alive(p) {
-		t.Fatal("ReleaseLane by number is expected to stop the later holder's server")
+	// ReleaseLane has signalled the group. Wait for the child to be reaped
+	// without sending another signal that could mask a missed stop.
+	deadline := time.Now().Add(3 * time.Second)
+	for procs.Alive(p) {
+		if time.Now().After(deadline) {
+			t.Fatal("ReleaseLane by number is expected to stop the later holder's server")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

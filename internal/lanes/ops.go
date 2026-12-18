@@ -61,14 +61,14 @@ func (m *Manager) setState(ctx context.Context, l state.Lane, s string) (state.L
 // refs/aw/archive/<name>/<time> first, then the lane is destroyed. A lane with uncommitted work is
 // refused, unless force says the human chose to lose it: committed work is still archived, and only
 // the uncommitted changes go.
-func (m *Manager) Discard(ctx context.Context, l state.Lane, now time.Time, force bool) ([]string, error) {
+func (m *Manager) Discard(ctx context.Context, l state.Lane, now time.Time, force bool, release func() error) ([]string, error) {
 	unlock, err := m.useLock(ctx, l.Number)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 	current, err := state.LaneByNumber(m.Store.DB(), l.Number)
-	if err != nil || current.Generation != l.Generation || current.State != l.State {
+	if err != nil || !sameAllocation(current, l) || current.State != l.State {
 		return nil, fmt.Errorf("lane changed; inspect it with aw sweep before discarding")
 	}
 
@@ -114,6 +114,11 @@ func (m *Manager) Discard(ctx context.Context, l state.Lane, now time.Time, forc
 				l.Name, strings.Join(dirty, ", "))
 		}
 		m.say("losing its uncommitted work in %s", strings.Join(dirty, ", "))
+	}
+	// Keep the allocation locked from validation through release and removal.
+	// The slot may have been reused while the human considered the prompt.
+	if err := release(); err != nil {
+		return nil, err
 	}
 	stamp := now.UTC().Format("20060102-150405")
 	var archived []string

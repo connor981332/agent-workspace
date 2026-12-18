@@ -79,6 +79,19 @@ owner checkout, with the human: it is a pair session ([trust.md](trust.md), "The
 When the work should run apart, the agent runs `aw attach "<purpose>"`, which claims a warm lane in
 milliseconds, and continues in the lane root.
 
+**What `aw attach` says while it works.** A claim usually takes milliseconds and prints nothing
+until its result. A step that takes longer than two seconds says what it is doing on stderr, then
+again every ten seconds with how long it has taken: checking the projects' branches before choosing
+a lane, waiting for aw's state while another aw command writes it, waiting while another attach of
+the same session creates the lane, recycling lanes proven merged when every lane is in use (naming
+each lane and step), and creating each project's worktree (naming the lane and project). The blocker
+is named when aw knows it; the state lock does not say who holds it. Without `--wait`, attach ends
+by saying that the lane's setup continues in the background. `--wait` also follows each setup step
+as it starts and ends with the result. `--json` keeps stdout one JSON document: progress goes to
+stderr only. Ctrl+C during the claim stops it and undoes any lane it had begun to create; Ctrl+C
+during `--wait` stops only the wait, and says that setup continues in the background. No progress
+line is printed after either returns.
+
 **With `owner_sessions = "lane"`, lanes are claimed lazily, on the first write.** Reading, searching and
 planning work at once, and a session that only reads never costs a lane. The guard refuses the first
 write with a message telling the agent to run `aw attach "<purpose>"`, and that the human can run

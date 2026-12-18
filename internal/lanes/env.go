@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/connor981332/agent-workspace/internal/config"
+	"github.com/connor981332/agent-workspace/internal/lifecycle"
 	"github.com/connor981332/agent-workspace/internal/state"
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
@@ -125,6 +127,9 @@ func (m *Manager) LocateIn(n int, project string) (*Where, error) {
 	// What the providers recorded for the lane's commands.
 	if entries, err := os.ReadDir(filepath.Join(laneState, "data")); err == nil {
 		for _, e := range entries { // sorted by name
+			if !m.dataEnvFor(l, project, strings.TrimSuffix(e.Name(), ".env")) {
+				continue
+			}
 			extra, err := readEnvFile(filepath.Join(laneState, "data", e.Name()))
 			if err != nil {
 				return nil, err
@@ -141,6 +146,22 @@ func (m *Manager) LocateIn(n int, project string) (*Where, error) {
 		}
 	}
 	return &Where{Dir: dir, Env: env, Lane: &l}, nil
+}
+
+// dataEnvFor reports whether a command in project receives what data block name's provider recorded.
+// The lane's data, and a block no longer configured, reach every command as they always did. Scoped
+// data reaches only the projects whose use activates it, and only once it is ready in the lane's
+// generation: an unused or failed provider's variables, or an earlier generation's, reach no one
+// (#192).
+func (m *Manager) dataEnvFor(l state.Lane, project, name string) bool {
+	if lifecycle.Consumers(m.Cfg, name) == nil {
+		return true
+	}
+	if !slices.Contains(lifecycle.Uses(m.Cfg, project), name) {
+		return false
+	}
+	a, err := state.ActivationOf(m.Store.DB(), l.Number, l.Generation, name)
+	return err == nil && a.Ready()
 }
 
 func readEnvFile(path string) ([]string, error) {

@@ -104,6 +104,14 @@ refused with the lane's work it protects and the exit command. An unverified hol
 a warning; files, commits, other sessions' holds and shared seats remain protected. Detach works
 even with broken configuration; resource cleanup waits for configuration repair in that case.
 
+A shell started by `aw new --shell` holds its lane on purpose until it exits. In the user's own
+terminal it replaces `aw`, so its process is recorded and its exit releases the lane. A shell opened
+in a multiplexer tab makes no hook call, so today it records no process, like the placeholders above,
+and aw cannot see it exit. `aw`, `recap` and their JSON say that the shell holds such a lane, not a
+session at work (`unobserved` on the session); once the lane has a current handoff the lane moves to
+*needs you* as handed off, still *working*, and the line names the `aw detach --lane <n> --session
+shell:new-…` to run after the shell has exited. Nothing releases the hold on its own.
+
 An unattached session that writes in the owner checkout after it released a lane is refused as
 today. The refusal names its previous lane: `aw attach "<that lane's purpose>"` takes it back. It is
 not taken back automatically.
