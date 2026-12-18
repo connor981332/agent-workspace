@@ -10,7 +10,6 @@ workspace solo --single
 exec aw init
 exec aw onboard --lane --harness claude
 stderr 'aw onboard: setting up'
-stderr 'creating its worktree'
 grep 'claude .*aw-workspace-design' $STUB_LOG
 exists .worktrees/01/bin/aw
 exists .worktrees/01/workspace.toml

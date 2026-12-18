@@ -68,6 +68,7 @@ type LaneStatus struct {
 
 	held, unfinished bool // a session holds it; a session that held it ended without releasing it
 	waiting          string
+	holders          []state.Session // the sessions that hold it
 	// Problem names what needs the human when other lanes may need them for the same thing: an
 	// unmet prerequisite, or a setup step that failed with the same first line. The dashboard
 	// reports lanes with the same problem once (plans/dogfood-0.3.md 7.4).
@@ -82,6 +83,9 @@ type SessionStatus struct {
 	State        string `json:"state"`
 	LastActivity string `json:"last_activity"`
 	Waiting      string `json:"waiting,omitempty"` // what it asked the human, still unanswered
+	// Unobserved is a session with no recorded process, such as a shell aw new --shell opened in
+	// its own tab: aw cannot see it end, so it holds the lane until it is detached.
+	Unobserved bool `json:"unobserved,omitempty"`
 }
 
 // RepoStatus is one repository of a lane.
@@ -168,6 +172,7 @@ func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, e
 				continue
 			case s.Holds(l):
 				ls.held = true
+				ls.holders = append(ls.holders, s)
 				if s.Waiting != "" {
 					ls.waiting = s.Waiting
 				} else if notStarted(s, time.Now()) {
@@ -179,7 +184,8 @@ func (m *Manager) Status(ctx context.Context, o StatusOptions) ([]*LaneStatus, e
 			default:
 				ls.unfinished = true
 			}
-			ls.Sessions = append(ls.Sessions, SessionStatus{Harness: s.Harness, ID: s.HarnessSession, State: st, LastActivity: s.LastActivity, Waiting: s.Waiting})
+			ls.Sessions = append(ls.Sessions, SessionStatus{Harness: s.Harness, ID: s.HarnessSession, State: st, LastActivity: s.LastActivity, Waiting: s.Waiting,
+				Unobserved: len(s.Processes()) == 0})
 		}
 		out = append(out, ls)
 	}
@@ -538,6 +544,8 @@ func (m *Manager) classify(ls *LaneStatus, l state.Lane) {
 		ls.Section, ls.Why = Parked, "parked"
 	case ls.State == Working && ls.waiting != "":
 		ls.Section, ls.Why = NeedsYou, "waiting on you: "+ls.waiting
+	case ls.State == Working && onlyShells(ls.holders):
+		ls.Section, ls.Why = shellHold(ls)
 	case ls.State == Working:
 		ls.Section, ls.Why = Running, "session running"
 	case proven && len(ls.Notes) > 0:
@@ -555,6 +563,37 @@ func (m *Manager) classify(ls *LaneStatus, l state.Lane) {
 	default:
 		ls.Section, ls.Why = NeedsYou, "no session holds it"
 	}
+}
+
+// onlyShells reports whether every session holding a lane is a person's shell (aw new --shell),
+// which holds it on purpose until it exits, rather than an agent at work.
+func onlyShells(holders []state.Session) bool {
+	return len(holders) > 0 && !slices.ContainsFunc(holders, func(s state.Session) bool { return s.Harness != ui.ShellSession })
+}
+
+// shellHold says what a lane held only by shells is waiting on. An agent that handed off from a
+// shell's lane is done, though the shell keeps the lane until it exits; a shell opened in its own
+// tab records no process, so aw cannot see it exit and never releases it on its own.
+func shellHold(ls *LaneStatus) (section, why string) {
+	section, why = Running, "your shell holds it"
+	handedOff := ls.Handoff != nil && !ls.Handoff.Stale
+	if handedOff {
+		section, why = NeedsYou, "handed off; your shell still holds it"
+	}
+	var unseen []string
+	for _, s := range ls.holders {
+		if len(s.Processes()) == 0 {
+			unseen = append(unseen, s.Harness+":"+s.HarnessSession)
+		}
+	}
+	if len(unseen) == 0 {
+		return section, why + " until it exits"
+	}
+	fix := fmt.Sprintf("once it has exited, aw detach --lane %d --session %s", ls.Number, ui.Clean(unseen[0]))
+	if len(unseen) > 1 {
+		fix = fmt.Sprintf("once they have exited, aw detach --lane %d --session <id> for each of %s", ls.Number, ui.Clean(strings.Join(unseen, ", ")))
+	}
+	return section, problem.Errorf("%s, and aw cannot see whether it is still open (it was opened in its own tab)", why).WithFix(fix).Text()
 }
 
 // QuickState is a claimed lane's state without reading its repositories, for views that must stay
