@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/lanes"
@@ -56,6 +54,8 @@ func OwnHolder(l state.Lane) (broker.Holder, error) {
 // RunSetup runs what is left of a lane's setup: every step when projects is nil, else the steps at
 // claim time and those projects' own (lazy setup). rerunPrepare runs the prepare steps again even
 // when they finished, for aw setup <lane>.
+//
+// rerunPrepare is also the explicit retry: only it runs failed data activations again (#192).
 func (w *App) RunSetup(ctx context.Context, m *lanes.Manager, l state.Lane, out io.Writer, projects []string, rerunPrepare bool) error {
 	dir, err := m.StateDir(l.Number)
 	if err != nil {
@@ -89,7 +89,10 @@ func (w *App) RunSetup(ctx context.Context, m *lanes.Manager, l state.Lane, out 
 		Provision: func(ctx context.Context, data string, fromPool bool) error {
 			return m.Data().Provision(ctx, m.ProviderLane(l), data, fromPool)
 		},
-		After:        func(ctx context.Context) error { return m.Data().Discover(ctx, m.ProviderLane(l)) },
+		After: func(ctx context.Context, data []string) error {
+			return m.Data().DiscoverData(ctx, m.ProviderLane(l), data)
+		},
+		Retry:        rerunPrepare,
 		Projects:     projects,
 		Owner:        w.WS.Owner,
 		RerunPrepare: rerunPrepare,
@@ -164,79 +167,7 @@ func (w *App) AwaitSetup(ctx context.Context, m *lanes.Manager, project string, 
 			return err
 		}
 	}
-	need := lifecycle.Needed(w.Cfg, project, after)
-	said, tried := "", false
-	// With lazy setup, the first command that needs a project sets it up, here in the foreground,
-	// once nothing else is running the lane's setup (docs/spec/sessions.md, "Lazy per-project setup").
-	for {
-		if l, err = state.LaneByNumber(w.Store.DB(), n); err != nil {
-			return err
-		}
-		steps, err := state.Steps(w.Store.DB(), l.Number, l.Generation)
-		if err != nil {
-			return err
-		}
-		waiting, why := "", ""
-		for _, s := range steps {
-			if need(s.Name) && !s.Finished() && s.Status != state.StepFailed {
-				waiting = s.Name
-				if s.Status == state.StepWaiting {
-					why = s.Detail
-				}
-				break
-			}
-		}
-		if waiting == "" {
-			break // everything it needs has finished, or failed
-		}
-		if lifecycle.Busy(w.Store.DB(), l) {
-			if err := lifecycle.Recover(ctx, w.Store); err != nil {
-				return err
-			}
-			if why != "" && why != said {
-				said = why
-				fmt.Fprintf(stderr, "aw: %s is %s\n", waiting, why)
-			} else if said == "" {
-				said = waiting
-				fmt.Fprintf(stderr, "aw: waiting for %s to finish\n", waiting)
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(100 * time.Millisecond):
-			}
-			continue
-		}
-		todo, err := lifecycle.Unstarted(w.Store.DB(), l, need)
-		if err != nil {
-			return err
-		}
-		if len(todo) == 0 || tried {
-			break // a second pass would only repeat what the first could not finish
-		}
-		tried = true
-		named := slices.DeleteFunc(slices.Clone(todo), func(p string) bool { return p == "" })
-		if len(named) > 0 {
-			fmt.Fprintf(stderr, "aw: setting up %s in lane %s, on its first use\n", strings.Join(named, ", "), ui.Clean(l.Name))
-		}
-		if err := w.RunSetup(ctx, m, l, stderr, named, false); err != nil && !errors.Is(err, lifecycle.ErrRunning) {
-			return err
-		}
-	}
-	// Nothing is running: whatever is left failed, or did not start.
-	steps, err := state.Steps(w.Store.DB(), l.Number, l.Generation)
-	if err != nil {
-		return err
-	}
-	for _, s := range steps {
-		if need(s.Name) && s.Status == state.StepFailed {
-			return lifecycle.Incomplete(l.Name, s)
-		}
-	}
-	for _, s := range steps {
-		if need(s.Name) && !s.Finished() {
-			return problem.Errorf("lane %s's setup did not get to %s", ui.Clean(l.Name), s.Name).WithFix(fmt.Sprintf("run aw setup %s", ui.Clean(l.Name)))
-		}
-	}
-	return nil
+	return lifecycle.Await(ctx, w.Store, w.Cfg, n, project, after, stderr, func(ctx context.Context, l state.Lane, projects []string) error {
+		return w.RunSetup(ctx, m, l, stderr, projects, false)
+	})
 }

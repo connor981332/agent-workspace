@@ -27,6 +27,9 @@ import (
 // must not be.
 var ErrStale = errors.New("the lane's activation has moved on")
 
+// Interrupted is why an activation whose process stopped before it finished failed.
+const Interrupted = "interrupted: the process activating it stopped before it finished"
+
 // ActivationUnplanned is an activation whose step the generation has not planned.
 const ActivationUnplanned = ""
 
@@ -126,7 +129,7 @@ func ClaimActivation(tx *sql.Tx, c Claim) (Activation, bool, error) {
 			return a, false, nil // already this process's
 		}
 		// Its holder is gone: the attempt was interrupted, and what it made stays recorded.
-		a.Status, a.Detail = StepFailed, "interrupted: the process activating it stopped before it finished"
+		a.Status, a.Detail = StepFailed, Interrupted
 		if err := EndStep(tx, lane, generation, DataStep(data), a.Status, a.Detail, nil); err != nil {
 			return a, false, err
 		}
@@ -208,4 +211,32 @@ func currentGeneration(q Querier, lane, generation int) error {
 		return ErrStale
 	}
 	return err
+}
+
+// RetryActivations makes a generation's failed data steps pending again, for an explicit retry (aw
+// setup <lane>). PlanSetup keeps them failed, so that no other setup, such as a lazy first use of
+// an unrelated project, restarts a failed activation.
+func RetryActivations(tx *sql.Tx, lane, generation int) error {
+	_, err := tx.Exec(`UPDATE lane_steps SET status = ?, detail = '' WHERE lane = ? AND generation = ? AND step LIKE 'data.%' AND status = ?`,
+		StepPending, lane, generation, StepFailed)
+	return err
+}
+
+// Holds returns ErrStale unless me still holds the setup of the lane's generation: a process whose
+// setup was taken over, or whose lane moved to another generation, records nothing more.
+func Holds(q Querier, lane, generation int, me Owner) error {
+	if err := currentGeneration(q, lane, generation); err != nil {
+		return err
+	}
+	s, err := LaneSetup(q, lane)
+	if errors.Is(err, ErrNotFound) {
+		return ErrStale
+	}
+	if err != nil {
+		return err
+	}
+	if s.Generation != generation || s.PID != me.PID || s.PIDStart != me.Start {
+		return ErrStale
+	}
+	return nil
 }
