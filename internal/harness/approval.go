@@ -78,7 +78,7 @@ func codexApproval(p Payload, scope policy.Scope, stateDir string, d policy.Deci
 	if stateDir == "" || p.Session == "" || !CodexCanRewrite(p.Transcript) {
 		return "", false
 	}
-	code, err := state.RecordApproval(stateDir, state.Approval{Harness: p.Harness, Session: p.Session, Cwd: p.Call.Cwd, Command: p.Call.Command})
+	code, err := state.RecordApproval(stateDir, state.Approval{Harness: p.Harness, Session: p.Session, Cwd: p.Call.Cwd, Command: p.Call.Command, Reason: waitingText(d.Message())})
 	if err != nil {
 		return "", false
 	}
@@ -97,13 +97,26 @@ func noteAsked(p Payload) {
 	if !ok {
 		return
 	}
-	ws, err := workspace.Find(p.Cwd)
-	if err != nil {
-		return
-	}
-	if dir, err := ws.StateDir(); err == nil {
+	if dir := approvalStateDir(p.Cwd); dir != "" {
 		_ = state.MarkApprovalAsked(dir, p.Harness, p.Session, code)
 	}
+}
+
+// clearApprovalWaiting clears the dashboard when a turn ends, including after denial without
+// another tool call. It does not grant or consume approval.
+func clearApprovalWaiting(p Payload) {
+	if dir := approvalStateDir(p.Cwd); dir != "" {
+		_ = state.ClearApprovalWaiting(dir, p.Harness, p.Session)
+	}
+}
+
+func approvalStateDir(cwd string) string {
+	ws, err := workspace.Find(cwd)
+	if err != nil {
+		return ""
+	}
+	dir, _ := ws.StateDir()
+	return dir
 }
 
 // approveCode is the code in an `aw approve <code> …` command line.
