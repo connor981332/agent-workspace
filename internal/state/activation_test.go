@@ -298,7 +298,7 @@ func TestUnplannedDataIsOwnedNotReady(t *testing.T) {
 	}
 }
 
-// A populated workspace from before scoped data upgrades without a migration of its own: every
+// A populated workspace from before scoped data upgrades, with only snapshot membership added: every
 // cleanup identifier and snapshot survives, data set up then reads as ready, and the pool lane's
 // inherited objects stay owned without being ready.
 func TestPopulatedOldWorkspaceUpgrades(t *testing.T) {
@@ -349,8 +349,14 @@ func TestPopulatedOldWorkspaceUpgrades(t *testing.T) {
 			t.Errorf("lane %d owns %v, %v", lane, got, err)
 		}
 	}
-	if snap, err := SnapshotByName(s.DB(), "db", "seed"); err != nil || !slices.Equal(snap.Objects, []string{"lane_1_dev"}) {
+	// A snapshot from before membership was recorded is restored as it was, and says so.
+	if snap, err := SnapshotByName(s.DB(), "db", "seed"); err != nil || !slices.Equal(snap.Objects, []string{"lane_1_dev"}) ||
+		snap.Membership != SnapshotLegacy || !snap.Represented() {
 		t.Errorf("snapshot %+v, %v", snap, err)
+	}
+	// Lane 2's setup is of generation 2: generation 3 came from the pool, so its data is reset.
+	if reused, err := GenerationReused(s.DB(), 2, 3); err != nil || !reused {
+		t.Errorf("lane 2 at generation 3 reused = %v, %v", reused, err)
 	}
 	if a, err := ActivationOf(s.DB(), 1, 1, "db"); err != nil || !a.Ready() {
 		t.Errorf("lane 1: %+v, %v", a, err)

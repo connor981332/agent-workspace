@@ -34,6 +34,8 @@ type runFixture struct {
 	owner     string               // the owner checkout, where prerequisites are checked
 	// discovered is, for each run, the data blocks it asked to discover.
 	discovered [][]string
+	// pooled is, for each provisioning, whether it was asked to reset a lane from the pool.
+	pooled map[string][]bool
 }
 
 func newRunFixture(t *testing.T, c *config.Config) *runFixture {
@@ -78,6 +80,10 @@ func (f *runFixture) runner(projects []string) *Runner {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.provision[data]++
+			if f.pooled == nil {
+				f.pooled = map[string][]bool{}
+			}
+			f.pooled[data] = append(f.pooled[data], fromPool)
 			f.append("data." + data)
 			if f.during != nil {
 				f.during(data)

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -167,6 +168,23 @@ func LaneSetup(q Querier, lane int) (Setup, error) {
 	return s, err
 }
 
+// GenerationReused reports whether a lane's generation came from the pool, so that data it holds
+// from an earlier generation must be reset before anyone uses it (#192). A setup recorded for an
+// earlier generation, or none recorded for a generation after the first, means the lane was recycled
+// since, whatever its from_pool says: a claim whose plan was empty records no setup.
+func GenerationReused(q Querier, lane, generation int) (bool, error) {
+	s, err := LaneSetup(q, lane)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return generation > 1, nil
+	case err != nil:
+		return false, err
+	case s.Generation == generation:
+		return s.FromPool, nil
+	}
+	return s.Generation < generation, nil
+}
+
 // SetSetupRunner records the process running a lane's setup. PID 0 records that none is.
 func SetSetupRunner(tx *sql.Tx, lane, pid int, start string) error {
 	_, err := tx.Exec(`UPDATE lane_setups SET pid = ?, pid_start = ? WHERE lane = ?`, pid, start, lane)
@@ -258,15 +276,63 @@ type Snapshot struct {
 	Lane    int      `json:"lane"`
 	Objects []string `json:"objects"`
 	Created string   `json:"created"`
+	// Membership says whether the snapshot holds the block's data: SnapshotMember,
+	// SnapshotAbsent, SnapshotPending or SnapshotLegacy.
+	Membership string `json:"membership"`
 }
 
-// RecordSnapshot records a snapshot.
+const (
+	// SnapshotMember is a block the snapshot copied: Objects hold its data.
+	SnapshotMember = "member"
+	// SnapshotAbsent is a block that was not ready in the lane when the snapshot was taken, so it
+	// has no copy, and a restore leaves it as it is.
+	SnapshotAbsent = "absent"
+	// SnapshotPending is a block being copied, or whose copy failed and could not be removed:
+	// Objects are what is known to exist. A snapshot with one is never restored.
+	SnapshotPending = "pending"
+	// SnapshotLegacy is a block copied before membership was recorded. It is restored as a
+	// member, but which other blocks the snapshot left out is unknown.
+	SnapshotLegacy = "legacy"
+)
+
+// Represented reports whether the snapshot holds a copy of the block's data.
+func (s Snapshot) Represented() bool {
+	return s.Membership == SnapshotMember || s.Membership == SnapshotLegacy
+}
+
+// RecordSnapshot records a snapshot's block, as a member unless Membership says otherwise.
 func RecordSnapshot(tx *sql.Tx, s Snapshot) error {
+	if s.Membership == "" {
+		s.Membership = SnapshotMember
+	}
+	if s.Objects == nil {
+		s.Objects = []string{}
+	}
 	objects, err := json.Marshal(s.Objects)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO snapshots (data, name, lane, objects, created) VALUES (?, ?, ?, ?, ?)`, s.Data, s.Name, s.Lane, string(objects), now())
+	_, err = tx.Exec(`INSERT INTO snapshots (data, name, lane, objects, created, membership) VALUES (?, ?, ?, ?, ?, ?)`,
+		s.Data, s.Name, s.Lane, string(objects), now(), s.Membership)
+	return err
+}
+
+// SetSnapshot records what a snapshot holds of a block it has a record of.
+func SetSnapshot(tx *sql.Tx, data, name, membership string, objects []string) error {
+	if objects == nil {
+		objects = []string{}
+	}
+	b, err := json.Marshal(objects)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE snapshots SET membership = ?, objects = ? WHERE data = ? AND name = ?`, membership, string(b), data, name)
+	return err
+}
+
+// ForgetSnapshot removes a snapshot's record of a block, once its objects are gone.
+func ForgetSnapshot(tx *sql.Tx, data, name string) error {
+	_, err := tx.Exec(`DELETE FROM snapshots WHERE data = ? AND name = ?`, data, name)
 	return err
 }
 
@@ -274,7 +340,8 @@ func RecordSnapshot(tx *sql.Tx, s Snapshot) error {
 func SnapshotByName(q Querier, data, name string) (Snapshot, error) {
 	s := Snapshot{Data: data, Name: name}
 	var objects string
-	err := q.QueryRow(`SELECT lane, objects, created FROM snapshots WHERE data = ? AND name = ?`, data, name).Scan(&s.Lane, &objects, &s.Created)
+	err := q.QueryRow(`SELECT lane, objects, created, membership FROM snapshots WHERE data = ? AND name = ?`, data, name).
+		Scan(&s.Lane, &objects, &s.Created, &s.Membership)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, ErrNotFound
 	}
@@ -284,9 +351,18 @@ func SnapshotByName(q Querier, data, name string) (Snapshot, error) {
 	return s, json.Unmarshal([]byte(objects), &s.Objects)
 }
 
+// SnapshotNamed returns every block's record of one snapshot, by data name.
+func SnapshotNamed(q Querier, name string) ([]Snapshot, error) {
+	all, err := Snapshots(q)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(s Snapshot) bool { return s.Name != name }), nil
+}
+
 // Snapshots lists every snapshot.
 func Snapshots(q Querier) ([]Snapshot, error) {
-	rows, err := q.Query(`SELECT data, name, lane, objects, created FROM snapshots ORDER BY name, data`)
+	rows, err := q.Query(`SELECT data, name, lane, objects, created, membership FROM snapshots ORDER BY name, data`)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +371,7 @@ func Snapshots(q Querier) ([]Snapshot, error) {
 	for rows.Next() {
 		var s Snapshot
 		var objects string
-		if err := rows.Scan(&s.Data, &s.Name, &s.Lane, &objects, &s.Created); err != nil {
+		if err := rows.Scan(&s.Data, &s.Name, &s.Lane, &objects, &s.Created, &s.Membership); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(objects), &s.Objects); err != nil {
