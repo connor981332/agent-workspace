@@ -250,8 +250,12 @@ func writeEnvFile(path string, vars map[string]string) error {
 
 // Discover records objects project code made from the lane's recorded ones (S18). Another lane's
 // recorded names are never taken, however they look.
-func (s *Set) Discover(ctx context.Context, l Lane) error {
-	for _, data := range s.Names() {
+func (s *Set) Discover(ctx context.Context, l Lane) error { return s.DiscoverData(ctx, l, s.Names()) }
+
+// DiscoverData is Discover for some of the lane's data blocks only: a setup asks only the providers
+// of the data it selected, so that a provider nothing uses is never contacted (#192).
+func (s *Set) DiscoverData(ctx context.Context, l Lane, names []string) error {
+	for _, data := range names {
 		p, err := s.New(data)
 		if err != nil {
 			return err

@@ -27,8 +27,13 @@ type runFixture struct {
 
 	mu        sync.Mutex
 	provision map[string]int
-	fail      map[string]bool   // data blocks whose provisioning fails
-	during    func(data string) // runs while a block is provisioned, when set
+	fail      map[string]bool      // data blocks whose provisioning fails
+	during    func(data string)    // runs while a block is provisioned, when set
+	where     func(project string) // runs as a step finds where it runs, when set
+	retry     bool                 // runs are explicit retries (aw setup <lane>)
+	owner     string               // the owner checkout, where prerequisites are checked
+	// discovered is, for each run, the data blocks it asked to discover.
+	discovered [][]string
 }
 
 func newRunFixture(t *testing.T, c *config.Config) *runFixture {
@@ -56,9 +61,17 @@ func newRunFixture(t *testing.T, c *config.Config) *runFixture {
 
 // run runs the setup for projects, as a lazy first use (or nil for every step) does.
 func (f *runFixture) run(projects []string) error {
-	r := &Runner{Store: f.store, Cfg: f.c, Lane: f.lane, StateDir: f.dir, Projects: projects,
+	return f.runner(projects).Run(context.Background())
+}
+
+// runner is the setup for projects. Each hook says which step it is, so the log shows the order.
+func (f *runFixture) runner(projects []string) *Runner {
+	return &Runner{Store: f.store, Cfg: f.c, Lane: f.lane, StateDir: f.dir, Projects: projects, Fresh: true,
+		Retry: f.retry, Owner: f.owner,
 		Where: func(project string) (string, []string, error) {
-			// Each hook says which step it is, so the log shows the order.
+			if f.where != nil {
+				f.where(project)
+			}
 			return f.dir, []string{"LOG=" + f.log}, nil
 		},
 		Provision: func(ctx context.Context, data string, fromPool bool) error {
@@ -74,8 +87,13 @@ func (f *runFixture) run(projects []string) error {
 			}
 			return nil
 		},
+		After: func(ctx context.Context, data []string) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.discovered = append(f.discovered, data)
+			return nil
+		},
 	}
-	return r.Run(context.Background())
 }
 
 func (f *runFixture) append(line string) {

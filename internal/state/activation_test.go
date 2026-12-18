@@ -369,3 +369,63 @@ func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
+
+// Replanning keeps a failed activation failed and turns one cut short into a failure, while a
+// project's failed step is pending again as before. Only RetryActivations reopens the data.
+func TestReplanAndRetryActivations(t *testing.T) {
+	a, _ := twoHandles(t)
+	write(t, a, func(tx *sql.Tx) error {
+		if err := PlanSetup(tx, 1, 1, false, []string{"prepare", "data.db", "data.cache", "app.install"}); err != nil {
+			return err
+		}
+		if err := EndStep(tx, 1, 1, "data.db", StepFailed, "unreachable", nil); err != nil {
+			return err
+		}
+		if err := StartStep(tx, 1, 1, "data.cache", ""); err != nil {
+			return err
+		}
+		if err := EndStep(tx, 1, 1, "app.install", StepFailed, "exit 1", nil); err != nil {
+			return err
+		}
+		return PlanSetup(tx, 1, 1, false, []string{"prepare", "data.db", "data.cache", "app.install"})
+	})
+	status := func() map[string]string {
+		steps, err := Steps(a.DB(), 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, s := range steps {
+			out[s.Name] = s.Status + ":" + s.Detail
+		}
+		return out
+	}
+	st := status()
+	if st["data.db"] != StepFailed+":unreachable" || st["data.cache"] != StepFailed+":"+Interrupted || st["app.install"] != StepPending+":exit 1" {
+		t.Fatalf("after replanning: %v", st)
+	}
+	write(t, a, func(tx *sql.Tx) error { return RetryActivations(tx, 1, 1) })
+	if st := status(); st["data.db"] != StepPending+":" || st["data.cache"] != StepPending+":" {
+		t.Fatalf("after retry: %v", st)
+	}
+}
+
+// Holds says whether a process still holds a lane's setup in a generation.
+func TestHolds(t *testing.T) {
+	a, _ := twoHandles(t)
+	write(t, a, func(tx *sql.Tx) error { return SetSetupRunner(tx, 1, ownerA.PID, ownerA.Start) })
+	if err := Holds(a.DB(), 1, 1, ownerA); err != nil {
+		t.Fatalf("holder: %v", err)
+	}
+	for _, tc := range []struct {
+		gen int
+		o   Owner
+	}{{1, ownerB}, {2, ownerA}, {1, Owner{PID: ownerA.PID, Start: "reused"}}} {
+		if err := Holds(a.DB(), 1, tc.gen, tc.o); !errors.Is(err, ErrStale) {
+			t.Errorf("generation %d, %+v: %v, want stale", tc.gen, tc.o, err)
+		}
+	}
+	if err := Holds(a.DB(), 9, 1, ownerA); !errors.Is(err, ErrStale) {
+		t.Errorf("no lane: %v", err)
+	}
+}
