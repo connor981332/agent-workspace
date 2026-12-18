@@ -43,6 +43,7 @@ directory = "web"
 
 [projects.web.servers.app]
 command = "exec sleep 60 # {port}"
+wait_for_port = false
 port = 3000
 
 [projects.api]

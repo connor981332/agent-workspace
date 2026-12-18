@@ -44,6 +44,7 @@ directory = "web"
 
 [projects.web.servers.app]
 command = "exec sleep 30 # {port}"
+wait_for_port = false
 port = 3000
 
 [resources.stack]

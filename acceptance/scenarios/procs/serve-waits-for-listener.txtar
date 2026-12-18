@@ -1,0 +1,58 @@
+# A server with no ready command counts as started once it listens on its seat's port: one that binds late is waited for, and one that exits before binding fails, names its log, shows its end and gives the seat back (#211).
+# req: R36 R42
+# source: spec (no candidate source)
+# milestone: M4
+
+workspace shop --init
+exec aw attach one
+cd .worktrees/01
+
+# Delayed bind: well past the old 100 ms settle.
+exec aw serve slow
+stderr 'waiting until it listens'
+stdout 'Holding seat 1 on slow'
+! stdout 'not verified'
+exec awtest-http 127.0.0.1:47721
+exec aw stop slow
+
+# Up for a second, then gone without binding: the case in #211.
+! exec aw serve broken
+stderr 'server web.broken did not start'
+stderr 'exited before it was listening on its port'
+stderr 'its log is .*web.broken.log'
+stderr 'The end of its log'
+stderr 'Cannot find module'
+! stdout 'Holding seat'
+exec aw queue --json
+! stdout 'lane_name'
+
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+port_stride = 100
+
+[projects.web]
+directory = "web"
+
+[projects.web.servers.slow]
+command = "sleep 1; exec awtest-server -port {port}"
+port = 47621
+
+[projects.web.servers.broken]
+command = "echo 'Error: Cannot find module astro/config'; sleep 1; exit 1"
+port = 47631
+
+[resources.slow]
+kind = "process"
+capacity = 1
+servers = ["web.slow"]
+
+[resources.broken]
+kind = "process"
+capacity = 1
+servers = ["web.broken"]

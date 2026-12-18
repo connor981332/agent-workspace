@@ -37,6 +37,7 @@ directory = "web"
 
 [projects.web.servers.app]
 command = 'echo $$ > "$AW_LANE_STATE/pid"; exec sleep 30'
+wait_for_port = false
 port = 39100
 
 [resources.app]

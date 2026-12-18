@@ -67,6 +67,7 @@ install = "sh $WORK/install.sh"
 
 [projects.solo.servers.app]
 command = "exec sleep 60 # {port}"
+wait_for_port = false
 port = 3000
 -- .devcontainer/devcontainer.json --
 {

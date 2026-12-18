@@ -132,6 +132,12 @@ func URLsOf(c *config.Config, r broker.Resource, l state.Lease) map[string]strin
 // StartServers starts a process resource's servers for a lease. If one fails, those already started
 // are stopped, and the caller gives the seat back.
 func (w *App) StartServers(ctx context.Context, m *lanes.Manager, r broker.Resource, l state.Lease, say io.Writer) ([]state.LeaseProc, error) {
+	started, _, err := w.startServers(ctx, m, r, l, say)
+	return started, err
+}
+
+// startServers is StartServers, and also names the servers whose readiness nothing verified.
+func (w *App) startServers(ctx context.Context, m *lanes.Manager, r broker.Resource, l state.Lease, say io.Writer) ([]state.LeaseProc, []string, error) {
 	seatEnv := []string{fmt.Sprintf("AW_SEAT_%s=%d", EnvName(r.Name), l.Seat)}
 	for _, full := range r.Servers {
 		if _, name, s := ServerOf(w.Cfg, full); s != nil {
@@ -142,16 +148,17 @@ func (w *App) StartServers(ctx context.Context, m *lanes.Manager, r broker.Resou
 	if l.Lane > 0 {
 		dir, err := m.StateDir(l.Lane)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		logs = filepath.Join(dir, "logs")
 	}
 	if r.OnAcquire != "" {
 		if err := runOnAcquire(ctx, m, r, l, seatEnv, logs, say); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	var started []state.LeaseProc
+	var unverified []string
 	undo := func() {
 		for _, p := range started {
 			procs.Stop(procs.Proc{PID: p.PID, Start: p.Start, Log: p.Log}, 2*time.Second)
@@ -161,40 +168,90 @@ func (w *App) StartServers(ctx context.Context, m *lanes.Manager, r broker.Resou
 		project, name, s := ServerOf(w.Cfg, full)
 		if s == nil {
 			undo()
-			return nil, problem.Errorf("server %s is not configured", full).WithFix("check workspace.toml")
+			return nil, nil, problem.Errorf("server %s is not configured", full).WithFix("check workspace.toml")
 		}
 		where, err := m.LocateIn(l.Lane, project)
 		if err != nil {
 			undo()
-			return nil, err
+			return nil, nil, err
 		}
 		p := Port(w.Cfg, s, l.Seat)
 		log := filepath.Join(logs, project+"."+name+".log")
 		spec := procs.Spec{Command: strings.ReplaceAll(s.Command, "{port}", strconv.Itoa(p)),
 			Dir: where.Dir, Env: append(where.Env, seatEnv...), Log: log, Ready: strings.ReplaceAll(s.Ready, "{port}", strconv.Itoa(p))}
+		var listening func(context.Context) bool
+		if s.Port > 0 {
+			listening = w.listening(project, p)
+		}
+		// The default check needs the port to be this server's alone: something already there would
+		// answer for it. An explicit ready command is trusted to tell the difference.
+		if spec.Ready == "" && s.WaitForPort && listening != nil && listening(ctx) {
+			undo()
+			return nil, nil, problem.Errorf("server %s did not start: port %d is already in use, so aw could not tell whether the server came up", full, p).
+				WithFix(fmt.Sprintf("stop what listens on port %d, or set ready for %s", p, full))
+		}
+		if spec.Ready == "" && s.WaitForPort {
+			spec.Listening = listening
+		}
 		r, err := w.RunnerFor(project, SetupLane{})
 		if err == nil {
 			err = r.Supervise(ctx, &spec, os.Stderr)
 		}
 		if err != nil {
 			undo()
-			return nil, fmt.Errorf("server %s did not start: %w", full, err)
+			return nil, nil, fmt.Errorf("server %s did not start: %w", full, err)
 		}
 		if say != nil {
 			wait := ""
-			if spec.Ready != "" {
+			switch {
+			case spec.Ready != "":
 				wait = ", waiting until it is ready"
+			case spec.Listening != nil:
+				wait = ", waiting until it listens"
 			}
 			fmt.Fprintf(say, "aw: starting %s on port %d (log %s)%s\n", full, p, log, wait)
 		}
-		proc, err := procs.Start(ctx, spec)
+		proc, err := procs.StartChecked(ctx, spec)
 		if err != nil {
 			undo()
-			return nil, problem.Errorf("server %s did not start: %w", full, err).WithFix("its log is " + log)
+			if ctx.Err() != nil {
+				return nil, nil, fmt.Errorf("server %s did not start: %w; its log is %s", full, ctx.Err(), log)
+			}
+			e := problem.Errorf("server %s did not start: %w", full, err).WithFix("its log is " + log)
+			if t := lifecycle.Tail(log); t != "" {
+				return nil, nil, fmt.Errorf("%w\nThe end of its log:\n%s", e, t)
+			}
+			return nil, nil, e
+		}
+		if !proc.Verified {
+			unverified = append(unverified, full)
+			if say != nil {
+				why := "wait_for_port = false"
+				if s.WaitForPort {
+					why = "it has no port to check"
+				}
+				fmt.Fprintf(say, "aw: warning: %s is running, but its readiness was not verified (%s)\n", full, why)
+			}
 		}
 		started = append(started, state.LeaseProc{Server: full, PID: proc.PID, Start: proc.Start, Log: log})
 	}
-	return started, nil
+	return started, unverified, nil
+}
+
+// listening is the default readiness check for a server on port: a TCP connection on the host, or
+// for a server in a devcontainer a listening socket inside it, since Docker's proxy accepts on the
+// host whether or not anything listens. nil when there is no port to check.
+func (w *App) listening(project string, port int) func(context.Context) bool {
+	if port <= 0 {
+		return nil
+	}
+	if w.Cfg.Projects[project].InContainer() {
+		return func(ctx context.Context) bool {
+			d, err := w.Devcontainer(project)
+			return err == nil && d.Listening(ctx, port)
+		}
+	}
+	return func(ctx context.Context) bool { return procs.Dial(ctx, port) }
 }
 
 // runOnAcquire runs a process resource's handoff hook for the lane taking a seat, in its root, with
@@ -233,30 +290,44 @@ func runOnAcquire(ctx context.Context, m *lanes.Manager, r broker.Resource, l st
 // Provision makes a granted seat real: a process resource's servers, or a scripted token. On failure
 // the caller gives the seat back.
 func (w *App) Provision(ctx context.Context, m *lanes.Manager, b *broker.Broker, r broker.Resource, l *state.Lease, say io.Writer) error {
+	_, err := w.ProvisionChecked(ctx, m, b, r, l, say)
+	return err
+}
+
+// ProvisionChecked is Provision, and also names the servers it started whose readiness nothing
+// verified. Servers already running on the seat are not started again, and not named.
+func (w *App) ProvisionChecked(ctx context.Context, m *lanes.Manager, b *broker.Broker, r broker.Resource, l *state.Lease, say io.Writer) ([]string, error) {
 	if r.Kind == "process" {
 		running, err := state.LeaseProcs(w.Store.DB(), l.ID)
 		if err != nil || len(running) > 0 {
-			return err
+			return nil, err
 		}
-		started, err := w.StartServers(ctx, m, r, *l, say)
+		started, unverified, err := w.startServers(ctx, m, r, *l, say)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return b.RecordProcs(ctx, l.ID, started)
+		if err := b.RecordProcs(ctx, l.ID, started); err != nil {
+			// The seat goes back with the caller's GiveBack; what was started must not outlive it.
+			for _, p := range started {
+				procs.Stop(procs.Proc{PID: p.PID, Start: p.Start, Log: p.Log}, 2*time.Second)
+			}
+			return nil, err
+		}
+		return unverified, nil
 	}
 	if l.Token != "" || r.Acquire == "" {
-		return nil
+		return nil, nil
 	}
 	reply, err := extproto.Call(ctx, w.WS.Owner, r.Acquire, "acquire", map[string]any{"resource": r.Name, "lane": l.Lane, "seat": l.Seat})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	token, _ := reply["token"].(string)
 	if token == "" {
-		return problem.Errorf("%s acquire returned no token", r.Acquire).WithFix(`it must write {"ok": true, "token": "…"}`)
+		return nil, problem.Errorf("%s acquire returned no token", r.Acquire).WithFix(`it must write {"ok": true, "token": "…"}`)
 	}
 	l.Token = token
-	return w.Store.Write(ctx, func(tx *sql.Tx) error { return state.UpdateLease(tx, *l) })
+	return nil, w.Store.Write(ctx, func(tx *sql.Tx) error { return state.UpdateLease(tx, *l) })
 }
 
 // GiveBack releases a seat whose provisioning failed.

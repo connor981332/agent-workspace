@@ -141,7 +141,8 @@ Servers the project runs. The key names the server, e.g. rails.
 | `port` | integer, 1 to 65535 | — | Base port, used by the owner's seat 0. Seat k uses port + port_stride × k. |
 | `owner_port` | integer, 1 to 65535 | — | A process listening here is the owner's copy, started without aw. Literal for host servers; devcontainers add ports.offset. |
 | `after` | array of strings | — | Servers that must start first: <server> in the same project, or <project>.<server>. |
-| `ready` | string | — | A command that exits 0 when the server is ready. |
+| `ready` | string | — | A command that exits 0 when the server is ready. It takes precedence over wait_for_port. |
+| `wait_for_port` | boolean | `true` | With no ready command, wait (up to 2 minutes) until the server accepts TCP connections on its seat's port before reporting it started; a server in a devcontainer is checked inside the container. false, for a server that does not listen on its port or binds later than that: its start is reported as not verified. |
 
 ## `[resources.<name>]`
 

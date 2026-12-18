@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -35,22 +37,51 @@ type Spec struct {
 	// through docker exec.
 	Argv      []string
 	ReadyArgv []string
+	// Listening, when Ready and ReadyArgv are empty, reports whether the server answers at its
+	// endpoint: the default readiness check for a server with a port. nil means nothing can verify
+	// that the server started.
+	Listening func(ctx context.Context) bool
+}
+
+// Started is what Start learned about a server that came up.
+type Started struct {
+	Proc
+	// Verified is false when nothing checked that the server is ready: no probe, and no endpoint.
+	Verified bool
 }
 
 // settle is how long a server with no readiness probe must stay up to count as started.
 const settle = 100 * time.Millisecond
 
-// readyLimit is how long a readiness probe may take to pass.
-const readyLimit = 2 * time.Minute
+// readyLimit is how long a readiness probe, or the listening check, may take to pass. A variable so
+// that tests can shorten it.
+var readyLimit = 2 * time.Minute
+
+// readyEvery is how long Start waits between readiness attempts.
+const readyEvery = 100 * time.Millisecond
 
 // Start starts a command in a new session, so that it outlives aw and can be signalled as a group.
+// It returns once the server is ready: its probe passes, or, with no probe, it listens at its
+// endpoint. With neither, it returns once the server has stayed up briefly, marked unverified. A
+// server that exits, is cancelled or is not ready in time is stopped, and the error names its log.
 func Start(ctx context.Context, s Spec) (Proc, error) {
+	st, err := StartChecked(ctx, s)
+	return st.Proc, err
+}
+
+// StartChecked is Start, and also reports whether readiness was verified.
+func StartChecked(ctx context.Context, s Spec) (Started, error) {
+	p, verified, err := start(ctx, s)
+	return Started{Proc: p, Verified: verified}, err
+}
+
+func start(ctx context.Context, s Spec) (Proc, bool, error) {
 	if err := os.MkdirAll(filepath.Dir(s.Log), 0o700); err != nil {
-		return Proc{}, err
+		return Proc{}, false, err
 	}
 	log, err := os.OpenFile(s.Log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return Proc{}, err
+		return Proc{}, false, err
 	}
 	defer log.Close()
 	c := exec.Command("sh", "-c", s.Command)
@@ -61,7 +92,7 @@ func Start(ctx context.Context, s Spec) (Proc, error) {
 	c.Stdout, c.Stderr = log, log
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := c.Start(); err != nil {
-		return Proc{}, fmt.Errorf("starting %q: %w", s.Command, err)
+		return Proc{}, false, fmt.Errorf("starting %q: %w", s.Command, err)
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- c.Wait() }()
@@ -69,42 +100,83 @@ func Start(ctx context.Context, s Spec) (Proc, error) {
 	if p.Start, err = platform.ProcessIdentity(p.PID); err != nil {
 		p.Start = ""
 	}
-	fail := func(why string) (Proc, error) {
-		return p, fmt.Errorf("%s → its log is %s", why, s.Log)
+	// A failed server is stopped as a group: a leader that exited can leave children behind.
+	fail := func(why string) (Proc, bool, error) {
+		Stop(p, 0)
+		return p, false, fmt.Errorf("%s → its log is %s", why, s.Log)
 	}
-	if s.Ready == "" && s.ReadyArgv == nil {
-		select {
-		case err := <-exited:
-			return fail(fmt.Sprintf("the server exited at once (%v)", err))
-		case <-time.After(settle):
-			return p, nil
-		case <-ctx.Done():
-			Stop(p, 0)
-			return p, ctx.Err()
-		}
-	}
-	deadline := time.Now().Add(readyLimit)
-	for {
+	ready := func(ctx context.Context) bool {
 		probe := subprocess.Cmd{Argv: []string{"sh", "-c", s.Ready}, Dir: s.Dir, Env: s.Env}
 		if s.ReadyArgv != nil {
 			probe.Argv = s.ReadyArgv
 		}
-		if probe.Run(ctx) == nil {
-			return p, nil
+		return probe.Run(ctx) == nil
+	}
+	what := "ready"
+	if s.Ready == "" && s.ReadyArgv == nil {
+		if s.Listening == nil {
+			select {
+			case err := <-exited:
+				return fail(fmt.Sprintf("the server exited at once (%v)", err))
+			case <-time.After(settle):
+				return p, false, nil
+			case <-ctx.Done():
+				Stop(p, 0)
+				return p, false, ctx.Err()
+			}
+		}
+		ready, what = s.Listening, "listening on its port"
+	}
+	deadline := time.Now().Add(readyLimit)
+	for {
+		// Each attempt is bounded by what is left of the limit, so a hung probe cannot outlast it.
+		actx, cancel := context.WithDeadline(ctx, deadline)
+		ok := ready(actx)
+		cancel()
+		// An exit wins over a passing check: whatever answered was not this server.
+		select {
+		case err := <-exited:
+			return fail(fmt.Sprintf("the server exited before it was %s (%v)", what, err))
+		default:
+		}
+		if ok {
+			return p, true, nil
+		}
+		if ctx.Err() != nil {
+			Stop(p, 0)
+			return p, false, ctx.Err()
+		}
+		if !time.Now().Before(deadline) {
+			return fail(fmt.Sprintf("the server was not %s within %s", what, limitText(readyLimit)))
 		}
 		select {
 		case err := <-exited:
-			return fail(fmt.Sprintf("the server exited before it was ready (%v)", err))
+			return fail(fmt.Sprintf("the server exited before it was %s (%v)", what, err))
 		case <-ctx.Done():
 			Stop(p, 0)
-			return p, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-		if time.Now().After(deadline) {
-			Stop(p, 0)
-			return fail("the server was not ready within 2 minutes")
+			return p, false, ctx.Err()
+		case <-time.After(readyEvery):
 		}
 	}
+}
+
+func limitText(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		return fmt.Sprintf("%d minutes", int(d/time.Minute))
+	}
+	return d.String()
+}
+
+// Dial reports whether something accepts a TCP connection on the loopback port, over IPv4 or IPv6.
+func Dial(ctx context.Context, port int) bool {
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		d := net.Dialer{Timeout: 250 * time.Millisecond}
+		if c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port))); err == nil {
+			c.Close()
+			return true
+		}
+	}
+	return false
 }
 
 func groupExists(pgid int) bool {

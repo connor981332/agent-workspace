@@ -81,10 +81,12 @@ install = "echo installed >> $WORK/web-installs"
 
 [projects.web.servers.app]
 command = "echo web >> $WORK/starts; exec sleep 60 # {port}"
+wait_for_port = false
 port = 37951
 
 [projects.web.servers.extra]
 command = "exec sleep 60 # {port}"
+wait_for_port = false
 port = 37952
 
 [projects.api]
@@ -94,6 +96,7 @@ install_stamp = ["README.md"]
 
 [projects.api.servers.backend]
 command = "echo api >> $WORK/starts; exec sleep 60 # {port}"
+wait_for_port = false
 port = 37953
 
 [projects.plain]
@@ -101,6 +104,7 @@ directory = "plain"
 
 [projects.plain.servers.app]
 command = "exec sleep 60 # {port}"
+wait_for_port = false
 port = 37954
 
 [resources.plain]

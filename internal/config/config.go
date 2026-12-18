@@ -251,6 +251,8 @@ type Server struct {
 	OwnerPort int      `json:"owner_port"`
 	After     []string `json:"after"`
 	Ready     string   `json:"ready"`
+	// WaitForPort, the default, waits for a server with no ready command to listen on its port.
+	WaitForPort bool `json:"wait_for_port"`
 }
 
 type Resource struct {
@@ -1055,6 +1057,10 @@ func (c *Config) check(team *doc) Errors {
 	for _, project := range sortedMap(c.Projects) {
 		for _, sname := range sortedMap(c.Projects[project].Servers) {
 			id := project + "." + sname
+			if srv := c.Projects[project].Servers[sname]; srv.Ready != "" && !srv.WaitForPort {
+				fail(Path{"projects", project, "servers", sname, "wait_for_port"}, "wait_for_port = false has no effect: the ready command decides when this server is ready",
+					"remove wait_for_port, or remove ready to report the start as not verified")
+			}
 			for i, a := range c.Projects[project].Servers[sname].After {
 				target := a
 				if !strings.Contains(a, ".") {

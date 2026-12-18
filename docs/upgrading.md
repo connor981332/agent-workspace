@@ -23,6 +23,14 @@ command of a new version backs up the state to `state.db.bak-<schema>` and migra
 `aw upgrade` only goes forward. To go back, restore `.aw/version` and `.aw/lock` from Git. A binary
 that finds state newer than it knows goes read-only and protects every lane.
 
+## Servers that do not listen on their port
+
+Since 1.0, a server with no `ready` command counts as started once it accepts connections on its
+seat's port, instead of once it has stayed up for 100 ms. A server that binds a different port,
+never listens, or binds later than 2 minutes now fails to start. Give it a `ready` command that
+checks what it does, or set `wait_for_port = false` to keep the old behavior: its start is then
+reported as not verified.
+
 ## A managed file you edited
 
 `aw` never overwrites a managed file that was edited by hand. It lists the file, and you choose, by

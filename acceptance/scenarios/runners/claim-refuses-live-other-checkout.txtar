@@ -33,6 +33,7 @@ runner = "devcontainer"
 
 [projects.solo.servers.app]
 command = "echo $$ > $WORK/server.pid; exec sleep 60 # {port}"
+wait_for_port = false
 port = 3000
 
 [resources.stack]
