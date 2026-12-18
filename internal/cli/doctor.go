@@ -22,7 +22,8 @@ func newDoctorCmd() *cobra.Command {
 launcher, the state, the .gitignore entries, Git and the tools bin/aw needs. It also dry-runs lane
 creation in each project, and lists branches and worktrees that a failed lane left behind.
 
-It only reads, so it is safe before setup and from any lane. It exits 1 if any check fails.`,
+It only reads, so it is safe before setup and from any lane, and it never uses the network. It
+exits 1 if any check fails. aw doctor git <project> checks a project's remote, within a time limit.`,
 		Args: cobra.NoArgs,
 		RunE: run(func(cmd *cobra.Command, _ []string) error {
 			cwd, err := os.Getwd()
@@ -60,6 +61,7 @@ It only reads, so it is safe before setup and from any lane. It exits 1 if any c
 			return nil
 		}),
 	}
+	cmd.AddCommand(newDoctorGitCmd())
 	cmd.Flags().BoolVar(&projects, "projects", false, "audit the projects for what would collide in lanes (it only reads files)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the checks as JSON")
 	cmd.Flags().BoolVar(&timings, "timings", false, "also time each phase, to diagnose a slow workspace")

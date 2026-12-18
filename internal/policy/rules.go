@@ -675,7 +675,12 @@ func gitRule(s Scope, c shell.Command) Decision {
 	for _, kv := range config {
 		key, _, _ := strings.Cut(strings.ToLower(kv), "=")
 		if shared && (key == "core.hookspath" || key == "core.fsmonitor" || key == "core.sshcommand" || strings.HasPrefix(key, "alias.")) {
-			return deny("git", problem.Errorf("git -c %s changes how Git runs hooks or commands, which bypasses the workspace's protections", key).WithFix("run git without it").Protecting("the workspace's protections, which Git's hooks enforce"))
+			fix := "run git without it"
+			if key == "core.sshcommand" {
+				// The usual reason is a bounded, non-interactive check of the remote (#210).
+				fix = "to check whether the remote answers, without prompts and within a time limit, run bin/aw doctor git <project> --timeout 20s; otherwise run git without it"
+			}
+			return deny("git", problem.Errorf("git -c %s changes how Git runs hooks or commands, which bypasses the workspace's protections", key).WithFix(fix).Protecting("the workspace's protections, which Git's hooks enforce"))
 		}
 	}
 	if unknown {
