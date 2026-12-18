@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
@@ -19,18 +20,19 @@ import (
 	"github.com/connor981332/agent-workspace/internal/workspace"
 )
 
-// Park shelves a lane on purpose: it is protected from cleanup until it is unparked (R79). (M4
-// adds releasing its leases and stopping its servers.)
-func (m *Manager) Park(ctx context.Context, l state.Lane) (state.Lane, error) {
+// Park shelves a lane on purpose: it is protected from cleanup until it is unparked (R79). It
+// returns what the lane held when it was parked, read in the same transaction, for the caller to
+// give back: a later holder of the same slot is never among them.
+func (m *Manager) Park(ctx context.Context, l state.Lane) (state.Lane, broker.Holdings, error) {
+	var h broker.Holdings
 	switch l.State {
-	case state.LaneParked:
-		return l, nil
 	case state.LanePool:
-		return l, fmt.Errorf("lane %s is in the pool, with no work to park", Dir(l.Number, m.Cfg.Lanes.Max))
+		return l, h, fmt.Errorf("lane %s is in the pool, with no work to park", Dir(l.Number, m.Cfg.Lanes.Max))
 	case state.LaneClaiming:
-		return l, fmt.Errorf("lane %s is still being created → retry in a moment", l.Name)
+		return l, h, fmt.Errorf("lane %s is still being created → retry in a moment", l.Name)
 	}
-	return m.setState(ctx, l, state.LaneParked)
+	l, err := m.setState(ctx, l, state.LaneParked, &h)
+	return l, h, err
 }
 
 // Unpark returns a parked lane to working.
@@ -38,10 +40,12 @@ func (m *Manager) Unpark(ctx context.Context, l state.Lane) (state.Lane, error) 
 	if l.State != state.LaneParked {
 		return l, fmt.Errorf("lane %s is not parked", l.Name)
 	}
-	return m.setState(ctx, l, state.LaneClaimed)
+	return m.setState(ctx, l, state.LaneClaimed, nil)
 }
 
-func (m *Manager) setState(ctx context.Context, l state.Lane, s string) (state.Lane, error) {
+// setState moves l to state s if it is still the same allocation in the same state. With held, it
+// also reads what the lane holds in that transaction.
+func (m *Manager) setState(ctx context.Context, l state.Lane, s string, held *broker.Holdings) (state.Lane, error) {
 	err := m.Store.Write(ctx, func(tx *sql.Tx) error {
 		cur, err := state.LaneByNumber(tx, l.Number)
 		if err != nil {
@@ -49,6 +53,15 @@ func (m *Manager) setState(ctx context.Context, l state.Lane, s string) (state.L
 		}
 		if !sameAllocation(cur, l) || cur.State != l.State {
 			return fmt.Errorf("lane %s changed while this ran → run the command again", Dir(l.Number, m.Cfg.Lanes.Max))
+		}
+		if held != nil {
+			if *held, err = broker.LaneHoldings(tx, cur.Number); err != nil {
+				return err
+			}
+		}
+		if cur.State == s {
+			l = cur
+			return nil
 		}
 		cur.State, cur.Updated = s, state.Now()
 		l = cur
@@ -160,6 +173,9 @@ type Finished struct {
 	Already bool              `json:"already"` // the same heads were already handed off
 	// Released says the session that finished no longer holds the lane.
 	Released bool `json:"released"`
+	// Holdings is what the lane held when it was released, for the caller to give back. It is empty
+	// when another session still holds the lane, or the lane moved on to another allocation.
+	Holdings broker.Holdings `json:"-"`
 	// Incomplete says the lane's setup had not completed. The work is handed off as it is: its
 	// branches are what is reviewed, and setup is for working in the lane.
 	Incomplete bool `json:"incomplete,omitempty"`
@@ -237,11 +253,11 @@ func (m *Manager) Finish(ctx context.Context, l state.Lane, o FinishOptions) (*F
 	if h, err := state.LatestHandoff(m.Store.DB(), l.Number, l.Generation); err == nil && h.Archived == "" {
 		var old map[string]string
 		if json.Unmarshal([]byte(h.Heads), &old) == nil && sameHeads(old, heads) && h.Summary == o.Summary && h.Plan == plan {
-			released, err := m.release(ctx, o.Who, l)
+			released, held, err := m.release(ctx, o.Who, l)
 			if l.State == state.LaneClaimed {
 				l.State = Ready
 			}
-			return &Finished{Lane: l, Heads: heads, Summary: h.Summary, Plan: h.Plan, Already: true, Released: released}, err
+			return &Finished{Lane: l, Heads: heads, Summary: h.Summary, Plan: h.Plan, Already: true, Released: released, Holdings: held}, err
 		}
 	}
 	// The heads must not move while the handoff is written: read them again under the lock.
@@ -268,34 +284,60 @@ func (m *Manager) Finish(ctx context.Context, l state.Lane, o FinishOptions) (*F
 	if err != nil {
 		return nil, err
 	}
-	released, err := m.release(ctx, o.Who, l)
+	released, held, err := m.release(ctx, o.Who, l)
 	if l.State == state.LaneClaimed {
 		l.State = Ready // what the lane now is, unless another session holds it
 	}
-	return &Finished{Lane: l, Heads: heads, Summary: o.Summary, Plan: plan, Incomplete: incomplete, Released: released}, err
+	return &Finished{Lane: l, Heads: heads, Summary: o.Summary, Plan: plan, Incomplete: incomplete, Released: released, Holdings: held}, err
 }
 
-// release ends who's hold on lane l, if it has one, and says whether it did.
-func (m *Manager) release(ctx context.Context, who sessions.Identity, l state.Lane) (bool, error) {
-	if !who.Known() {
-		return false, nil
-	}
+// release ends who's hold on lane l, if it has one, and says whether it did. In the same
+// transaction it reads what the lane holds, for the caller to give back, unless the slot has moved
+// on to another allocation or another session still holds the lane.
+func (m *Manager) release(ctx context.Context, who sessions.Identity, l state.Lane) (bool, broker.Holdings, error) {
 	done := false
+	var held broker.Holdings
 	err := m.Store.Write(ctx, func(tx *sql.Tx) error {
-		s, err := state.SessionByHarnessID(tx, who.Harness, who.Session)
+		done, held = false, broker.Holdings{}
+		cur, err := state.LaneByNumber(tx, l.Number)
 		if errors.Is(err, state.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if s.Pair || s.Lane != l.Number || s.LaneGeneration != l.Generation || s.Released != "" {
-			return nil
+		if !sameAllocation(cur, l) {
+			return nil // a later allocation's sessions and seats are not this handoff's
 		}
-		done = true
-		return state.ReleaseSession(tx, s.ID)
+		if who.Known() {
+			s, err := state.SessionByHarnessID(tx, who.Harness, who.Session)
+			if err != nil && !errors.Is(err, state.ErrNotFound) {
+				return err
+			}
+			if err == nil && !s.Pair && s.Lane == cur.Number && s.LaneGeneration == cur.Generation && s.Released == "" {
+				done = true
+				if err := state.ReleaseSession(tx, s.ID); err != nil {
+					return err
+				}
+			}
+		}
+		held, err = unheldHoldings(tx, cur)
+		return err
 	})
-	return done, err
+	return done, held, err
+}
+
+// unheldHoldings reads what lane l holds, in the transaction that released a hold on it, unless a
+// session still holds it: that session's seats and servers stay.
+func unheldHoldings(tx *sql.Tx, l state.Lane) (broker.Holdings, error) {
+	all, err := state.Sessions(tx)
+	if err != nil {
+		return broker.Holdings{}, err
+	}
+	if slices.ContainsFunc(all, func(s state.Session) bool { return s.Holds(l) }) {
+		return broker.Holdings{}, nil
+	}
+	return broker.LaneHoldings(tx, l.Number)
 }
 
 func repoKey(r state.LaneRepo) string {
