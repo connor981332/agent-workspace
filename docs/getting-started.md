@@ -102,7 +102,8 @@ local_files = ["schema.graphqls"]      # copied into each lane, as a clone where
 | `aw push [--as <name>]` | Pushes the lane's branches. `--as` gives the checked-out one your team's branch name. |
 | `aw finish` | Hands a lane off for review. |
 | `aw sweep`, `aw sweep --apply` | Shows, then does, the cleanup of lanes proven merged. |
-| `aw doctor` | Checks the workspace and this machine, and names the fix for each problem. |
+| `aw doctor` | Checks the workspace and this machine, and names the fix for each problem. It never uses the network. |
+| `aw doctor git <project> [--timeout 20s]` | Checks that a project's remote answers, with no prompts and within the time limit, and names the fix when it does not. |
 
 An agent in your checkout can start, park and clean up lanes for you: ask it to. Commands that take a
 running session's work away go to you for approval. Read the [safety model](safety.md) before relying on any of this: the

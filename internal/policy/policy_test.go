@@ -919,3 +919,30 @@ func TestBrokenConfiguration(t *testing.T) {
 		}
 	}
 }
+
+// TestSSHCommandOverridePointsAtDoctorGit: an arbitrary SSH command stays refused, and the refusal
+// names the supported, bounded check of the remote that the override was usually reaching for
+// (#210).
+func TestSSHCommandOverridePointsAtDoctorGit(t *testing.T) {
+	f := newFixture(t)
+	for _, s := range []Scope{f.scope(Lane), {Role: Pair, Owner: f.owner, Home: f.home, Safeguards: []string{"git-safety"}}} {
+		cwd := f.lane
+		if s.Role == Pair {
+			cwd = f.owner
+		}
+		for _, cmd := range []string{
+			`git -c core.sshCommand="ssh -o ConnectTimeout=10 -o BatchMode=yes" ls-remote origin refs/heads/master`,
+			`git -c core.sshcommand="sh -c 'touch /tmp/x'" fetch`,
+		} {
+			d := Decide(s, Call{Tool: Shell, Cwd: cwd, Command: cmd})
+			if d.Verdict != Deny || !strings.Contains(d.Message(), "bin/aw doctor git <project>") {
+				t.Errorf("%s (%v): got %s: %s", cmd, s.Role, d.Verdict, d.Message())
+			}
+		}
+	}
+	// The other overrides keep their plain fix.
+	d := Decide(f.scope(Lane), Call{Tool: Shell, Cwd: f.lane, Command: "git -c core.hooksPath=/dev/null commit -m x"})
+	if d.Verdict != Deny || strings.Contains(d.Message(), "doctor git") {
+		t.Errorf("got %s: %s", d.Verdict, d.Message())
+	}
+}

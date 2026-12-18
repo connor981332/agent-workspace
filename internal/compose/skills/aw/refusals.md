@@ -10,4 +10,6 @@ aw's hooks are guardrails for agents that cooperate, not a sandbox. Each message
 - **A hard stop:** turning off aw's own guards is refused outright. Do not try another way. Tell the human what you were trying to do.
 - **Queued:** `bin/aw serve` exits with status 3 when every seat is taken. That is a wait, not a failure: see `running.md`.
 
+A Git command that stalls on the remote, such as a pull, fetch or push waiting on SSH: do not set `core.sshCommand` to add timeouts, which is a hard stop. Run `bin/aw doctor git <project>`: it asks the remote for one ref with no prompts, stops everything it started at `--timeout` (default 20s), and names the fix, such as loading an SSH key or checking the network. Plain `bin/aw doctor` never uses the network.
+
 If you are unsure where you are, run `bin/aw whoami`. If aw itself seems broken, `bin/aw doctor` names the fix for each problem it finds, and only reads.
