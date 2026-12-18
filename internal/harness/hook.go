@@ -89,6 +89,10 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 		capturePurpose(p) // advice for the dashboard: whatever happens here, the prompt goes through
 		return Allow
 	}
+	if p.Event == Stop && p.Harness == "codex" {
+		clearApprovalWaiting(p)
+		return Allow
+	}
 	if p.Event == PermissionRequest {
 		noteAsked(p) // Codex is asking the human: aw approve may now run the call it stands for
 		return Allow // and Codex's own prompt decides
@@ -118,8 +122,8 @@ func hook(args []string, version string, stdin io.Reader, stdout, stderr io.Writ
 			d = policy.Decide(*scope, p.Call)
 		} else {
 			t.Mark("decide")
-			if notes.session != 0 {
-				_ = state.RecordSessionWaiting(notes.stateDir, notes.session, waitingText(d.Message()))
+			if notes.waiting != "" {
+				_ = state.RecordSessionWaiting(notes.stateDir, notes.session, "")
 			}
 			if notes.touch > 0 {
 				_ = state.TouchLeases(notes.stateDir, notes.touch) // as for any other call

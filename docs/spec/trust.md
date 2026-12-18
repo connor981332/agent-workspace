@@ -67,7 +67,15 @@ human to run this in their own terminal" is a bug, except in the cases below.
   Code and Grok take a hook's question. OpenCode's plugin asks through OpenCode's permission prompt.
   Codex cannot be asked by a hook, so for a shell command aw rewrites the call to `aw approve <code>`,
   which a rule aw writes (`.codex/rules/aw.rules`) makes Codex ask about; Codex's approval hook tells
-  aw it asked, and only then does `aw approve` run the stored command, once, for that session.
+  aw it asked, and only then does `aw approve` run the stored command in its original directory,
+  once, for that session. An ordinary command approval gives the session no ongoing authority.
+  Codex still applies its own sandbox policy.
+- **Codex's waiting status follows its approval hook.** A rewrite alone can still be refused or
+  run without prompting when the rule is missing. aw records the waiting status when Codex's
+  `PermissionRequest` hook confirms the request, and clears it when the session continues or the
+  turn ends. If `aw approve` reports that Codex did not ask, have the workspace owner refresh the
+  rule and hooks with `aw setup`, then restart Codex in the trusted project and review and trust
+  aw's hooks in `/hooks` before retrying the original command.
 - **What still cannot be asked is refused, and the refusal says why.** A Codex file edit
   (`apply_patch`), a Codex older than 0.131.0 (which would run the original call instead of the
   rewrite), an OpenCode or a plugin without the permission prompt, and a declared harness refuse a
