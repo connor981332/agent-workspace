@@ -54,10 +54,10 @@ type attachedInfo struct {
 // findAttachment reports the lane this session is attached to. It only reads, and it infers nothing
 // from a record that is stale or ambiguous: it says so instead. A session with no record is placed by
 // its directory: unrecordedPair says that makes it a pair session.
-func findAttachment(stateDir string, max int, pairDefault, unrecordedPair bool) (lane *attachedInfo, isPair bool, warned []string) {
+func findAttachment(getenv func(string) string, stateDir string, max int, pairDefault, unrecordedPair bool) (lane *attachedInfo, isPair bool, warned []string) {
 	warnings := []string{}
 	pair := false
-	ids, err := sessions.IssuedBy(os.Getenv)
+	ids, err := sessions.IssuedBy(getenv)
 	if err != nil || len(ids) == 0 {
 		return nil, false, warnings
 	}
@@ -70,7 +70,9 @@ func findAttachment(stateDir string, max int, pairDefault, unrecordedPair bool) 
 	defer func() { isPair = isPair || unrecordedPair && !recorded }()
 	var found []*attachedInfo
 	for _, id := range ids {
-		rec, err := state.SessionByHarnessID(store.DB(), id.Harness, id.ID)
+		// Lookup, as hooks and holders do: before the first hook records the harness's own ID, the
+		// record is under the name aw made up at launch.
+		rec, _, err := sessions.Lookup(store.DB(), getenv, id.Harness, id.ID)
 		if err != nil {
 			continue
 		}
@@ -109,6 +111,24 @@ func findAttachment(stateDir string, max int, pairDefault, unrecordedPair bool) 
 		return found[0], pair, warnings
 	}
 	return nil, pair, warnings
+}
+
+// sessionLabel is the session the environment says this is, as <harness>:<session id>: the same
+// identity attach and the hooks use, so the harness's own ID rather than the name aw made up at
+// launch. It is only a label, never authority. When the environment names no session, several, or
+// one in a form aw cannot read, there is no identity: a malformed Var is still shown as it was,
+// with a warning that it identifies nothing.
+func sessionLabel(getenv func(string) string) (*string, []string) {
+	ids, err := sessions.IssuedBy(getenv)
+	if err != nil {
+		raw := ui.Clean(getenv(sessions.Var))
+		return &raw, []string{fmt.Sprintf("%s is not <harness>:<session id>, so this session cannot be identified", sessions.Var)}
+	}
+	if len(ids) != 1 {
+		return nil, nil
+	}
+	label := ui.Clean(ids[0].Harness + ":" + ids[0].ID)
+	return &label, nil
 }
 
 // seatsOf reports a lane's seats. It only reads: a holder that looks dead is mentioned, and left for
@@ -175,12 +195,10 @@ session, and the aw version. It only reads, and it works before setup.`,
 				info.Location = "lane"
 				info.LaneRoot = &ws.LaneRoot
 			}
-			if s := os.Getenv(sessions.Var); s != "" {
-				clean := ui.Clean(s)
-				info.Session = &clean
-			}
+			var label []string
+			info.Session, label = sessionLabel(os.Getenv)
 			if dir, err := ws.StateDir(); err == nil {
-				info.Attached, info.Pair, info.Warnings = findAttachment(dir, c.Lanes.Max, c.User.PairByDefault(), c.User.PairByDefault() && ws.LaneRoot == "")
+				info.Attached, info.Pair, info.Warnings = findAttachment(os.Getenv, dir, c.Lanes.Max, c.User.PairByDefault(), c.User.PairByDefault() && ws.LaneRoot == "")
 				if store, e := state.Open(dir, state.ReadOnly); e == nil {
 					ids, _ := sessions.IssuedBy(os.Getenv)
 					if len(ids) == 1 {
@@ -193,6 +211,10 @@ session, and the aw version. It only reads, and it works before setup.`,
 					store.Close()
 				}
 			}
+			if info.Warnings == nil {
+				info.Warnings = []string{}
+			}
+			info.Warnings = append(info.Warnings, label...)
 			info.Seats = []served{}
 			if ws.LaneRoot != "" {
 				if dir, err := ws.StateDir(); err == nil {
