@@ -221,17 +221,22 @@ func (m *Manager) Use(ctx context.Context, n int, projects []string) (*Used, err
 			recorded = append(recorded, lifecycle.FreshSteps(m.Cfg, p.project)...) // a new worktree is set up, not reset
 		}
 		setup, err := state.LaneSetup(tx, n)
-		if errors.Is(err, state.ErrNotFound) {
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			return err
+		}
+		// A recycled lane whose claim recorded no setup still resets the data it kept (#192).
+		fromPool, err := state.GenerationReused(tx, n, lane.Generation)
+		if err != nil {
+			return err
+		}
+		if setup.Generation != lane.Generation {
 			// A lane whose claim had no steps: these are its first.
-			names := lifecycle.Names(lifecycle.LanePlan(m.Cfg, false, hooks, have, nil))
+			names := lifecycle.Names(lifecycle.LanePlan(m.Cfg, fromPool, hooks, have, recorded))
 			if len(names) == 0 {
 				return nil
 			}
-			return state.PlanSetup(tx, n, lane.Generation, false, names)
-		} else if err != nil {
-			return err
+			return state.PlanSetup(tx, n, lane.Generation, fromPool, names)
 		}
-		fromPool := setup.FromPool && setup.Generation == lane.Generation
 		return state.AddSetupSteps(tx, n, lane.Generation, lifecycle.Names(lifecycle.LanePlan(m.Cfg, fromPool, hooks, have, recorded)))
 	})
 	if err != nil {

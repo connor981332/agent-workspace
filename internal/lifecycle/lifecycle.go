@@ -682,8 +682,12 @@ func (r *Runner) begin(ctx context.Context) (*begun, error) {
 			if alive(s) && s.PID != pid {
 				return ErrRunning
 			}
-			b.fromPool = s.FromPool && s.Generation == r.Lane.Generation
 		} else if !errors.Is(err, state.ErrNotFound) {
+			return err
+		}
+		// A recycled lane's data is reset, not kept, even when its claim recorded no setup (#192).
+		var err error
+		if b.fromPool, err = state.GenerationReused(tx, r.Lane.Number, r.Lane.Generation); err != nil {
 			return err
 		}
 		if err := state.PlanSetup(tx, r.Lane.Number, r.Lane.Generation, b.fromPool, Names(r.plan(tx, b.fromPool))); err != nil {

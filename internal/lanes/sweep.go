@@ -1245,7 +1245,7 @@ func (m *Manager) Data() *providers.Set {
 func (m *Manager) ProviderLane(l state.Lane) providers.Lane {
 	root := m.Root(l.Number)
 	dir, _ := m.StateDir(l.Number)
-	return providers.Lane{Number: l.Number, Dir: Dir(l.Number, m.Cfg.Lanes.Max), Name: l.Name, Root: root, State: dir}
+	return providers.Lane{Number: l.Number, Dir: Dir(l.Number, m.Cfg.Lanes.Max), Name: l.Name, Root: root, State: dir, Generation: l.Generation}
 }
 
 // teardown runs the workspace's teardown hook. It must be safe to rerun: a failure keeps the lane,
