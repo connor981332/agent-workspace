@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
+	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
@@ -435,8 +436,12 @@ func newParkCmd(unpark bool) *cobra.Command {
 			if unpark {
 				l, err = m.Unpark(cmd.Context(), l)
 			} else {
-				if err = w.Broker().ReleaseLane(cmd.Context(), l.Number); err == nil {
-					l, err = m.Park(cmd.Context(), l)
+				var held broker.Holdings
+				if l, held, err = m.Park(cmd.Context(), l); err == nil {
+					// Exactly what the lane held when it was parked; a later holder of the slot keeps its own.
+					if err = w.Broker().ReleaseHoldings(cmd.Context(), held); err != nil {
+						err = problem.Errorf("lane %s is parked, but its seats could not be given back (%v)", l.Name, err).WithFix("run aw park again")
+					}
 				}
 			}
 			if err != nil {
@@ -506,7 +511,7 @@ work, is on a branch that is not the lane's, or changes while it runs.`,
 			}
 			// After the handoff is on record: a failure here loses nothing, and running aw finish again
 			// retries it.
-			if err := w.Broker().ReleaseLane(cmd.Context(), l.Number); err != nil {
+			if err := w.Broker().ReleaseHoldings(cmd.Context(), f.Holdings); err != nil {
 				return fmt.Errorf("the handoff is written, but this lane's seats could not be released (%v) → run aw finish again", err)
 			}
 			if asJSON {
@@ -595,8 +600,8 @@ itself, or end first.`,
 			if err != nil {
 				return err
 			}
-			if d.Released && w.Broken == nil && !laneHeld(w, *d.Lane) {
-				if err := w.Broker().ReleaseLane(cmd.Context(), d.Lane.Number); err != nil {
+			if d.Released && w.Broken == nil {
+				if err := w.Broker().ReleaseHoldings(cmd.Context(), d.Holdings); err != nil {
 					return fmt.Errorf("the lane is released, but its seats could not be given back (%v) → run aw detach again", err)
 				}
 			}
@@ -634,11 +639,6 @@ itself, or end first.`,
 
 // laneHeld keeps shared seats while any other session still holds the lane. If state cannot be
 // read, leave the seats for normal recovery instead of stopping another session's resources.
-func laneHeld(w *app.App, l state.Lane) bool {
-	all, err := state.Sessions(w.Store.DB())
-	return err != nil || slices.ContainsFunc(all, func(s state.Session) bool { return s.Holds(l) })
-}
-
 // journalSummary is the first line of a journal entry's detail, which can hold a hook's whole
 // output: the report repeats every sweep, so it shows one line, and aw sweep --json has the rest.
 func journalSummary(detail string) string {
