@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -211,8 +210,8 @@ func (a *App) openForWrite(ctx context.Context) error {
 	return nil
 }
 
-// checkSandbox names the setting to change when Codex's sandbox keeps the state directory read-only
-// (plan risk 7): SQLite's own error would say only that it cannot write.
+// checkSandbox catches a failed filesystem write before SQLite opens the state.
+// The tool process can see the error but cannot identify which policy caused it.
 func checkSandbox(dir string) error {
 	if codex, _ := descriptor.Get("codex"); os.Getenv(codex.SessionEnv) == "" {
 		return nil
@@ -222,9 +221,8 @@ func checkSandbox(dir string) error {
 	}
 	f, err := os.CreateTemp(dir, ".sandbox-probe-*")
 	if err != nil {
-		root := filepath.Dir(dir)
-		return problem.Errorf("aw cannot write its state in %s, because Codex's sandbox keeps it read-only", dir).
-			WithFix(fmt.Sprintf("start Codex with -c 'sandbox_workspace_write.writable_roots=[\"%s\"]', or add that to its configuration", root)).
+		return problem.Errorf("aw cannot write its state in %s: %v", dir, err).
+			WithFix("use a fresh Codex session launched by aw with access to this directory, or use the host's approval for this operation if it enforces the restriction").
 			Protecting("the state, which aw writes only where it can do so whole")
 	}
 	f.Close()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -403,7 +404,11 @@ func open(cmd *cobra.Command, w *app.App, l state.Lane, harnessName, prompt stri
 	stderr.Printf("aw: opening lane %s with %s\n", ui.Clean(l.Name), harnessLabel(harnessName))
 	m := w.Lanes()
 	env := append(append(os.Environ(), sessions.Env(harnessName, id, os.Getpid())...), "PWD="+root)
-	argv := append([]string{harnessName}, app.PromptArgs(harnessName, text)...)
+	args := app.PromptArgs(harnessName, text)
+	if harnessName == "codex" {
+		args = app.HarnessArgs(harnessName, m.SandboxRoots(filepath.Base(root)), args)
+	}
+	argv := append([]string{harnessName}, args...)
 	if harnessName == app.ShellHarness {
 		env = append(env, laneShellEnv(m, l.Number)...)
 		argv = []string{path}

@@ -215,7 +215,7 @@ func RunWith(ctx context.Context, dir, version string, o Options) *Report {
 				Fix: "aw doctor --json explains each; aw audit walks through them with you"})
 		}
 	}
-	checkSandboxes(ctx, ws.Owner, c, add)
+	checkSandboxes(ctx, ws.Owner, stateDir, c, add)
 	checkForge(ctx, ws.Owner, c, add)
 	checkOwnerCheckout(ctx, ws, c, o.Lanes, add)
 	checkPrerequisites(ctx, ws, c, stateDir, o.Prerequisites, add)
@@ -606,23 +606,26 @@ func checkDevcontainers(owner string, c *config.Config, add func(Check)) {
 	}
 }
 
-// checkSandboxes says when Codex's sandbox would keep aw's state read-only (plan risk 7). Before
-// aw setup the file is simply not there yet, so that is not a problem.
-func checkSandboxes(ctx context.Context, owner string, c *config.Config, add func(Check)) {
+// checkSandboxes inspects on-disk settings. A running harness can have a different
+// permission profile or be constrained by the environment that launched it.
+func checkSandboxes(ctx context.Context, owner, stateDir string, c *config.Config, add func(Check)) {
 	if c == nil {
 		return
 	}
-	if _, err := os.Stat(filepath.Join(owner, sandbox.CodexFile)); err != nil {
-		add(Check{Name: "harness sandboxes", Status: Info, Message: "not configured yet: bin/aw setup does it"})
-		return
+	if stateDir != "" {
+		listed, err := sandbox.CodexListsWritableDir(owner, stateDir)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			add(Check{Name: "harness sandboxes", Status: Info, Message: "Codex sandbox settings are missing from the owner checkout", Fix: "run bin/aw setup"})
+		case err != nil:
+			add(Check{Name: "harness sandboxes", Status: Warn, Message: fmt.Sprintf("cannot read Codex sandbox settings in %s: %v", sandbox.CodexFile, err)})
+		case !listed:
+			add(Check{Name: "harness sandboxes", Status: Warn, Message: fmt.Sprintf("%s does not list the aw state directory %s under sandbox_workspace_write.writable_roots", sandbox.CodexFile, stateDir),
+				Fix: "run bin/aw setup, or add the state directory if you manage this file"})
+		default:
+			add(Check{Name: "harness sandboxes", Status: OK, Message: sandbox.CodexFile + " lists the aw state directory; effective session permissions depend on the harness and its environment"})
+		}
 	}
-	roots := []string{filepath.Join(owner, ".git")}
-	if missing := sandbox.Missing(owner, roots); len(missing) > 0 {
-		add(Check{Name: "harness sandboxes", Status: Warn, Message: fmt.Sprintf("%s does not allow %s, so a sandboxed Codex cannot write aw's state", sandbox.CodexFile, strings.Join(missing, ", ")),
-			Fix: "add it to sandbox_workspace_write.writable_roots"})
-		return
-	}
-	add(Check{Name: "harness sandboxes", Status: OK, Message: "Codex and Claude Code may write the lane, the state and the Git directories"})
 	checkClaudeDirs(ctx, owner, c, add)
 }
 

@@ -1,5 +1,5 @@
-# Codex's sandbox keeps .git read-only by default, and aw's state is under it. aw says which setting
-# to change, rather than passing on SQLite's error.
+# A state write can fail under Codex because of filesystem permissions or an outer sandbox.
+# Report the failing operation and scoped recovery without assuming which rule denied it.
 # req: R14
 # source: C1 test_codex_read_only_gate_names_the_writable_root_setting
 # milestone: M3
@@ -10,8 +10,9 @@ exec aw attach 'first'
 chmod 555 $OWNER/.git/aw
 env CODEX_THREAD_ID=thread-1
 ! exec aw attach 'add feature flag'
-stderr 'sandbox_workspace_write.writable_roots'
-stderr '\.git"'
+stderr 'cannot write its state in .*\.git/aw:.*permission denied'
+stderr 'fresh Codex session launched by aw'
+! stderr 'Codex.s sandbox keeps it read-only'
 chmod 755 $OWNER/.git/aw
 exec aw attach 'add feature flag'
 stdout 'Claimed lane 02'

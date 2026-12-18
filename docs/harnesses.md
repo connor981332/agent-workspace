@@ -30,7 +30,20 @@ It writes what a sandbox needs if you use one, local to each checkout and kept o
   commands are refused.
 - `.claude/settings.local.json`: `sandbox.filesystem.allowWrite`.
 
-Both list the repositories' Git directories, which hold `aw`'s state, and in a lane its worktrees. If
-your team commits its own `.codex/config.toml`, `aw` leaves it alone and says what to add.
+Both list the repositories' Git directories and, in a lane, that lane's worktrees. When the workspace
+keeps its state in `.aw/state`, the settings list that directory explicitly. If your team supplies
+its own `.codex/config.toml`, `aw` leaves it alone and says what to add.
 
-Codex reads a project's configuration only once you trust the project.
+Start a new lane from the owner terminal with `bin/aw new "purpose" --harness codex`. To return to
+an existing lane after its session and any lane shell have exited, use
+`bin/aw open <lane> --harness codex` from the owner terminal. These launches pass the lane's writable
+roots to Codex at startup. If you start Codex yourself inside `aw new --shell`, Codex relies on its
+own configuration. Trust the lane checkout so Codex can load its local settings, and start a fresh
+session after changing permission settings.
+
+`aw doctor` inspects the owner's local configuration. Effective permissions depend on the running
+harness and the environment that launched it. A managed permission profile or outer sandbox can
+keep the resolved project worktree or shared state read-only even when the generated config lists
+it. Use the host's approval for the specific operation where available, or start a fresh session
+from a terminal with the required access. If the default Go build cache is read-only, set `GOCACHE`
+to an absolute path in a writable cache directory for your lane.

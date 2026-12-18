@@ -16,6 +16,7 @@ import (
 
 	"github.com/connor981332/agent-workspace/internal/harness/descriptor"
 	"github.com/connor981332/agent-workspace/internal/workspace"
+	"github.com/pelletier/go-toml/v2"
 )
 
 // Paths of the two files, relative to a lane root or the owner checkout: the SandboxFile of Claude
@@ -284,16 +285,31 @@ func MissingDirs(root string, dirs []string) []string {
 	return out
 }
 
-// Missing reports the writable paths the Codex configuration in root does not list, for aw doctor.
-func Missing(root string, writable []string) []string {
-	data, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(CodexFile)))
-	var out []string
-	for _, w := range writable {
-		if !bytes.Contains(data, []byte(strconv.Quote(w))) {
-			out = append(out, w)
+// CodexListsWritableDir checks the local declaration used by doctor. The effective
+// permissions depend on Codex's trust, selected profile and any outer sandbox.
+func CodexListsWritableDir(root, dir string) (bool, error) {
+	data, err := os.ReadFile(filepath.Join(root, CodexFile))
+	if err != nil {
+		return false, err
+	}
+	var cfg struct {
+		WorkspaceWrite struct {
+			Roots []string `toml:"writable_roots"`
+		} `toml:"sandbox_workspace_write"`
+	}
+	if err := toml.Unmarshal(data, &cfg); err != nil {
+		return false, err
+	}
+	for _, writable := range cfg.WorkspaceWrite.Roots {
+		if !filepath.IsAbs(writable) {
+			continue
+		}
+		rel, err := filepath.Rel(writable, dir)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true, nil
 		}
 	}
-	return out
+	return false, nil
 }
 
 // Exclude keeps the files out of Git in every worktree of the repository at dir, through the
