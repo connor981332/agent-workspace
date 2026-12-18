@@ -2,11 +2,10 @@ package lanes
 
 import (
 	"database/sql"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/connor981332/agent-workspace/internal/broker"
+	"github.com/connor981332/agent-workspace/internal/gitx/run"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
 )
@@ -184,9 +183,12 @@ func TestFinishReturnsHoldings(t *testing.T) {
 		t.Fatal(err)
 	}
 	seat := addLease(t, m, c.Lane, "db")
-	// A workspace ignores aw's own files; the bare fixture does not.
-	if err := os.WriteFile(filepath.Join(m.WS.Owner, ".git", "info", "exclude"), []byte(".aw/\n.codex/\n"), 0o600); err != nil {
-		t.Fatal(err)
+	// Whatever the fixture's harness setup wrote is committed, as a lane's work would be.
+	g := run.In(c.Root)
+	for _, args := range [][]string{{"add", "-A"}, {"-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "work"}} {
+		if _, err := g.Run(t.Context(), args...); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f, err := m.Finish(t.Context(), c.Lane, FinishOptions{Summary: "done", Who: req.Who})
 	if err != nil {
