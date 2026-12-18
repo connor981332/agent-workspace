@@ -66,10 +66,12 @@ directory = "web"
 
 [projects.web.servers.app]
 command = "echo $$ >> $WORK/pids; exec sleep 60 # {port}"
+wait_for_port = false
 port = 3000
 
 [projects.web.servers.db]
 command = "echo $$ >> $WORK/pids; exec sleep 61 # {port}"
+wait_for_port = false
 port = 5000
 
 [projects.api]

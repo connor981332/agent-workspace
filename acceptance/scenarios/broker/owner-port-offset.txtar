@@ -58,6 +58,7 @@ directory = "api"
 
 [projects.web.servers.app]
 command = "echo $$ >> $WORK/pids; exec sleep 60 # {port}"
+wait_for_port = false
 port = 41847
 owner_port = 41847
 

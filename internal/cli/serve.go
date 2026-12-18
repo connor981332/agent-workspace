@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +34,9 @@ type served struct {
 	Seat     int               `json:"seat"`
 	Token    string            `json:"token,omitempty"`
 	URLs     map[string]string `json:"urls,omitempty"`
+	// Unverified names the servers started on this seat whose readiness nothing checked, as
+	// <project>.<server>: no ready command, and wait_for_port = false or no port.
+	Unverified []string `json:"unverified,omitempty"`
 }
 
 func newServeCmd() *cobra.Command {
@@ -135,10 +139,11 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 				return &queuedError{msg}
 			}
 			l := out.Leases[0]
-			if err := w.Provision(ctx, m, b, r, &l, cmd.ErrOrStderr()); err != nil {
+			unverified, err := w.ProvisionChecked(ctx, m, b, r, &l, cmd.ErrOrStderr())
+			if err != nil {
 				return app.GiveBack(b, h.Lane, r.Name, err)
 			}
-			res := served{Resource: r.Name, Seat: l.Seat, Token: l.Token}
+			res := served{Resource: r.Name, Seat: l.Seat, Token: l.Token, Unverified: unverified}
 			if r.Kind == "process" {
 				res.URLs = app.URLsOf(w.Cfg, r, l)
 			}
@@ -155,7 +160,11 @@ With --wait it waits in the foreground instead. The owner goes to the front of t
 			}
 			for _, full := range r.Servers {
 				if _, name, _ := app.ServerOf(w.Cfg, full); res.URLs[name] != "" {
-					stdout.Printf("  %s %s\n", name, res.URLs[name])
+					mark := ""
+					if slices.Contains(unverified, full) {
+						mark = " (started, not verified ready)"
+					}
+					stdout.Printf("  %s %s%s\n", name, res.URLs[name], mark)
 				}
 			}
 			return nil

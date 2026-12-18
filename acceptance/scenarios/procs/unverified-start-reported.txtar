@@ -1,0 +1,58 @@
+# A server that opts out of the port check, with no ready command, is started but reported as not verified, in text and JSON. wait_for_port = false beside a ready command is a configuration error.
+# req: R36 R93
+# source: spec (no candidate source)
+# milestone: M4
+
+workspace shop --init
+exec aw attach one
+cd .worktrees/01
+exec aw serve late
+stdout 'late http://lane-01.localhost:47751 \(started, not verified ready\)'
+stderr 'readiness was not verified \(wait_for_port = false\)'
+exec aw stop late
+exec aw serve late --json
+json stdout .unverified[0] web.late
+exec aw stop late
+
+cd ../..
+owner-may-change
+cp $WORK/both.toml workspace.toml
+! exec aw config validate
+stdout 'wait_for_port: wait_for_port = false has no effect'
+
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+port_stride = 100
+
+[projects.web]
+directory = "web"
+
+[projects.web.servers.late]
+command = "exec sleep 60 # {port}"
+port = 47651
+wait_for_port = false
+
+[resources.late]
+kind = "process"
+capacity = 1
+servers = ["web.late"]
+-- both.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[projects.web]
+directory = "web"
+
+[projects.web.servers.late]
+command = "exec sleep 60 # {port}"
+port = 47651
+ready = "true"
+wait_for_port = false

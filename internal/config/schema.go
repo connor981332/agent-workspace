@@ -264,7 +264,10 @@ var schema = table("",
 					"port", integer("Base port, used by the owner's seat 0. Seat k uses port + port_stride × k.").between(1, 65535),
 					"owner_port", integer("A process listening here is the owner's copy, started without aw. Literal for host servers; devcontainers add ports.offset.").between(1, 65535),
 					"after", strList("Servers that must start first: <server> in the same project, or <project>.<server>."),
-					"ready", str("A command that exits 0 when the server is ready."),
+					"ready", str("A command that exits 0 when the server is ready. It takes precedence over wait_for_port."),
+					"wait_for_port", boolean("With no ready command, wait (up to 2 minutes) until the server accepts TCP connections on its "+
+						"seat's port before reporting it started; a server in a devcontainer is checked inside the container. false, for a "+
+						"server that does not listen on its port or binds later than that: its start is reported as not verified.").withDefault(true),
 				)),
 		)),
 	"resources", mapOf("Resources lanes queue for. The key names the resource.", nameRE, nameFix,

@@ -1,0 +1,77 @@
+# When the second of two servers fails its readiness, only the servers this start launched stop, the seat goes back, and the failing server's log is named. An occupied port is refused before the server is spawned, and what holds it is left alone.
+# req: R36 R42
+# source: spec (no candidate source)
+# milestone: M4
+
+workspace shop --init
+exec aw attach one
+cd .worktrees/01
+
+# The second server exits after a delay: the first, already listening, is stopped.
+! exec aw serve stack
+stderr 'server web.app did not start'
+stderr 'its log is .*web.app.log'
+stderr 'boom'
+exec aw queue --json
+! stdout 'lane_name'
+! exec awtest-http 127.0.0.1:47735
+
+# Something else holds the app's port: aw refuses before starting app, stops db, and leaves the
+# foreign listener running.
+exec sh $WORK/start.sh
+! exec aw serve held
+stderr 'port 47742 is already in use'
+! exists $WORK/app-started
+! exec awtest-http 127.0.0.1:47745
+exec awtest-http 127.0.0.1:47742
+exec aw queue --json
+! stdout 'lane_name'
+exec sh $WORK/stop.sh
+
+-- start.sh --
+awtest-server -port 47742 -started "$WORK/up" >/dev/null 2>&1 &
+echo $! > "$WORK/foreign.pid"
+i=0
+while [ ! -f "$WORK/up" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+-- stop.sh --
+kill "$(cat "$WORK/foreign.pid")"
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+port_stride = 100
+
+[projects.web]
+directory = "web"
+
+[projects.web.servers.db]
+command = "exec awtest-server -port {port}"
+port = 47635
+
+[projects.web.servers.app]
+command = "echo boom; sleep 1; exit 2"
+port = 47632
+after = ["db"]
+
+[projects.web.servers.db2]
+command = "exec awtest-server -port {port}"
+port = 47645
+
+[projects.web.servers.app2]
+command = "touch $WORK/app-started; exec awtest-server -port {port}"
+port = 47642
+after = ["db2"]
+
+[resources.stack]
+kind = "process"
+capacity = 1
+servers = ["web.app", "web.db"]
+
+[resources.held]
+kind = "process"
+capacity = 1
+servers = ["web.app2", "web.db2"]

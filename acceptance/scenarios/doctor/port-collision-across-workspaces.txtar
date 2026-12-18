@@ -31,6 +31,7 @@ directory = "."
 
 [projects.app.servers.web]
 command = "exec sleep 1"
+wait_for_port = false
 port = 3000
 TOML
 mkdir -p "$XDG_STATE_HOME/agent-workspace"
@@ -52,6 +53,7 @@ directory = "web"
 
 [projects.web.servers.app]
 command = "exec sleep 1"
+wait_for_port = false
 port = 3000
 
 [projects.api]

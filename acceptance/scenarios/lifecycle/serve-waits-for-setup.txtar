@@ -26,6 +26,7 @@ directory = "web"
 
 [projects.web.servers.app]
 command = "exec sleep 30"
+wait_for_port = false
 port = 39000
 
 [projects.web.lifecycle]

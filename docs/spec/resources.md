@@ -64,6 +64,27 @@ needs = ["web-stack"]
 A server in a devcontainer is held by a host-side keeper, which is what its lease records
 ([architecture.md](architecture.md#runners)).
 
+## Readiness
+
+`aw serve`, and a team command that needs the resource, report a server started only once it is
+ready, so that a server that dies while it boots is a failure and not a URL that answers nothing:
+
+1. With `ready`, aw runs that command until it exits 0. It is the most precise check, and the only
+   one for a server whose port answers before it can serve.
+2. Otherwise, by default (`wait_for_port = true`), aw waits until the server accepts TCP connections
+   on its seat's port on the loopback address, IPv4 or IPv6. For a server in a devcontainer it looks
+   for a listening socket inside the container, because Docker's proxy accepts on the host whether
+   or not anything listens. Before starting such a server aw checks that nothing already listens on
+   the port, since whatever did would answer for it, and refuses if something does.
+3. With `wait_for_port = false` and no `ready`, or a server with no `port`, nothing can tell, so aw
+   only checks that the server stays up briefly. The text output marks it
+   `(started, not verified ready)` and `--json` lists it in `unverified`.
+
+Either check waits up to 2 minutes. A server that exits, is not ready in time, or is interrupted
+with Ctrl-C is stopped with its process group. Servers of the same seat that this start had already
+started are stopped too, the seat goes back, and the error names the server's log and shows its end.
+Servers already running on a held seat are not started, and so not stopped, again.
+
 ## Seats and ports
 
 Capacity counts concurrent holders, including the owner when `owner_counts = true`. The seat number
