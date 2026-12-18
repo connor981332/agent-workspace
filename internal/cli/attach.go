@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -14,6 +16,7 @@ import (
 	"github.com/connor981332/agent-workspace/internal/config"
 	"github.com/connor981332/agent-workspace/internal/lanes"
 	"github.com/connor981332/agent-workspace/internal/lifecycle"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/shell"
 	"github.com/connor981332/agent-workspace/internal/state"
@@ -37,9 +40,14 @@ first use.
 The same session attaching again gets the same lane. Work in the lane root aw prints. aw lanes
 lists the lanes that exist.
 
+A claim that takes more than two seconds says what it is waiting on, on stderr: the projects'
+branches, aw's state while another command writes it, recycling lanes when every lane is in use, or
+a project's worktree. Ctrl+C stops the claim and undoes any lane it had begun.
+
 A new lane's setup runs in the background, and commands that need it wait for it. With --wait,
 attach waits too, printing each step as it starts, and ends with the result: on a failure, the
-end of the step's log and the command that retries it.`,
+end of the step's log and the command that retries it. Ctrl+C stops the wait, not the setup.
+--json prints only the lane on stdout.`,
 		Args: cobra.ExactArgs(1),
 		RunE: run(func(cmd *cobra.Command, args []string) error {
 			who, err := sessions.Identify(os.Getenv, harness, session)
@@ -57,9 +65,19 @@ end of the step's log and the command that retries it.`,
 			if err := checkRole(w.Cfg, role, who != sessions.Identity{}); err != nil {
 				return err
 			}
-			c, err := m.Claim(cmd.Context(), lanes.ClaimRequest{Purpose: args[0], Branch: branch, Who: who, Projects: projects})
+			// Ctrl+C stops the claim, which undoes what it had begun, or the wait for setup, which
+			// carries on in the background. Progress goes to stderr, so --json's stdout stays one
+			// document, and only once a step is slow (#191).
+			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+			defer stop()
+			errOut := ui.NewOut(cmd.ErrOrStderr())
+			app.ReportProgress(m, errOut, "aw: ")
+			c, err := m.Claim(ctx, lanes.ClaimRequest{Purpose: args[0], Branch: branch, Who: who, Projects: projects})
+			if err != nil && ctx.Err() != nil {
+				return interruptedClaim(err)
+			}
 			if err == nil {
-				err = applyRole(cmd.Context(), w, c, role)
+				err = applyRole(ctx, w, c, role)
 			}
 			if err != nil {
 				return err
@@ -79,7 +97,7 @@ end of the step's log and the command that retries it.`,
 			if asJSON {
 				var setupErr error
 				if wait {
-					setupErr = waitForSetup(cmd, c.Lane.Number, ui.NewOut(io.Discard))
+					setupErr = waitForSetup(ctx, c.Lane.Number, ui.NewOut(io.Discard))
 				}
 				st := c.Lane.State
 				if st == state.LaneClaimed {
@@ -107,7 +125,10 @@ end of the step's log and the command that retries it.`,
 			out.Printf("Work in the lane root: cd %s\n", shell.Quote(c.Root))
 			printNotes(ui.NewOut(cmd.ErrOrStderr()), c.Notes)
 			if wait {
-				return waitForSetup(cmd, c.Lane.Number, ui.NewOut(cmd.ErrOrStderr()))
+				return waitForSetup(ctx, c.Lane.Number, errOut)
+			}
+			if c.Setup {
+				errOut.Printf("aw: lane %s's setup continues in the background; commands that need it wait for it, and aw lanes shows its state\n", ui.Clean(c.Lane.Name))
 			}
 			return nil
 		}),
@@ -124,13 +145,13 @@ end of the step's log and the command that retries it.`,
 
 // waitForSetup waits until a lane's setup has finished or failed, saying each step as it starts. A
 // setup whose process died is noticed (lifecycle.Recover), so this never waits forever on one.
-func waitForSetup(cmd *cobra.Command, lane int, say *ui.Out) error {
+// Interrupted, it stops waiting and says that the setup carries on without it.
+func waitForSetup(ctx context.Context, lane int, say *ui.Out) error {
 	w, err := openForWrite()
 	if err != nil {
 		return err
 	}
 	defer w.Close()
-	ctx := cmd.Context()
 	last := ""
 	for {
 		l, err := state.LaneByNumber(w.Store.DB(), lane)
@@ -178,10 +199,18 @@ func waitForSetup(cmd *cobra.Command, lane int, say *ui.Out) error {
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return problem.Errorf("stopped waiting: lane %s's setup continues in the background", ui.Clean(l.Name)).
+				WithFix("aw lanes shows its state, and commands that need it wait for it")
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
+}
+
+// interruptedClaim explains a claim stopped by Ctrl+C. Claim undoes a lane it had begun to build,
+// and reports a cleanup that failed within err, so nothing carries on in the background.
+func interruptedClaim(err error) error {
+	return problem.Errorf("attach was interrupted before it claimed a lane (%v); nothing it began continues in the background", err).
+		WithFix("check aw lanes, then run aw attach again")
 }
 
 func samePurpose(a, b string) bool { return lanes.SamePurpose(a, b) }

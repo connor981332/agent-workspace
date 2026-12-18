@@ -1,0 +1,59 @@
+# A quick aw attach says nothing about its steps, and --json keeps stdout one document; it names the
+# move into background setup. Ctrl+C during attach --wait stops the wait, not the setup, and says so.
+# req: R31
+# source: GitHub issue 191
+# milestone: M12
+
+workspace shop --init
+exec aw attach 'add feature flag'
+stdout 'Claimed lane 01 feature-flag'
+stderr '^aw: lane feature-flag''s setup continues in the background; commands that need it wait for it, and aw lanes shows its state$'
+! stderr 'creating its worktree|checking the projects|waiting for aw''s state'
+
+exec aw attach 'second lane' --json
+json stdout .name second-lane
+! stderr 'creating its worktree|checking the projects|waiting for aw''s state'
+
+! exec sh $WORK/interrupt.sh
+stderr 'aw: setting up lane third-lane: '
+stderr 'stopped waiting: lane third-lane''s setup continues in the background → aw lanes shows its state'
+exec touch .git/release-prepare
+exec aw attach 'fourth lane' --wait
+stderr '^aw: lane fourth-lane is set up \([0-9]+ steps\)$'
+
+-- interrupt.sh --
+set -eu
+aw attach 'third lane' --wait > "$WORK/attach-out" 2> "$WORK/attach-err" &
+attach_pid=$!
+i=0
+while ! grep -q 'aw: setting up lane third-lane:' "$WORK/attach-err" 2>/dev/null; do
+  if ! kill -0 "$attach_pid" 2>/dev/null || [ "$i" -ge 400 ]; then
+    cat "$WORK/attach-err" >&2
+    echo 'attach did not report setup progress' >&2
+    exit 0
+  fi
+  sleep 0.05
+  i=$((i + 1))
+done
+kill -INT "$attach_pid"
+if wait "$attach_pid"; then result=0; else result=$?; fi
+cat "$WORK/attach-err" >&2
+exit "$result"
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+setup = "eager"
+pool = 0
+
+[lifecycle]
+prepare = 'while [ ! -e "$AW_OWNER/.git/release-prepare" ]; do sleep 0.05; done'
+
+[projects.web]
+directory = "web"
+
+[projects.api]
+directory = "api"
