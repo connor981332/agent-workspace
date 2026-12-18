@@ -185,3 +185,11 @@ func TestRedactURL(t *testing.T) {
 		t.Errorf("RedactText kept the token: %s", got)
 	}
 }
+
+func TestRedactTextSecondaryURLs(t *testing.T) {
+	for _, addr := range []string{"HTTPS://secret@host/x", "ssh://bot:secret@host/x"} {
+		if got := RedactText("fatal: "+addr, "origin"); strings.Contains(got, "secret") {
+			t.Errorf("secondary URL leaked credentials in %q", got)
+		}
+	}
+}

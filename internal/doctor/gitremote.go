@@ -158,7 +158,7 @@ func RedactText(text, raw string) string {
 	}
 	return urlCredentials.ReplaceAllStringFunc(text, func(m string) string {
 		scheme, _, _ := strings.Cut(m, "://")
-		if strings.Contains(scheme, "http") {
+		if strings.Contains(strings.ToLower(scheme), "http") || strings.Contains(strings.TrimPrefix(m, scheme+"://"), ":") {
 			return scheme + "://xxxxx@"
 		}
 		return m
