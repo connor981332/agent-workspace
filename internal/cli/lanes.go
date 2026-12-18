@@ -306,11 +306,10 @@ archived the same way, and a worktree with uncommitted files is left alone.`,
 					return errors.New("not discarded")
 				}
 			}
-			if err := w.Broker().ReleaseLane(cmd.Context(), l.Number); err != nil {
-				return err
-			}
 			app.ReportProgress(m, ui.NewOut(cmd.ErrOrStderr()), "aw: "+l.Name+": ")
-			archived, err := m.Discard(cmd.Context(), l, time.Now(), force)
+			archived, err := m.Discard(cmd.Context(), l, time.Now(), force, func() error {
+				return w.Broker().ReleaseLane(cmd.Context(), l.Number)
+			})
 			if err != nil {
 				return err
 			}

@@ -46,7 +46,9 @@ type Setup struct {
 
 // PlanSetup records the steps a lane's setup runs, in order. A step that finished in this generation
 // stays finished, so a retry reruns from the first incomplete step; anything else is pending again.
-// Steps of earlier generations, and steps the configuration no longer has, are forgotten.
+// Steps of earlier generations, and steps the configuration no longer has, are forgotten. A data
+// step that failed, or whose activation was cut short, stays failed: only RetryActivations, for an
+// explicit retry, makes it pending again (#192).
 func PlanSetup(tx *sql.Tx, lane, generation int, fromPool bool, names []string) error {
 	if _, err := tx.Exec(`DELETE FROM lane_steps WHERE lane = ? AND generation != ?`, lane, generation); err != nil {
 		return err
@@ -69,8 +71,10 @@ func PlanSetup(tx *sql.Tx, lane, generation int, fromPool bool, names []string) 
 	for i, n := range names {
 		if _, err := tx.Exec(`INSERT INTO lane_steps (lane, generation, step, seq, status) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (lane, generation, step) DO UPDATE SET seq = excluded.seq,
-				status = CASE WHEN status IN ('done', 'skipped') THEN status ELSE 'pending' END`,
-			lane, generation, n, i, StepPending); err != nil {
+				status = CASE WHEN status IN ('done', 'skipped') THEN status
+					WHEN step LIKE 'data.%' AND status IN ('failed', 'running', 'waiting') THEN 'failed' ELSE 'pending' END,
+				detail = CASE WHEN step LIKE 'data.%' AND status IN ('running', 'waiting') THEN ? ELSE detail END`,
+			lane, generation, n, i, StepPending, Interrupted); err != nil {
 			return err
 		}
 	}

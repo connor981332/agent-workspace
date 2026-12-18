@@ -341,26 +341,60 @@ func Busy(q state.Querier, l state.Lane) bool {
 
 // Unstarted returns the projects whose steps want selects and that have not finished, when nothing
 // is running them: what a lazy setup leaves for the first command that needs it. "" stands for the
-// steps at claim time.
-func Unstarted(q state.Querier, l state.Lane, want func(string) bool) ([]string, error) {
+// steps at claim time, the scoped data included.
+func Unstarted(c *config.Config, q state.Querier, l state.Lane, want func(string) bool) ([]string, error) {
 	steps, err := state.Steps(q, l.Number, l.Generation)
 	if err != nil {
 		return nil, err
 	}
-	// A project with a failed step is not started again: that is aw setup's, which says why.
-	failed := map[string]bool{}
+	// A project with a failed step is not started again: that is aw setup's, which says why. Scoped
+	// data that failed holds back only the projects that use it, and is itself not started again.
+	failed, failedData := map[string]bool{}, map[string]bool{}
 	for _, s := range steps {
-		if s.Status == state.StepFailed {
-			failed[StepProject(s.Name)] = true
+		if s.Status != state.StepFailed {
+			continue
 		}
+		if name, ok := strings.CutPrefix(s.Name, "data."); ok && Consumers(c, name) != nil {
+			failedData[s.Name] = true
+			continue
+		}
+		failed[StepProject(s.Name)] = true
+	}
+	blocked := func(step string) bool {
+		p := StepProject(step)
+		if failed[p] || failedData[step] {
+			return true
+		}
+		return slices.ContainsFunc(Uses(c, p), func(d string) bool { return failedData["data."+d] })
 	}
 	var out []string
 	for _, s := range steps {
-		if p := StepProject(s.Name); want(s.Name) && !s.Finished() && !failed[p] && !slices.Contains(out, p) {
+		if p := StepProject(s.Name); want(s.Name) && !s.Finished() && !blocked(s.Name) && !slices.Contains(out, p) {
 			out = append(out, p)
 		}
 	}
 	return out, nil
+}
+
+// Demanders returns which of users (projects, as a command's project and the steps it runs after
+// name them) a lazy setup must be given for the scoped data steps pending to run: those whose use
+// activates one of them. A data step belongs to no project (StepProject), so the projects that
+// demand it are what select it (SelectData).
+func Demanders(c *config.Config, users []string, pending []string) []string {
+	var out []string
+	for _, u := range users {
+		if u == "" || slices.Contains(out, u) {
+			continue
+		}
+		uses := Uses(c, u)
+		if slices.ContainsFunc(pending, func(step string) bool {
+			name, ok := strings.CutPrefix(step, "data.")
+			return ok && slices.Contains(uses, name)
+		}) {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // Recover notices setups whose process has gone (a crash or a reboot): what was running failed, and
@@ -456,8 +490,10 @@ type Runner struct {
 	InContainer func(ctx context.Context, project, dir string, env []string, run, log string) ([]string, error)
 	// Hooks are the projects' post-checkout hooks, from CheckoutHooks.
 	Hooks map[string]string
-	// After runs once the steps have, even if one failed. Its failure is reported, not fatal.
-	After func(ctx context.Context) error
+	// After runs once the steps have, even if one failed, with the data blocks this run's steps
+	// may have changed: the lane's, and the scoped blocks it selected that are ready. Its failure is
+	// reported, not fatal.
+	After func(ctx context.Context, data []string) error
 	// Out is told about each step. It may be nil.
 	Out io.Writer
 	// Projects limits a lazy setup to the steps at claim time and these projects' own; nil runs
@@ -469,6 +505,8 @@ type Runner struct {
 	// RerunPrepare runs the prepare steps again even when they finished, as aw setup <lane> does:
 	// what they write may depend on tools installed since, and they must be safe to rerun.
 	RerunPrepare bool
+	// Retry runs failed data activations again, as aw setup <lane> does. No other setup does (#192).
+	Retry bool
 }
 
 // plan is the lane's plan: the projects it has checked out, as its recorded repositories say.
@@ -488,6 +526,20 @@ func (r *Runner) plan(q state.Querier, fromPool bool) []Step {
 		}
 	}
 	return LanePlan(r.Cfg, fromPool, r.Hooks, have, recorded)
+}
+
+// fresh is AW_FRESH for step s: whether data it may use was just created or reset. A project's step
+// sees the lane's data and the scoped data its use activates; the workspace's, only the lane's.
+func (r *Runner) fresh(s Step) bool {
+	if !r.Fresh {
+		return false
+	}
+	for name := range r.Cfg.Lanes.Data {
+		if Consumers(r.Cfg, name) == nil {
+			return true
+		}
+	}
+	return s.Project != "" && len(s.Uses) > 0
 }
 
 // runs reports whether this run runs step s.
@@ -546,19 +598,43 @@ func (r *Runner) Run(ctx context.Context) error {
 			break
 		}
 	}
-	// Scoped data that failed holds back only the projects that use it.
+	// Scoped data that failed holds back only the projects that use it. A block is activated only
+	// once a project that demands it has its prerequisites: a machine that cannot set the project
+	// up does not provision its data, and the block stays pending, not failed.
 	var failed []string
+	var unmet []string // projects whose prerequisites were not met
 	if ok {
 		for _, s := range sched.data {
+			if done.isStale() {
+				break
+			}
+			users := slices.DeleteFunc(r.demanders(s.Data, sched), func(p string) bool { return slices.Contains(unmet, p) })
+			// One user that can be set up is enough: the others' prerequisites are checked with
+			// their own steps. Those with none to wait for are looked at first.
+			slices.SortStableFunc(users, func(a, b string) int {
+				return min(len(ProjectPrereqs(r.Cfg, a)), 1) - min(len(ProjectPrereqs(r.Cfg, b)), 1)
+			})
+			gated := len(users) > 0
+			for _, p := range users {
+				if r.prereqsMet(ctx, p, sched, s, done) {
+					gated = false
+					break
+				}
+				unmet = append(unmet, p)
+			}
+			if gated || (len(users) == 0 && len(r.demanders(s.Data, sched)) > 0) {
+				failed = append(failed, s.Data)
+				continue
+			}
 			if !r.step(ctx, s, done) {
 				failed = append(failed, s.Data)
 			}
 		}
 	}
-	if ok {
+	if ok && !done.isStale() {
 		var wg sync.WaitGroup
-		for _, list := range sched.projects {
-			if slices.ContainsFunc(list[0].Uses, func(d string) bool { return slices.Contains(failed, d) }) {
+		for p, list := range sched.projects {
+			if slices.Contains(unmet, p) || slices.ContainsFunc(list[0].Uses, func(d string) bool { return slices.Contains(failed, d) }) {
 				continue
 			}
 			wg.Add(1)
@@ -575,7 +651,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	if r.After != nil {
 		// After runs even when setup was stopped, as its comment on Runner says.
-		if err := r.After(context.WithoutCancel(ctx)); err != nil {
+		if err := r.After(context.WithoutCancel(ctx), r.changed()); err != nil {
 			r.say("warning: %v", err)
 		}
 	}
@@ -583,7 +659,10 @@ func (r *Runner) Run(ctx context.Context) error {
 }
 
 type begun struct {
-	me       state.Owner // this process, which holds the lane's setup
+	me state.Owner // this process, which holds the lane's setup
+	// stale is set once this process finds it no longer holds the lane's setup: it runs and
+	// records nothing more.
+	stale    bool
 	fromPool bool
 	finished map[string]bool
 	mu       sync.Mutex
@@ -609,6 +688,11 @@ func (r *Runner) begin(ctx context.Context) (*begun, error) {
 		}
 		if err := state.PlanSetup(tx, r.Lane.Number, r.Lane.Generation, b.fromPool, Names(r.plan(tx, b.fromPool))); err != nil {
 			return err
+		}
+		if r.Retry {
+			if err := state.RetryActivations(tx, r.Lane.Number, r.Lane.Generation); err != nil {
+				return err
+			}
 		}
 		if err := state.SetSetupRunner(tx, r.Lane.Number, pid, start); err != nil {
 			return err
@@ -643,6 +727,9 @@ func (r *Runner) installStale(s Step) bool {
 
 // step runs one step, and reports whether the steps after it may run.
 func (r *Runner) step(ctx context.Context, s Step, b *begun) bool {
+	if b.isStale() {
+		return false
+	}
 	if b.finished[s.Name] && !r.installStale(s) && !(r.RerunPrepare && s.Phase == PhasePrepare) {
 		return true
 	}
@@ -677,6 +764,9 @@ func (r *Runner) step(ctx context.Context, s Step, b *begun) bool {
 	end := func(status, detail string, exit *int) bool {
 		// Recording the end must survive a stop: the context may be why the step ended.
 		if err := r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+			if err := r.holds(tx, b); err != nil {
+				return err
+			}
 			return state.EndStep(tx, r.Lane.Number, r.Lane.Generation, s.Name, status, detail, exit)
 		}); err != nil {
 			r.say("%s: could not record its end: %v", s.Name, err)
@@ -685,8 +775,14 @@ func (r *Runner) step(ctx context.Context, s Step, b *begun) bool {
 		return status == state.StepDone || status == state.StepSkipped
 	}
 	if err := r.Store.Write(ctx, func(tx *sql.Tx) error {
+		if err := r.holds(tx, b); err != nil {
+			return err
+		}
 		return state.StartStep(tx, r.Lane.Number, r.Lane.Generation, s.Name, log)
 	}); err != nil {
+		if b.isStale() {
+			return false
+		}
 		return end(state.StepFailed, err.Error(), nil)
 	}
 	if ctx.Err() != nil {
@@ -721,12 +817,12 @@ func (r *Runner) step(ctx context.Context, s Step, b *begun) bool {
 	r.say("%s: running", s.Name)
 	var argv []string
 	if r.InContainer != nil && s.Project != "" && s.Phase != PhasePrepare && s.Phase != PhaseCheckout {
-		if argv, err = r.InContainer(ctx, s.Project, dir, append(append([]string{}, env...), HookEnv(s.Phase, r.Fresh)...), s.Hook.Run, log); err != nil {
+		if argv, err = r.InContainer(ctx, s.Project, dir, append(append([]string{}, env...), HookEnv(s.Phase, r.fresh(s))...), s.Hook.Run, log); err != nil {
 			r.say("%s: %v", s.Name, err)
 			return end(state.StepFailed, err.Error(), nil)
 		}
 	}
-	code, err := Exec(ctx, Command{Dir: dir, Env: env, Run: s.Hook.Run, Argv: argv, Timeout: time.Duration(s.Hook.Timeout), Log: log, Phase: s.Phase, Fresh: r.Fresh})
+	code, err := Exec(ctx, Command{Dir: dir, Env: env, Run: s.Hook.Run, Argv: argv, Timeout: time.Duration(s.Hook.Timeout), Log: log, Phase: s.Phase, Fresh: r.fresh(s)})
 	if err != nil {
 		var c *int
 		if code != 0 {
@@ -754,11 +850,17 @@ func (r *Runner) activate(ctx context.Context, s Step, b *begun, log string) boo
 	if err := r.Store.Write(ctx, func(tx *sql.Tx) error {
 		var err error
 		a, claimed, err = state.ClaimActivation(tx, state.Claim{Lane: r.Lane.Number, Generation: r.Lane.Generation,
-			Data: s.Data, Owner: b.me, Live: liveOwner, Log: log})
+			Data: s.Data, Owner: b.me, Live: liveOwner, Log: log, Retry: r.Retry})
 		return err
 	}); err != nil {
+		if errors.Is(err, state.ErrStale) {
+			b.setStale()
+		}
 		r.say("%s: %v", s.Name, err)
 		return false
+	}
+	if !claimed && a.Holder.PID > 0 && a.Holder != b.me {
+		b.setStale() // another process has the lane's setup now
 	}
 	if !claimed {
 		if !a.Ready() {
@@ -782,6 +884,9 @@ func (r *Runner) activate(ctx context.Context, s Step, b *begun, log string) boo
 	if werr := r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
 		return state.CompleteActivation(tx, r.Lane.Number, r.Lane.Generation, s.Data, b.me, status, detail)
 	}); werr != nil {
+		if errors.Is(werr, state.ErrStale) {
+			b.setStale()
+		}
 		r.say("%s: could not record its end: %v", s.Name, werr)
 		return false
 	}
@@ -789,6 +894,108 @@ func (r *Runner) activate(ctx context.Context, s Step, b *begun, log string) boo
 		r.say("%s: done", s.Name)
 	}
 	return err == nil
+}
+
+// holds returns state.ErrStale, and marks the run stale, unless this process still holds the
+// lane's setup in its generation.
+func (r *Runner) holds(tx *sql.Tx, b *begun) error {
+	err := state.Holds(tx, r.Lane.Number, r.Lane.Generation, b.me)
+	if errors.Is(err, state.ErrStale) {
+		b.setStale()
+	}
+	return err
+}
+
+func (b *begun) setStale() {
+	b.mu.Lock()
+	b.stale = true
+	b.mu.Unlock()
+}
+
+func (b *begun) isStale() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.stale
+}
+
+// demanders are the projects of this run whose use activates scoped data block name: those asked
+// for, or, when the run runs every step (Projects nil), those it sets up.
+func (r *Runner) demanders(name string, sched schedule) []string {
+	var cand []string
+	if r.Projects != nil {
+		cand = slices.Clone(r.Projects)
+	} else {
+		for p := range sched.projects {
+			cand = append(cand, p)
+		}
+	}
+	slices.Sort(cand)
+	var out []string
+	for _, p := range slices.Compact(cand) {
+		if slices.Contains(Uses(r.Cfg, p), name) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// prereqsMet checks a project's prerequisites before scoped data it demands is activated. The wait
+// is shown on the project's first step in this run, or else on the data step, and so is the failure
+// when the wait ends without them.
+func (r *Runner) prereqsMet(ctx context.Context, project string, sched schedule, data Step, b *begun) bool {
+	b.mu.Lock()
+	ready := b.ready[project]
+	b.mu.Unlock()
+	if ready {
+		return true
+	}
+	at := data
+	if list := sched.projects[project]; len(list) > 0 {
+		at = list[0]
+	}
+	ok, why := r.awaitPrereqs(ctx, Step{Name: at.Name, Project: project}, func(detail string) {
+		r.say("%s: %s", at.Name, detail)
+		_ = r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+			if err := r.holds(tx, b); err != nil {
+				return err
+			}
+			return state.WaitStep(tx, r.Lane.Number, r.Lane.Generation, at.Name, detail)
+		})
+	})
+	if !ok {
+		_ = r.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+			if err := r.holds(tx, b); err != nil {
+				return err
+			}
+			return state.EndStep(tx, r.Lane.Number, r.Lane.Generation, at.Name, state.StepFailed, why, nil)
+		})
+		return false
+	}
+	b.mu.Lock()
+	b.ready[project] = true
+	b.mu.Unlock()
+	return true
+}
+
+// changed are the data blocks After looks at: the lane's, and the scoped blocks this run selected
+// (every one, when it runs every step) that are ready now. A scoped block that failed, or that
+// nothing has used, is not contacted, whatever objects it retains (#192).
+func (r *Runner) changed() []string {
+	var out []string
+	for name := range r.Cfg.Lanes.Data {
+		if Consumers(r.Cfg, name) == nil {
+			out = append(out, name)
+			continue
+		}
+		if r.Projects != nil && !slices.Contains(SelectData(r.Cfg, r.Projects), name) {
+			continue
+		}
+		if a, err := state.ActivationOf(r.Store.DB(), r.Lane.Number, r.Lane.Generation, name); err == nil && a.Ready() {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func liveOwner(o state.Owner) bool { return alive(state.Setup{PID: o.PID, PIDStart: o.Start}) }
@@ -839,12 +1046,15 @@ func (r *Runner) finish(ctx context.Context, me state.Owner) error {
 		if err != nil {
 			return err
 		}
-		failed = firstFailed(steps, func(string) bool { return true })
+		// A lazy setup leaves the projects it was not asked for until they are first used, and a
+		// failure there, such as another project's scoped data, is not this run's to report.
+		ran := func(step string) bool {
+			return r.Projects == nil || (StepProject(step) == "" && !waits[step]) || slices.Contains(r.Projects, StepProject(step))
+		}
+		failed = firstFailed(steps, ran)
 		pending := false
 		for _, s := range steps {
-			// A lazy setup leaves the projects it was not asked for until they are first used.
-			ran := r.Projects == nil || (StepProject(s.Name) == "" && !waits[s.Name]) || slices.Contains(r.Projects, StepProject(s.Name))
-			pending = pending || (ran && !s.Finished())
+			pending = pending || (ran(s.Name) && !s.Finished())
 		}
 		if err := state.SetSetupRunner(tx, r.Lane.Number, 0, ""); err != nil {
 			return err
