@@ -1,0 +1,51 @@
+# A shell that aw new --shell opens in a multiplexer's tab has no hooks to record its process, so it
+# starts through aw, which records it and then becomes the shell under the same PID. While it is open
+# its hold is a live one: nothing releases it, not even a targeted detach. Once it exits, its lane is
+# released, and no other session's hold changes.
+# req: R25 R77
+# source: Wave 1 to Wave 3 shell holds (D9)
+# milestone: M12
+
+workspace shop --init
+stubs tmux
+chmod 755 $WORK/myshell
+env SHELL=$WORK/myshell
+
+# Another lane's shell, whose tab never ran: its hold is unobserved, and must survive.
+exec sh $WORK/use.sh '{ command = "true {name} {cmd}" }'
+exec aw new 'other work' --shell
+stderr 'opened shell in your multiplexer'
+
+# This one runs in a (stub) tmux window, which runs it to its end.
+exec sh $WORK/use.sh '"tmux"'
+env TMUX=/tmp/tmux-1000/default,1,0
+exec aw new 'try the new parser' --shell
+stderr 'opened shell in a new tmux window, parser'
+
+# While it ran, it was recorded under its own PID, and held its lane against sweep and detach.
+exec cat $WORK/shell.log
+stdout '^pid=same$'
+stdout '^parser +held +this command runs in it'
+stdout '^detach=refused: .*is alive \(pid [0-9]+\)'
+
+# It has exited: its lane is released; the other lane's unobserved shell still holds.
+exec aw --json
+json stdout .lanes[0].name other-work
+json stdout .lanes[0].state working
+json stdout .lanes[0].sessions[0].unobserved true
+json stdout .lanes[1].name parser
+json stdout .lanes[1].state recyclable
+exec aw sweep
+stdout '02  parser +recycle'
+stdout '01  other-work +held'
+
+-- myshell --
+#!/bin/sh
+{
+	if [ "$AW_SESSION_PID" = "$$" ]; then echo pid=same; else echo "pid=$AW_SESSION_PID/$$"; fi
+	aw sweep 2>&1 | sed 's/^02  //'
+	if out=$(aw detach --lane 2 --session "$AW_SESSION" 2>&1); then echo "detach=done: $out"; else echo "detach=refused: $out"; fi
+} > "$WORK/shell.log"
+-- use.sh --
+mkdir -p "$XDG_CONFIG_HOME/agent-workspace"
+printf '[user]\nmultiplexer = %s\n' "$1" > "$XDG_CONFIG_HOME/agent-workspace/shop.toml"

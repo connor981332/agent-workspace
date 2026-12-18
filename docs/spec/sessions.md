@@ -106,8 +106,12 @@ even with broken configuration; resource cleanup waits for configuration repair 
 
 A shell started by `aw new --shell` holds its lane on purpose until it exits. In the user's own
 terminal it replaces `aw`, so its process is recorded and its exit releases the lane. A shell opened
-in a multiplexer tab makes no hook call, so today it records no process, like the placeholders above,
-and aw cannot see it exit. `aw`, `recap` and their JSON say that the shell holds such a lane, not a
+in a multiplexer tab makes no hook call, so it starts through a hidden `aw __shell` step that records
+its own process, as an active session with none recorded yet, and then replaces itself with the
+shell: the same PID, so the shell's exit releases the lane, and a live shell refuses even a targeted
+detach. A tab that never ran, or one that could not record its process (it says so when it starts),
+records none, like the placeholders above, and aw cannot see it exit. So did every shell tab
+opened before this step existed. `aw`, `recap` and their JSON say that the shell holds such a lane, not a
 session at work (`unobserved` on the session); once the lane has a current handoff the lane moves to
 *needs you* as handed off, still *working*, and the line names the `aw detach --lane <n> --session
 shell:new-…` to run after the shell has exited. Nothing releases the hold on its own.
