@@ -12,8 +12,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/connor981332/agent-workspace/internal/app"
+	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
+	"github.com/connor981332/agent-workspace/internal/ui"
 )
 
 // shellStart is the hidden command a shell opened in a multiplexer's tab starts through. A harness
@@ -43,7 +45,8 @@ func newShellStartCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env := os.Environ()
 			if err := recordShellProcess(os.Getpid()); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "aw: note: this shell's process is not recorded (%v), so aw cannot see it exit → once it has exited, aw detach releases its lane\n", err)
+				ui.NewOut(cmd.ErrOrStderr()).Println("aw: note: " + problem.New(fmt.Sprintf("this shell's process is not recorded (%v), so aw cannot see it exit", err),
+					"once it has exited, aw detach releases its lane").Text())
 			} else {
 				env = append(env, sessions.PIDVar+"="+strconv.Itoa(os.Getpid()))
 			}
@@ -74,10 +77,8 @@ func recordShellProcess(pid int) error {
 	if err != nil {
 		return err
 	}
-	if rec.State != state.SessionActive || rec.PID > 0 {
-		return nil
-	}
-	// RecordSessionIdentity never waits for the database's lock; a shell can wait a moment.
+	// RecordSessionIdentity writes nothing for a session that is no longer active. It never waits
+	// for the database's lock, and a shell can wait a moment.
 	for range 20 {
 		if err = state.RecordSessionIdentity(dir, rec.ID, rec.HarnessSession, pid, start, false); err == nil {
 			return nil
