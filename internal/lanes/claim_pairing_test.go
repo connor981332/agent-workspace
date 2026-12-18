@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/connor981332/agent-workspace/internal/config"
@@ -125,11 +124,9 @@ func TestPairingSurvivesCanceledBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	building, resume := make(chan struct{}), make(chan struct{})
-	first.Progress = func(msg string) {
-		if strings.HasSuffix(msg, ": creating its worktree") {
-			close(building)
-			<-resume
-		}
+	first.beforeWorktree = func(string) {
+		close(building)
+		<-resume
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -157,11 +154,9 @@ func TestPairingSurvivesCanceledBuild(t *testing.T) {
 func TestFailedBuildCannotDetachNewerClaim(t *testing.T) {
 	first, human, req := pairingFixture(t)
 	building, resume := make(chan struct{}), make(chan struct{})
-	first.Progress = func(msg string) {
-		if strings.HasSuffix(msg, ": creating its worktree") {
-			close(building)
-			<-resume
-		}
+	first.beforeWorktree = func(string) {
+		close(building)
+		<-resume
 	}
 	result := make(chan error, 1)
 	go func() {
@@ -232,11 +227,9 @@ func TestDuplicateAttachReusesConcurrentReservation(t *testing.T) {
 func TestPairingSupersedesBuildAndReuse(t *testing.T) {
 	first, human, req := pairingFixture(t)
 	building, resume := make(chan struct{}), make(chan struct{})
-	first.Progress = func(msg string) {
-		if strings.HasSuffix(msg, ": creating its worktree") {
-			close(building)
-			<-resume
-		}
+	first.beforeWorktree = func(string) {
+		close(building)
+		<-resume
 	}
 	result := make(chan error, 1)
 	go func() {
@@ -341,11 +334,9 @@ func TestPairingSurvivesFailedWarmBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	building, resume := make(chan struct{}), make(chan struct{})
-	first.Progress = func(msg string) {
-		if strings.HasSuffix(msg, ": creating its worktree") {
-			close(building)
-			<-resume
-		}
+	first.beforeWorktree = func(string) {
+		close(building)
+		<-resume
 	}
 	req.Branch = "aw/existing"
 	result := make(chan error, 1)

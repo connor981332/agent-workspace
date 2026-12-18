@@ -47,11 +47,12 @@ type Manager struct {
 	forgeCache    map[string]forgeAnswer
 	now           time.Time
 
-	beforeReserve func()                                                        // synchronizes claims at the reservation boundary in tests
-	archiveRename func(string, string) error                                    // fault-injectable transfer; nil uses os.Rename
-	archiveCopy   func(context.Context, string, string, []state.FileNode) error // nil uses durable copy
-	refMu         sync.Mutex
-	refToken      string // issued by authorizeRefs, for this Manager's Git commands
+	beforeWorktree func(label string)                                            // synchronizes claims at each worktree in tests
+	beforeReserve  func()                                                        // synchronizes claims at the reservation boundary in tests
+	archiveRename  func(string, string) error                                    // fault-injectable transfer; nil uses os.Rename
+	archiveCopy    func(context.Context, string, string, []state.FileNode) error // nil uses durable copy
+	refMu          sync.Mutex
+	refToken       string // issued by authorizeRefs, for this Manager's Git commands
 }
 
 // Deps are what a Manager works with. Store may be nil, for the methods that only read the
@@ -192,7 +193,9 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 		t.Mark("recycle")
 	}
 	// Everything that can refuse runs before anything is reserved or created.
+	stopPhase := m.phase("", "checking the projects' branches before choosing a lane")
 	plans, err := m.plan(ctx, req)
+	stopPhase()
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +208,7 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 	var fromPool, reused bool
 	var previous state.Session
 	var decision state.SessionDecision
+	stopPhase = m.phase("", lockWait)
 	err = m.Store.Write(ctx, func(tx *sql.Tx) error {
 		decision, err = m.sessionDecision(tx, req.Who)
 		if err != nil {
@@ -275,6 +279,7 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 		decision, err = m.sessionDecision(tx, req.Who)
 		return err
 	})
+	stopPhase()
 	if err != nil {
 		return nil, err
 	}
@@ -323,6 +328,7 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 		return nil, buildErr
 	}
 	var superseded error
+	stopPhase = m.phase("", lockWait)
 	err = m.Store.Write(ctx, func(tx *sql.Tx) error {
 		if err := checkReservation(tx, lane); err != nil {
 			return err
@@ -357,6 +363,7 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 		}
 		return state.UpdateLane(tx, lane)
 	})
+	stopPhase()
 	if err != nil {
 		if rbErr := m.rollback(ctx, lane, repos, plans, fromPool, !fromPool, decision, previous); rbErr != nil {
 			return nil, errors.Join(err, rbErr)
@@ -374,6 +381,10 @@ func (m *Manager) Claim(ctx context.Context, req ClaimRequest) (*Claimed, error)
 	}
 	return c, nil
 }
+
+// lockWait is what a claim says when recording it takes long: a write to aw's state lasts
+// milliseconds, so a slow one is waiting for another aw command's write to finish.
+const lockWait = "waiting for aw's state, which another aw command is writing"
 
 // keepsLane reports whether a session attaching for purpose gets lane l back: the lane it is in,
 // or the one it released, when it attaches for the same work again (docs/spec/sessions.md, "Scope
@@ -471,6 +482,8 @@ func (m *Manager) existing(ctx context.Context, who sessions.Identity, purpose s
 // decision and the lane incarnation before joining the process or renewing the hold.
 func (m *Manager) waitBuilt(ctx context.Context, who sessions.Identity, decision state.SessionDecision, s state.Session, lane state.Lane) (*Claimed, error) {
 	deadline := time.Now().Add(2 * time.Minute)
+	stopPhase := m.phase("", fmt.Sprintf("waiting while another attach of this session creates lane %s %s", Dir(lane.Number, m.Cfg.Lanes.Max), lane.Name))
+	defer stopPhase()
 	for {
 		l, err := state.LaneByNumber(m.Store.DB(), lane.Number)
 		if err != nil && !errors.Is(err, state.ErrNotFound) {
@@ -827,8 +840,10 @@ func (m *Manager) buildRepos(ctx context.Context, lane state.Lane, plans []repoP
 				return made, err
 			}
 		}
-		m.say("%s: creating its worktree", label(*p))
-		stopBeat := Beat(m.Progress, label(*p)+": still creating its worktree")
+		stopBeat := m.phase(fmt.Sprintf("lane %s: %s", lane.Name, label(*p)), "creating its worktree")
+		if m.beforeWorktree != nil {
+			m.beforeWorktree(label(*p))
+		}
 		if _, err := os.Stat(p.path); err == nil && fromPool {
 			if p.rel == "." {
 				removeMaterialized(ctx, p.path) // a commit since may have them, and Git must not trip over the copies
@@ -1157,26 +1172,64 @@ func (m *Manager) say(format string, args ...any) {
 // beatEvery is how often a slow step says it is still going.
 var beatEvery = 10 * time.Second
 
-// Beat repeats what a slow step is doing, with how long it has taken, until stop is called.
+// phaseDelay is how long a step stays quiet before it says what it is doing: most claims finish
+// well inside it, and a person or agent waiting on them reads nothing.
+var phaseDelay = 2 * time.Second
+
+// Beat repeats what a slow step is doing, with how long it has taken, until stop is called. Nothing
+// is said after stop returns.
 func Beat(progress func(string), what string) (stop func()) {
+	return beat(progress, "", what, beatEvery)
+}
+
+// phase says what a step is doing once it has taken phaseDelay, then repeats it every beatEvery,
+// until stop is called; a fast step says nothing. Nothing is said after stop returns (#191).
+// subject, when not empty, names what the step works on, such as a lane's project.
+func (m *Manager) phase(subject, doing string) (stop func()) {
+	if subject != "" {
+		subject += ": "
+	}
+	return beat(m.Progress, subject+doing, subject+"still "+doing, phaseDelay)
+}
+
+// beat says first, if it is not empty, after delay, and then again every beatEvery, with how long
+// the step has taken.
+func beat(progress func(string), first, again string, delay time.Duration) (stop func()) {
 	if progress == nil {
 		return func() {}
 	}
-	done := make(chan struct{})
+	done, exited := make(chan struct{}), make(chan struct{})
 	began := time.Now()
 	go func() {
-		t := time.NewTicker(beatEvery)
-		defer t.Stop()
+		defer close(exited)
+		next := time.NewTimer(delay)
+		defer next.Stop()
+		said := false
 		for {
 			select {
 			case <-done:
 				return
-			case <-t.C:
-				progress(fmt.Sprintf("%s (%s)", what, time.Since(began).Round(time.Second)))
+			case <-next.C:
 			}
+			select {
+			case <-done: // stop and the timer raced: stop wins
+				return
+			default:
+			}
+			if !said && first != "" {
+				progress(first)
+			} else {
+				progress(fmt.Sprintf("%s (%s)", again, time.Since(began).Round(time.Second)))
+			}
+			said = true
+			next.Reset(beatEvery)
 		}
 	}()
-	return func() { close(done) }
+	var once sync.Once
+	return func() {
+		once.Do(func() { close(done) })
+		<-exited
+	}
 }
 
 // relOf is a lane repository's directory in the owner checkout.
