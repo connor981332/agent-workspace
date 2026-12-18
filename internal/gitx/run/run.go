@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/gitenv"
@@ -100,7 +101,15 @@ type Git struct {
 	Env []string
 	// Config are -c settings for every command.
 	Config []string
+	// Detach runs Git in a session of its own, with no controlling terminal, and ends the whole
+	// process group when the context is done: SSH and credential helpers that Git starts can
+	// neither prompt nor outlive the bound (aw doctor git).
+	Detach bool
 }
+
+// detachWait is how long a detached run waits for its output to close once Git has exited or been
+// killed, so that a grandchild holding a pipe cannot keep the run open.
+const detachWait = time.Second
 
 // In returns a Git for dir, with any -c settings given as key=value.
 func In(dir string, config ...string) Git { return Git{Dir: dir, Config: config} }
@@ -172,6 +181,11 @@ func (g Git) RunInput(ctx context.Context, stdin []byte, args ...string) (string
 	cmd.Env = append(cmd.Env, g.Env...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	if g.Detach {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		cmd.WaitDelay = detachWait
 	}
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut

@@ -1,0 +1,85 @@
+# aw doctor git <project> checks that the project's origin answers with a fixed git ls-remote, within
+# a time limit and without prompts, and names the fix when it does not; plain aw doctor never touches
+# the network, and an arbitrary core.sshCommand stays refused, pointing at the check instead (#210).
+# req: R14 R93
+# source: GitHub issue 210
+# milestone: M12
+
+workspace shop --init
+env PATH=$WORK/bin:$PATH
+chmod 755 $WORK/bin/ssh
+
+owner-may-change
+
+# The local origin answers.
+exec aw doctor git api
+stdout '^✓ git api: .*api.git answered for project api in '
+exec aw doctor git api --json
+json stdout .ok true
+json stdout .status reachable
+json stdout .remote origin
+
+# Usage: an unknown project, and a timeout that is not positive or past the bound.
+! exec aw doctor git nope
+stderr 'no project nope in this workspace → name one of: api, web'
+! exec aw doctor git api --timeout 0s
+stderr 'at most 5m0s'
+! exec aw doctor git api --timeout 6m
+
+# An SSH remote that refuses the key: batch mode, no terminal, and the fix.
+exec git -C api remote set-url origin ssh://git@example.invalid/team/api.git
+env SSH_MODE=auth
+! exec aw doctor git api
+stdout '^✗ git api: ssh://git@example.invalid/team/api.git refused the credentials.* → .*ssh-add'
+stdout '^  git: git@example.invalid: Permission denied \(publickey\)\.$'
+grep 'BatchMode=yes -o ConnectTimeout=20' $WORK/ssh.log
+! grep 'tty: available' $WORK/ssh.log
+
+# Plain aw doctor does not start SSH, or anything else that uses the network.
+rm $WORK/ssh.log
+exec aw doctor
+! exists $WORK/ssh.log
+
+# A remote that never answers is stopped at the bound, with SSH's own children.
+env SSH_MODE=hang
+! exec aw doctor git api --timeout 1s --json
+json stdout .status timeout
+json stdout .timeout 1s
+exec sh $WORK/gone.sh
+
+# No remote at all.
+exec git -C api remote remove origin
+! exec aw doctor git api
+stdout '^✗ git api: project api has no remote origin → add it with git -C .* remote add origin <url>'
+
+# A token in the address never reaches the output.
+exec git -C api remote add origin https://bot:s3cr3t@127.0.0.1:1/team/api.git
+! exec aw doctor git api --json
+! stdout s3cr3t
+json stdout .status network
+stdout 'bot:xxxxx@127.0.0.1'
+
+# The override the issue tried stays refused, and the refusal names the check.
+exec aw attach 'check the remote'
+cd .worktrees/01
+! exec awtest-hook bash 'git -c core.sshCommand="ssh -o ConnectTimeout=10 -o BatchMode=yes" ls-remote origin refs/heads/main'
+stderr 'bypasses the workspace''s protections'
+stderr 'bin/aw doctor git <project> --timeout 20s'
+
+-- bin/ssh --
+#!/bin/sh
+echo "args: $*" >> "$WORK/ssh.log"
+if (: </dev/tty) 2>/dev/null; then echo "tty: available" >> "$WORK/ssh.log"; fi
+case "$SSH_MODE" in
+auth) echo "git@example.invalid: Permission denied (publickey)." >&2; exit 255 ;;
+hang) sleep 300 & echo "$!" > "$WORK/child.pid"; wait ;;
+esac
+exit 1
+-- gone.sh --
+pid=$(cat "$WORK/child.pid")
+i=0
+while kill -0 "$pid" 2>/dev/null; do
+  i=$((i+1))
+  if [ "$i" -gt 30 ]; then kill -9 "$pid"; echo "ssh's child $pid outlived the check" >&2; exit 1; fi
+  sleep 0.1
+done
