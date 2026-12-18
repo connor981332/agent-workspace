@@ -192,7 +192,11 @@ func startLaneSession(cmd *cobra.Command, purpose, harness, branch, role string,
 		}
 	}
 	if useMux {
-		opened, err := openInMux(cmd, mx, c.Lane.Name, c.Root, harness, id, append([]string{argv0}, extra...), background)
+		argv := append([]string{argv0}, extra...)
+		if harness == app.ShellHarness {
+			argv = shellStartArgv(path) // no hook records a shell's process; this does
+		}
+		opened, err := openInMux(cmd, mx, c.Lane.Name, c.Root, harness, id, argv, background)
 		if err != nil {
 			return notOpened(cmd.Context(), w, harness, id, c.Lane.Name, err)
 		}

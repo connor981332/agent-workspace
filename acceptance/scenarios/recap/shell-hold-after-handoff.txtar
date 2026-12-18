@@ -1,5 +1,6 @@
-# A shell that aw new --shell opened in its own tab holds its lane on purpose, but records no process,
-# so aw cannot see it exit. The dashboard says the shell is what holds the lane, not an agent at work;
+# A shell session whose tab never told aw its process (here, a multiplexer command that does not run
+# it; before D9, every shell aw new --shell opened in a tab) holds its lane on purpose, but aw cannot
+# see it exit. The dashboard says the shell is what holds the lane, not an agent at work;
 # once the agent hands off it says so, and names the detach that releases the lane after the shell has
 # exited. Nothing releases the hold on its own.
 # req: R25 R77
@@ -7,11 +8,10 @@
 # milestone: M12
 
 workspace shop --init
-stubs tmux claude
-exec sh $WORK/use.sh tmux
-env TMUX=/tmp/tmux-1000/default,1,0
+stubs claude
+exec sh $WORK/use.sh
 exec aw new 'try the new parser' --shell
-stderr 'opened shell in a new tmux window, parser'
+stderr 'opened shell in your multiplexer'
 
 # Only the shell holds it: running, and named as the shell.
 exec aw
@@ -51,4 +51,4 @@ id=$(aw --json | sed -n 's/.*"id": "\(new-[0-9a-f]*\)".*/\1/p' | head -n 1)
 aw detach --lane 1 --session "shell:$id"
 -- use.sh --
 mkdir -p "$XDG_CONFIG_HOME/agent-workspace"
-printf '[user]\nmultiplexer = "%s"\n' "$1" > "$XDG_CONFIG_HOME/agent-workspace/shop.toml"
+printf '[user]\nmultiplexer = { command = "true {name} {cmd}" }\n' > "$XDG_CONFIG_HOME/agent-workspace/shop.toml"
