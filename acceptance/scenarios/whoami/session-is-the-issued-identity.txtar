@@ -1,0 +1,30 @@
+# aw whoami names the session attach used: the harness's own ID, even when aw set none, or set the
+# name it made up at launch. Two harnesses' IDs name no session.
+# req: R93
+# milestone: M3
+
+workspace solo --single --init
+env CLAUDE_CODE_SESSION_ID=c1
+exec aw attach 'add feature flag'
+exec aw whoami --json
+json stdout .session claude:c1
+json stdout .attached.lane 01
+exec aw whoami
+stdout '^session    claude:c1$'
+
+env AW_SESSION=claude:new-0123456789abcdef
+exec aw whoami --json
+json stdout .session claude:c1
+json stdout .attached.lane 01
+
+env AW_SESSION=
+env CODEX_THREAD_ID=t1
+exec aw whoami --json
+json stdout .session null
+
+env CODEX_THREAD_ID=
+env AW_SESSION=not-a-session
+exec aw whoami --json
+json stdout .session not-a-session
+json stdout .attached null
+stdout 'AW_SESSION is not <harness>:<session id>'
