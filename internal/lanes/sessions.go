@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/connor981332/agent-workspace/internal/broker"
 	"github.com/connor981332/agent-workspace/internal/problem"
 	"github.com/connor981332/agent-workspace/internal/sessions"
 	"github.com/connor981332/agent-workspace/internal/state"
@@ -43,6 +44,9 @@ type Detached struct {
 	Lane     *state.Lane `json:"lane,omitempty"` // the lane released, or nil when the session held none
 	Home     string      `json:"home"`           // the scope the session is in now
 	Released bool        `json:"released"`
+	// Holdings is what the lane held when the hold was released, for the caller to give back. It is
+	// empty when another session still holds the lane.
+	Holdings broker.Holdings `json:"-"`
 }
 
 // Detach ends a session's hold on its lane and returns it to its home (docs/spec/sessions.md): the
@@ -96,7 +100,11 @@ func (m *Manager) detach(ctx context.Context, who sessions.Identity, other bool,
 			}
 		}
 		d.Lane, d.Released = &l, true
-		return state.ReleaseSession(tx, s.ID)
+		if err := state.ReleaseSession(tx, s.ID); err != nil {
+			return err
+		}
+		d.Holdings, err = unheldHoldings(tx, l)
+		return err
 	})
 	return d, err
 }
