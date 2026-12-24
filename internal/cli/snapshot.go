@@ -98,7 +98,13 @@ migrate data behind the code. The lane's servers stop first and start again afte
 			if err != nil {
 				return err
 			}
-			stdout.Printf("Restored %s from snapshot %s.\n", strings.Join(restored, ", "), ui.Clean(args[0]))
+			stdout.Printf("Restored %s from snapshot %s.\n", strings.Join(restored.Data, ", "), ui.Clean(args[0]))
+			switch {
+			case len(restored.Kept) > 0 && restored.Legacy:
+				stdout.Printf("Left %s as it was: snapshot %s has no copy of it, and was taken before aw recorded which data a snapshot leaves out.\n", strings.Join(restored.Kept, ", "), ui.Clean(args[0]))
+			case len(restored.Kept) > 0:
+				stdout.Printf("Left %s as it was: snapshot %s has no copy of it.\n", strings.Join(restored.Kept, ", "), ui.Clean(args[0]))
+			}
 			return nil
 		}),
 	}
@@ -139,6 +145,13 @@ func newSnapshotsCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), list)
 			}
 			for _, s := range list {
+				switch s.Membership {
+				case state.SnapshotAbsent:
+					continue // the block was not ready: the snapshot holds nothing of it
+				case state.SnapshotPending:
+					stdout.Printf("%-24s %-10s incomplete: %s left from a failed snapshot\n", ui.Clean(s.Name), ui.Clean(s.Data), ui.Clean(strings.Join(s.Objects, ", ")))
+					continue
+				}
 				stdout.Printf("%-24s %-10s taken %s\n", ui.Clean(s.Name), ui.Clean(s.Data), s.Created)
 			}
 			return nil

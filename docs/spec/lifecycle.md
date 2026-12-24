@@ -248,6 +248,18 @@ databases, not the copies project code made of them. Both commands stop the lane
 start them again afterwards, because Postgres cannot copy a database in use;
 `terminate = true` ends other connections before a restore or drop. Redis takes no snapshots.
 
+A snapshot copies only the data whose setup has finished in the lane, and records the rest as left
+out, without contacting their providers. A restore replaces only the data the snapshot holds, checks
+first that the lane has each of it set up, and leaves the rest as it is, saying so. A snapshot taken
+before aw recorded what it leaves out is restored the same way, with a note that what it lacks may
+not have existed then. If taking a snapshot fails part-way, the copies it made are dropped; one that
+cannot be stays listed as incomplete in `aw snapshots`, keeps its name, and is never restored.
+
+Dropping a lane's data tries every recorded object, even after one fails, and keeps the record of each
+it could not drop, so that a retry acts on exactly those. A lane taken from the pool resets its data
+before its first use, and the variables an earlier generation recorded never reach the new one's
+commands, even if that reset fails.
+
 Restoring a snapshot taken on an older schema leaves the data behind the code. Teams run migrations in
 a `restore` hook.
 

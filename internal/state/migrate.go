@@ -246,6 +246,9 @@ var migrations = []string{
 	) STRICT, WITHOUT ROWID`,
 	// 18: order explicit session decisions independently of hook activity and process changes.
 	`ALTER TABLE sessions ADD COLUMN decision INTEGER NOT NULL DEFAULT 0`,
+	// 19: whether a snapshot holds a copy of each data block (#192): one taken before this records
+	// only the blocks it copied, and which others existed then is unknown.
+	`ALTER TABLE snapshots ADD COLUMN membership TEXT NOT NULL DEFAULT 'legacy'`,
 }
 
 // BackupPath is where the database is copied before migrating from schema version v.

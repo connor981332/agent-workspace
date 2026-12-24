@@ -177,7 +177,9 @@ func (m *Manager) Finish(ctx context.Context, l state.Lane, o FinishOptions) (*F
 	if err != nil {
 		return nil, err
 	}
-	incomplete := l.State == state.LaneIncomplete || slices.ContainsFunc(steps, func(s state.Step) bool { return !s.Finished() })
+	// A step still pending in a lane whose setup ended waits for its first use, as lazy setup and
+	// project-scoped data intend (#192): only a lane left incomplete, or a failed step, is unfinished.
+	incomplete := l.State == state.LaneIncomplete || slices.ContainsFunc(steps, func(s state.Step) bool { return s.Status == state.StepFailed })
 	switch l.State {
 	case state.LaneClaimed, state.LaneParked, state.LaneIncomplete:
 	default:
