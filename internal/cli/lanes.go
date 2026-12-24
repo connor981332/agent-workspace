@@ -637,8 +637,6 @@ itself, or end first.`,
 	return cmd
 }
 
-// laneHeld keeps shared seats while any other session still holds the lane. If state cannot be
-// read, leave the seats for normal recovery instead of stopping another session's resources.
 // journalSummary is the first line of a journal entry's detail, which can hold a hook's whole
 // output: the report repeats every sweep, so it shows one line, and aw sweep --json has the rest.
 func journalSummary(detail string) string {
