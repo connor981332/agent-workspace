@@ -2,7 +2,7 @@
 # "prompt". So a shell call for the human is rewritten to aw approve, which aw's rule makes Codex ask
 # about; Codex's approval hook marks it asked, and only then does aw approve run the stored call, once,
 # for that session (docs/spec/trust.md, "The human decides in place"; plans/agent-trust.md, phase 5).
-# Codex's prompt itself was checked by hand with 0.174.0.
+# This scenario simulates Codex hook payloads and the approved execution.
 # req: R56 R22
 # source: spec (no candidate source)
 # milestone: M3
@@ -11,18 +11,38 @@ workspace shop --eager --init
 safeguards
 owner-may-change
 exec aw setup
+session awtest-session codex
 exec aw attach 'add feature flag'
 
 # aw setup and lane creation write the rule, naming this workspace's aw, and Codex's approval hook.
 grep 'pattern = \["'$OWNER'/bin/aw", "approve"\]' .codex/rules/aw.rules
 grep 'decision = "prompt"' .codex/rules/aw.rules
 grep 'hook codex permission-request' .codex/hooks.json
+grep 'hook codex stop' .codex/hooks.json
 cd .worktrees/01
 grep 'pattern = \["'$OWNER'/bin/aw", "approve"\]' .codex/rules/aw.rules
 
 # A Codex older than 0.131.0 would run the original call instead of the rewrite: refused, as before.
 ! exec awtest-hook -harness codex -transcript $WORK/old.jsonl bash 'cat "$(git rev-parse --show-toplevel)/web/README.md"'
 stderr 'this harness cannot ask the human'
+
+# A refused Git safeguard call has no pending approval, and the next call still works.
+! exec awtest-hook -harness codex -transcript $WORK/old.jsonl bash 'git remote add fixture https://example.invalid/fixture'
+stderr 'this harness cannot ask the human'
+exec aw --json
+! stdout 'waiting_on_human'
+exec awtest-hook -harness codex bash 'ls'
+
+# A rewrite proposes a prompt. Only PermissionRequest confirms Codex is asking.
+exec sh $WORK/ask.sh 'git remote add fixture https://example.invalid/fixture'
+exec aw --json
+! stdout 'waiting_on_human'
+exec sh $WORK/asked.sh
+exec aw --json
+stdout 'waiting_on_human.*git remote add'
+exec sh $WORK/stop.sh
+exec aw --json
+! stdout 'waiting_on_human'
 
 # A newer one gets aw approve, which shows the human why and what runs.
 exec sh $WORK/ask.sh 'cat "$(git rev-parse --show-toplevel)/web/README.md"'
@@ -40,16 +60,23 @@ stderr 'no call waiting'
 # Asked, it runs once, in the call's own directory, for the session that asked.
 exec sh $WORK/ask.sh 'cat "$(git rev-parse --show-toplevel)/web/README.md" && pwd'
 exec sh $WORK/asked.sh
+env AW_SESSION=
 env CODEX_THREAD_ID=someone-else
 ! exec sh $WORK/approve.sh
 stderr 'stored for another session'
-exec sh $WORK/ask.sh 'cat "$(git rev-parse --show-toplevel)/web/README.md" && pwd'
+exec sh $WORK/ask.sh 'cat "$(git rev-parse --show-toplevel)/web/README.md" && pwd && echo "two  spaces"'
 exec sh $WORK/asked.sh
 env CODEX_THREAD_ID=awtest-session
+cd $OWNER
 exec sh $WORK/approve.sh
 stdout '\.worktrees/01$'
+stdout '^two  spaces$'
 ! exec sh $WORK/approve.sh
 stderr 'no call waiting'
+! exec awtest-hook -harness codex write web/src/app.ts
+stderr 'owner checkout'
+exec awtest-hook -harness codex bash 'ls'
+cd .worktrees/01
 
 # Another session's prompt marks nothing.
 exec sh $WORK/ask.sh 'cat "$(git rev-parse --show-toplevel)/web/README.md"'
@@ -85,3 +112,5 @@ awtest-hook -harness codex -transcript "$WORK/new.jsonl" permission-request "$(c
 awtest-hook -harness codex -session other -transcript "$WORK/new.jsonl" permission-request "$(cat "$WORK/cmd")"
 -- approve.sh --
 "$OWNER/bin/aw" approve "$(cat "$WORK/code")" 'why' 'what'
+-- stop.sh --
+printf '{"session_id":"awtest-session","cwd":"%s","hook_event_name":"Stop"}\n' "$PWD" | "$OWNER/bin/aw" hook codex stop

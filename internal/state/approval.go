@@ -25,6 +25,7 @@ type Approval struct {
 	Command string `json:"command"`
 	Created string `json:"created"`
 	Asked   string `json:"asked,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // ApprovalTTL is how long a stored call waits for the human's answer.
@@ -74,8 +75,37 @@ func MarkApprovalAsked(dir, harness, session, code string) error {
 		return err
 	}
 	defer db.Close()
-	_, err = db.Exec(`UPDATE meta SET value=json_set(value,'$.asked',?) WHERE key=? AND json_valid(value)
- AND json_extract(value,'$.harness')=? AND json_extract(value,'$.session')=?`, Now(), approvalKey(code), harness, session)
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var reason sql.NullString
+	err = tx.QueryRow(`UPDATE meta SET value=json_set(value,'$.asked',?) WHERE key=? AND json_valid(value)
+ AND json_extract(value,'$.harness')=? AND json_extract(value,'$.session')=?
+ RETURNING json_extract(value,'$.reason')`, Now(), approvalKey(code), harness, session).Scan(&reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if reason.String != "" {
+		if _, err := tx.Exec(`UPDATE sessions SET waiting=? WHERE harness=? AND harness_session=?`, reason.String, harness, session); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ClearApprovalWaiting clears the dashboard when the harness ends a turn.
+func ClearApprovalWaiting(dir, harness, session string) error {
+	db, err := hookDB(dir)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = db.Exec(`UPDATE sessions SET waiting='' WHERE harness=? AND harness_session=? AND waiting!=''`, harness, session)
 	return err
 }
 
@@ -103,7 +133,7 @@ func TakeApproval(tx *sql.Tx, code string) (Approval, error) {
 		return Approval{}, problem.New("the call waiting under this code has expired", "run the original command again, and aw asks the human about it again")
 	}
 	if a.Asked == "" {
-		return Approval{}, problem.New("the harness did not ask the human about this call, so aw does not run it", "restart the harness in a project it trusts, so that it loads aw's rule (.codex/rules/aw.rules, written by aw setup), and run the original command again")
+		return Approval{}, problem.New("the harness did not ask the human about this call, so aw does not run it", "have the workspace owner run aw setup to refresh the Codex rule and hooks, then restart Codex in the trusted project, review and trust aw's hooks in /hooks, and retry the original command")
 	}
 	return a, nil
 }

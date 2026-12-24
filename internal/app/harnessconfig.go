@@ -21,7 +21,10 @@ var hookEvents = []struct{ event, name string }{
 
 // codexEvents are Codex's besides: PermissionRequest tells aw that Codex is asking the human about a
 // call aw sent to them (internal/harness/approval.go).
-var codexEvents = append(slices.Clone(hookEvents), struct{ event, name string }{"PermissionRequest", "permission-request"})
+var codexEvents = append(slices.Clone(hookEvents),
+	struct{ event, name string }{"PermissionRequest", "permission-request"},
+	struct{ event, name string }{"Stop", "stop"},
+)
 
 // hookCommand finds bin/aw from the project directory with shell builtins only, and turns anything
 // but success into exit 2, which harnesses read as a refusal: a hook that cannot start must not
