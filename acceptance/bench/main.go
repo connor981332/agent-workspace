@@ -73,6 +73,16 @@ type Result struct {
 	Runs     int     `json:"runs"`
 	Pass     bool    `json:"pass"`
 	Note     string  `json:"note,omitempty"`
+	Master   *Stats  `json:"master,omitempty"`    // the baseline, interleaved with this measurement
+	First    *Result `json:"first_run,omitempty"` // the failed measurement this one repeated
+}
+
+// Stats are the baseline's figures, kept as evidence for reading a failure: they judge nothing.
+type Stats struct {
+	P50 float64 `json:"p50_ms"`
+	P95 float64 `json:"p95_ms"`
+	P99 float64 `json:"p99_ms"`
+	Max float64 `json:"max_ms"`
 }
 
 // Report is the JSON output.
@@ -80,6 +90,7 @@ type Report struct {
 	GOOS    string    `json:"goos"`
 	GOARCH  string    `json:"goarch"`
 	Host    string    `json:"host"`
+	Machine Machine   `json:"machine"`
 	Mode    string    `json:"mode"`
 	Results []*Result `json:"results"`
 	Pass    bool      `json:"pass"`
@@ -122,7 +133,7 @@ func main() {
 		fatalf("relative mode needs -baseline-aw")
 	}
 
-	rep := &Report{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Host: host(), Mode: *mode, Pass: true}
+	rep := &Report{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Host: host(), Machine: machine(), Mode: *mode, Pass: true}
 	for _, o := range ops {
 		m, err := milestoneNumber(o.From)
 		check(err)
@@ -138,23 +149,13 @@ func main() {
 			baseRun = baseFx.ops[o.Name] // nil when the baseline predates the operation
 		}
 		n := max(10, int(float64(o.Iterations)**scale))
-		r, b := measure(o, n, run, baseRun)
-		judge(o, r, b, *mode, *guardBudgets)
-		if !r.Pass {
-			// One noisy run on a shared runner cannot fail CI on its own (§5.2).
-			r2, b2 := measure(o, n, run, baseRun)
-			judge(o, r2, b2, *mode, *guardBudgets)
-			r2.Runs = 2
-			if !r2.Pass {
-				r2.Note += fmt.Sprintf("; failed twice (first run p50 %.2f, p99 %.2f ms)", r.P50, r.P99)
-			}
-			r = r2
-		}
+		r := decide(o, *mode, *guardBudgets, func() (*Result, *Result) { return measure(o, n, run, baseRun) })
 		if !r.Pass {
 			rep.Pass = false
 		}
 		rep.Results = append(rep.Results, r)
 	}
+	rep.Machine.LoadEnd = loadAverage()
 	if calls := fx.stubCalls(); calls != "" {
 		rep.Pass = false
 		fmt.Fprintf(os.Stderr, "bench: these operations called tools the hot path and read-only commands may not use (speed.md):\n%s", calls)
@@ -169,6 +170,29 @@ func main() {
 		os.RemoveAll(tmp) // os.Exit skips the deferred one
 		os.Exit(1)
 	}
+}
+
+// decide measures and judges an operation, once more if it fails: one noisy run on a shared runner
+// cannot fail CI on its own (§5.2). The result keeps the failed measurement and master's figures.
+func decide(o op, mode string, guardBudgets bool, measure func() (*Result, *Result)) *Result {
+	once := func() *Result {
+		r, b := measure()
+		judge(o, r, b, mode, guardBudgets)
+		if b != nil {
+			r.Master = &Stats{P50: b.P50, P95: b.P95, P99: b.P99, Max: b.Max}
+		}
+		return r
+	}
+	r := once()
+	if r.Pass {
+		return r
+	}
+	r2 := once()
+	r2.Runs, r2.First = 2, r
+	if !r2.Pass {
+		r2.Note += fmt.Sprintf("; failed twice (first run p50 %.2f, p99 %.2f ms)", r.P50, r.P99)
+	}
+	return r2
 }
 
 // judge decides one result. Absolute: p99 within the budget, with growth of more than 25 % over
@@ -249,6 +273,8 @@ func percentile(sorted []float64, p int) float64 {
 
 func printSummary(w io.Writer, rep *Report) {
 	fmt.Fprintf(w, "### Latency budgets on %s/%s (%s), %s mode\n\n", rep.GOOS, rep.GOARCH, rep.Host, rep.Mode)
+	m := rep.Machine
+	fmt.Fprintf(w, "Runner: %s, %d cores, load average %s before and %s after.\n\n", m.CPU, m.Cores, m.LoadStart, m.LoadEnd)
 	fmt.Fprintln(w, "| Operation | n | p50 ms | p95 ms | p99 ms | max ms | limit ms | result |")
 	fmt.Fprintln(w, "|---|---|---|---|---|---|---|---|")
 	for _, r := range rep.Results {
@@ -266,6 +292,40 @@ func printSummary(w io.Writer, rep *Report) {
 		fmt.Fprintf(w, "| %s | %d | %.2f | %.2f | %.2f | %.2f | %s | %s |\n", r.Name, r.N, r.P50, r.P95, r.P99, r.Max, limit, res)
 	}
 	fmt.Fprintln(w)
+	printEvidence(w, rep)
+}
+
+// printEvidence lists every measurement beside master's from the same run, where there is more to
+// show than the table above does.
+func printEvidence(w io.Writer, rep *Report) {
+	header := false
+	row := func(name string, run int, binary string, s Stats) {
+		if !header {
+			fmt.Fprint(w, "Every measurement, with master's taken in the same run:\n\n")
+			fmt.Fprintln(w, "| Operation | run | binary | p50 ms | p95 ms | p99 ms | max ms |")
+			fmt.Fprintln(w, "|---|---|---|---|---|---|---|")
+			header = true
+		}
+		fmt.Fprintf(w, "| %s | %d | %s | %.2f | %.2f | %.2f | %.2f |\n", name, run, binary, s.P50, s.P95, s.P99, s.Max)
+	}
+	for _, last := range rep.Results {
+		if last.Master == nil && last.First == nil {
+			continue
+		}
+		runs := []*Result{last}
+		if last.First != nil {
+			runs = []*Result{last.First, last}
+		}
+		for i, r := range runs {
+			row(r.Name, i+1, "candidate", Stats{P50: r.P50, P95: r.P95, P99: r.P99, Max: r.Max})
+			if r.Master != nil {
+				row(r.Name, i+1, "master", *r.Master)
+			}
+		}
+	}
+	if header {
+		fmt.Fprintln(w)
+	}
 }
 
 func host() string {
