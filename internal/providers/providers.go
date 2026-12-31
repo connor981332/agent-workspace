@@ -45,7 +45,8 @@ type Provider interface {
 	Discover(ctx context.Context, l Lane, owned, foreign []string) ([]string, error)
 	// Drop removes one recorded object.
 	Drop(ctx context.Context, l Lane, name string) error
-	// Snapshot copies the lane's data under a name, and returns the objects it made.
+	// Snapshot copies the lane's data under a name, and returns the objects it made, also when it
+	// fails: the caller drops those, so it must name nothing it did not make.
 	Snapshot(ctx context.Context, l Lane, name string, owned []string) ([]string, error)
 	// Restore replaces the lane's data with a snapshot's objects.
 	Restore(ctx context.Context, l Lane, name string, objects, owned []string) error
@@ -395,9 +396,20 @@ func (s *Set) Snapshot(ctx context.Context, l Lane, name string) ([]string, erro
 			membership, objects, err = state.SnapshotAbsent, nil, nil
 		}
 		if err != nil {
-			return fail(fmt.Errorf("snapshotting %s: %w", data, err))
+			err = fmt.Errorf("snapshotting %s: %w", data, err)
+			if len(objects) == 0 {
+				return fail(err)
+			}
+			// Recorded before they are dropped, even if the command was cancelled, so that a copy that
+			// cannot be dropped is known.
+			if rerr := s.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+				return state.SetSnapshot(tx, data, name, state.SnapshotPending, objects)
+			}); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("recording its copies %s: %w", strings.Join(objects, ", "), rerr))
+			}
+			return fail(err)
 		}
-		if err := s.Store.Write(ctx, func(tx *sql.Tx) error { return state.SetSnapshot(tx, data, name, membership, objects) }); err != nil {
+		if err := s.Store.Write(context.WithoutCancel(ctx), func(tx *sql.Tx) error { return state.SetSnapshot(tx, data, name, membership, objects) }); err != nil {
 			return fail(err)
 		}
 		if membership == state.SnapshotMember {

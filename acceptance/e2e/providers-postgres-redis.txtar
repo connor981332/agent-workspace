@@ -32,6 +32,18 @@ exec sh -c 'docker exec $E2E_PG psql -U postgres -d shop_01 -qAt -c "SELECT v FR
 stdout '^in-snapshot$'
 ! stdout 'after-snapshot'
 
+# A snapshot whose second copy fails, here because its name is taken, drops the first copy, leaves the
+# database that was there, and can be taken again under the same name.
+exec sh -c 'docker exec $E2E_PG psql -U postgres -q -c "CREATE DATABASE solo_snapshot_partial_audit"'
+! exec aw snapshot partial
+stderr 'solo_snapshot_partial_audit.* already exists'
+exec sh -c 'docker exec $E2E_PG psql -U postgres -qAt -c "SELECT datname FROM pg_database ORDER BY 1"'
+! stdout '^solo_snapshot_partial_shop$'
+stdout '^solo_snapshot_partial_audit$'
+exec sh -c 'docker exec $E2E_PG psql -U postgres -q -c "DROP DATABASE solo_snapshot_partial_audit"'
+exec aw snapshot partial
+stdout 'Took snapshot partial of db'
+
 # A copy project code made, and a Redis key in the lane's database.
 exec sh -c 'docker exec $E2E_PG psql -U postgres -q -c "CREATE DATABASE shop_01_0"'
 exec sh -c 'docker exec $E2E_REDIS redis-cli -n 1 set lane-key x'
@@ -40,7 +52,7 @@ exec sh -c 'docker exec $E2E_REDIS redis-cli -n 1 set lane-key x'
 cd ../..
 exec aw discard one --yes
 exec sh -c 'docker exec $E2E_PG psql -U postgres -qAt -c "SELECT datname FROM pg_database ORDER BY 1"'
-! stdout '^shop_01'
+! stdout '^(shop|audit)_01'
 stdout '^shop_template$'
 stdout '^solo_snapshot_base_shop$'
 exec sh -c 'docker exec $E2E_REDIS redis-cli -n 1 dbsize'
@@ -62,7 +74,7 @@ provider = "postgres"
 url = "postgres://postgres:pw@localhost:5432"
 service = "PG_CONTAINER"
 template = "shop_template"
-databases = ["shop"]
+databases = ["shop", "audit"]
 env = { DATABASE_URL = "{url:shop}" }
 
 [lanes.data.cache]

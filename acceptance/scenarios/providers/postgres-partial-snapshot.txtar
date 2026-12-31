@@ -1,0 +1,56 @@
+# A Postgres snapshot that fails part-way drops the copies it made, and its name can be used again. A
+# copy that cannot be dropped is listed as incomplete and never restored.
+# req: R35 R33
+# source: lifecycle.md "Providers"
+# milestone: M12
+
+stubs psql
+exec sh -c 'mkdir -p $STUB_STATE/pg; echo tmpl > $STUB_STATE/pg/shop_template'
+workspace solo --single --init
+exec aw attach 'one'
+cd .worktrees/01
+exec aw run solo true
+
+# The second database is in use, so its copy fails.
+exec sh -c 'echo audit_01 > $STUB_STATE/pg-busy'
+! exec aw snapshot onboarded
+stderr 'audit_01.* is being accessed by other users'
+exec sh -c 'ls $STUB_STATE/pg'
+! stdout snapshot
+exec aw snapshots --json
+! stdout onboarded
+exec sh -c 'rm $STUB_STATE/pg-busy'
+exec aw snapshot onboarded
+stdout 'Took snapshot onboarded of db'
+exec aw restore onboarded
+stdout 'Restored db from snapshot onboarded'
+
+# The first copy cannot be dropped either.
+exec sh -c 'printf "audit_01\nshop_snapshot_stuck_shop\n" > $STUB_STATE/pg-busy'
+! exec aw snapshot stuck
+stderr 'removing shop_snapshot_stuck_shop of the failed snapshot stuck'
+exec sh -c 'rm $STUB_STATE/pg-busy'
+exec aw snapshots
+stdout 'stuck +db +incomplete: shop_snapshot_stuck_shop left from a failed snapshot'
+! exec aw restore stuck
+stderr 'the snapshot stuck is incomplete'
+! exec aw snapshot stuck
+stderr 'a snapshot named stuck already exists'
+
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+
+[lanes.data.db]
+provider = "postgres"
+url = "postgres://postgres@localhost:5432"
+template = "shop_template"
+databases = ["shop", "audit"]
+
+[projects.solo]
+directory = "."

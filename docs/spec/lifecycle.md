@@ -312,9 +312,10 @@ out, without contacting their providers. A restore replaces only the data the sn
 first that the lane has each of it set up, and leaves the rest as it is, saying so. A snapshot taken
 before aw recorded what it leaves out is restored the same way, with a note that what it lacks may
 not have existed then. If taking a snapshot fails part-way, the copies it made are dropped; one that
-cannot be stays listed as incomplete in `aw snapshots`, keeps its name, and is never restored. aw knows
-only the copies a provider named: one that fails part-way through its own `snapshot` returns no names,
-so what it had copied by then is for the provider to remove.
+cannot be stays listed as incomplete in `aw snapshots`, keeps its name, and is never restored. This
+covers a Postgres block that fails after copying some of its databases. aw knows only the copies a
+provider named: an external one that fails part-way through its own `snapshot` returns no names, so
+what it had copied by then is for the provider to remove.
 
 `aw snapshots` lists the data each snapshot holds. `aw snapshots --json` also lists what it left out,
 with a `membership` for each data entry: `member` (copied), `absent` (left out: unused in that lane, or
