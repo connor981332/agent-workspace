@@ -85,9 +85,12 @@ missing. Lanes get only what a project declares:
 
 ```toml
 [projects.web]
-secrets = [".env"]                     # linked read-only, and agents may not read them
+secrets = [".env"]                     # linked from your checkout
 local_files = ["schema.graphqls"]      # copied into each lane, as a clone where the disk can
 ```
+
+`aw` asks you before an agent in a lane changes a file named in `secrets`. To be asked before an agent
+reads one too, turn on the `secrets` [safeguard](safety.md#optional-safeguards).
 
 ## Every day
 

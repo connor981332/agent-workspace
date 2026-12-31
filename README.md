@@ -4,15 +4,18 @@
 each other or on you.
 
 Each piece of work gets its own **lane**: a Git worktree of every project in the workspace, on its own
-branch, with its own ports, hostname, databases and environment. Agents work inside their lane and
-cannot write outside it. Your own checkout stays yours. When an agent is done it hands the lane off
-for review, and once the work is proven merged, `aw` recycles the lane.
+branch, with its own ports, hostname, databases and environment. An agent in a lane works there, and
+`aw` refuses the edits and commands it can see would change your checkout or another lane. When an
+agent is done it hands the lane off for review, and once the work is proven merged, `aw` recycles the
+lane.
+
+This keeps cooperative agents apart. It is not a security sandbox: read the
+[safety model](docs/safety.md) before you rely on it.
 
 It works with Claude Code, Codex, OpenCode and Grok out of the box, and runs on Linux and macOS
 (amd64 and arm64).
 
-> `aw` is pre-1.0. Configuration and commands may still change between releases. `aw upgrade`
-> migrates a workspace for you.
+> Configuration and commands may change between releases. `aw upgrade` migrates a workspace for you.
 
 ## How it fits together
 
@@ -32,7 +35,7 @@ my-workspace/                  ← the workspace repository: workspace.toml, bin
   workspace.
 - **Owner checkout.** Your normal clones of the projects. An agent you start here works here, with
   you. An agent working in a lane may read here (reading a file its lane also has comes with a note
-  pointing to the lane's copy), but not write.
+  pointing to the lane's copy), but is refused when it tries to write.
 - **Lane.** One piece of work across every project. It is named from the purpose you give it
   (`"fix checkout tax rounding"` becomes `checkout-tax`) and also has a number. Every command that
   takes a lane accepts either.
@@ -43,9 +46,11 @@ my-workspace/                  ← the workspace repository: workspace.toml, bin
   launcher that runs that version, and a globally installed `aw` defers to it, so everyone on the team
   runs the same `aw` in a given workspace.
 
-`aw` enforces lanes through the harness's tool hooks: every file write and shell command an agent
-makes is checked before it runs. By default `aw` only guards what it owns (lanes, seats and its own
-state). Stricter rules for Git, publishing, secrets, processes and containers are opt-in.
+`aw` guards lanes through the harness's tool hooks: when the harness is about to edit a file or run a
+shell command, it asks `aw` first. `aw` allows the call, refuses it, or has the harness ask you. It
+reads the command, not what a program does once it runs, and a harness without hooks is not guarded.
+By default `aw` only guards what it owns (lanes, seats and its own state). Stricter rules for Git,
+publishing, secrets, processes and containers are opt-in.
 
 ## Install
 
@@ -108,7 +113,9 @@ harness shows. The steps below are what it does, if you would rather run them yo
    tools), and then starts an agent with a workspace-design skill. The agent drafts the rest of
    `workspace.toml` for you (install and run commands, servers and ports, per-lane databases, shared
    resources) and checks it with `aw rehearse`, which creates two lanes at once and confirms they do
-   not collide. Its proposal lands on a lane branch for you to review and merge.
+   not collide. It works with you in your own checkout, and leaves its proposal there, uncommitted,
+   for you to review. `aw move-to-lane "<purpose>"` puts it on a branch when you want a merge request,
+   and `aw onboard --lane` has the agent work in a lane of its own instead.
 
 4. **Check the result.**
 
@@ -119,9 +126,9 @@ harness shows. The steps below are what it does, if you would rather run them yo
    It names the fix for every problem it finds and writes nothing, so it is safe to run any time.
 
 Later, `aw audit` starts an agent that talks the configuration through with you against the
-repositories and what newer `aw` versions offer. It changes only what you agree to, on a lane
-branch for review, and records the version it audited with. Add `--focus "question"` to start with
-one topic.
+repositories and what newer `aw` versions offer. It is told to change only what you agree to, in your
+checkout for you to review (or in a lane, with `--lane`), and to record the version it audited with.
+Add `--focus "question"` to start with one topic.
 
 Commit `workspace.toml`, `.aw/` and `bin/aw` so your team gets the same setup.
 
@@ -309,19 +316,24 @@ replaces an idle container on its next use, keeping named volumes.
 
 ### Optional safeguards
 
-To have `aw` also refuse or ask about things outside its own lanes, turn on groups in
-`workspace.toml`:
+To have `aw` also guard things outside its own lanes, turn on groups in `workspace.toml`:
 
 ```toml
 [safeguards]
 enable = ["git-safety", "publication", "secrets", "processes", "containers"]
 ```
 
-- `git-safety` refuses destructive Git.
-- `publication` asks before anything outward-facing, such as pushing.
-- `secrets` stops agents reading or printing secret files and the environment.
-- `processes` refuses `kill` and the like.
-- `containers` keeps container lifecycle commands with the human.
+- `git-safety` asks you before destructive Git, such as a force push or `git reset --hard`.
+- `publication` asks you before pushing, forge writes and publishing packages or images, except what
+  `[publication] allow` pre-authorizes.
+- `secrets` asks you before an agent reads or changes a declared secret file, and refuses commands that
+  print the whole environment.
+- `processes` asks you before `kill` and the like.
+- `containers` asks you before commands that create, restart or remove containers.
+
+You answer in the harness's own prompt. Where a harness cannot ask, the call is refused. These guards
+recognize known commands, so they catch mistakes and do not contain an agent that works around them:
+see [what the guards do not do](docs/safety.md#what-the-guards-do-not-do).
 
 Teams can also declare their own guards under `[guards]` and roles under `[roles]`.
 
