@@ -123,6 +123,14 @@ func TestFactsFromConfiguration(t *testing.T) {
 			t.Errorf("facts lack %q:\n%s", want, got)
 		}
 	}
+	c.Lanes.Data["db"].Projects = []string{"monolith", "web"}
+	if got, want := facts(c), "cloned from shop_template), for monolith or web. "; !strings.Contains(got, want) {
+		t.Errorf("facts lack %q:\n%s", want, got)
+	}
+	c.Lanes.Setup = "lazy"
+	if got, want := facts(c), "cloned from shop_template), set up on the first use of monolith or web. "; !strings.Contains(got, want) {
+		t.Errorf("facts lack %q:\n%s", want, got)
+	}
 	if facts(&config.Config{Lanes: config.Lanes{Setup: "eager"}}) != "" {
 		t.Errorf("a workspace with nothing to say gets a facts heading")
 	}

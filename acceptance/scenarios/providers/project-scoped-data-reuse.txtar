@@ -1,0 +1,152 @@
+# Lanes that use a project's data at once each get their own. A snapshot copies only the data the lane
+# has used and records the rest as absent; a restore leaves that alone, and is refused in a lane that
+# has not used what the snapshot holds. A lane taken from the pool resets the data when its project is
+# next used, and not before. No provider is called for data nothing has used.
+# req: R21 R33 R34 R35
+# source: #192
+# milestone: M12
+
+workspace shop --repos monolith,tools --init
+
+# Two lanes, started together.
+exec aw attach 'one'
+exec aw attach 'two'
+exec sh $WORK/together.sh
+exec cat $WORK/01.out
+stdout '^monolith-db_01$'
+exec cat $WORK/02.out
+stdout '^monolith-db_02$'
+exec sort $STUB_STATE/calls
+cmp stdout $WORK/want-created
+exec rm $STUB_STATE/calls
+
+# Lane one has used the monolith's data and not the tools': the snapshot is of the first alone.
+cd .worktrees/01
+exec aw snapshot seeded
+stdout '^Took snapshot seeded of monolith-db\.$'
+exec cat $STUB_STATE/calls
+stdout '^snapshot monolith-db_01$'
+! stdout 'files'
+exec aw snapshots
+stdout 'seeded +monolith-db +taken'
+! stdout 'files'
+exec aw snapshots --json
+json stdout [0].data files
+json stdout [0].membership absent
+json stdout [0].objects []
+json stdout [1].data monolith-db
+json stdout [1].membership member
+exec rm $STUB_STATE/calls
+
+# Lane two has used both, and keeps the one the snapshot lacks.
+cd ../02
+exec aw run tools true
+exec rm $STUB_STATE/calls
+exec aw restore seeded
+stdout '^Restored monolith-db from snapshot seeded\.$'
+stdout '^Left files as it was: snapshot seeded has no copy of it\.$'
+exec cat $STUB_STATE/calls
+stdout '^restore monolith-db_02$'
+! stdout 'files'
+exec rm $STUB_STATE/calls
+
+# A snapshot that fails part-way drops the copy it did make, by the name its provider gave.
+exec touch $WORK/snapshot-fails
+! exec aw snapshot broken
+stderr 'snapshotting monolith-db'
+exec cat $STUB_STATE/calls
+stdout '^drop files_broken$'
+exec aw snapshots
+! stdout 'broken'
+exec rm $STUB_STATE/calls $WORK/snapshot-fails
+
+# Lane one goes back to the pool, and lane two, more than the pool keeps, drops its data by name.
+cd ../..
+exec aw sweep --apply
+exec sort $STUB_STATE/calls
+cmp stdout $WORK/want-dropped
+exec rm $STUB_STATE/calls
+
+# The next work takes lane one. Its earlier data is neither reset nor offered while only documents
+# are worked on.
+exec aw attach 'docs'
+stdout 'lane 01'
+exec sh $WORK/wait-setup.sh
+cd .worktrees/01
+! exec aw snapshot early
+stderr 'none of this lane''s data is ready'
+! exec aw restore seeded
+stderr 'holds monolith-db, which this lane has not made ready, so nothing was restored'
+! exists $STUB_STATE/calls
+
+# Its first use resets what the lane kept, once.
+exec aw run monolith sh -c 'echo "$AW_MONOLITH_DB_NAME"'
+stdout '^monolith-db_01$'
+exec aw run monolith true
+exec cat $STUB_STATE/calls
+cmp stdout $WORK/want-reset
+
+-- want-created --
+create monolith-db_01
+create monolith-db_02
+env monolith-db_01
+env monolith-db_02
+-- want-dropped --
+drop files_02
+drop monolith-db_02
+-- want-reset --
+reset monolith-db_01
+env monolith-db_01
+-- wait-setup.sh --
+i=0
+while aw lanes --json | grep -q setting-up; do i=$((i + 1)); [ $i -lt 400 ] || { aw lanes; exit 1; }; sleep 0.05; done
+-- together.sh --
+(cd .worktrees/01 && exec aw run monolith sh -c 'echo "$AW_MONOLITH_DB_NAME"') > "$WORK/01.out" 2> "$WORK/01.err" &
+one=$!
+(cd .worktrees/02 && exec aw run monolith sh -c 'echo "$AW_MONOLITH_DB_NAME"') > "$WORK/02.out" 2> "$WORK/02.err" &
+two=$!
+wait $one || { cat "$WORK/01.err" >&2; exit 1; }
+wait $two || { cat "$WORK/02.err" >&2; exit 1; }
+-- provider --
+#!/bin/sh
+# Writes down every call, with the object it is about.
+input=$(cat)
+field() { printf '%s' "$input" | sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p'; }
+own=$(field data)_$(printf '%s' "$input" | sed 's/.*"lane":"\([0-9]*\)".*/\1/')
+case "$1" in
+  drop) own=$(printf '%s' "$input" | sed 's/.*"name":"\([a-z_0-9-]*\)","protocol.*/\1/') ;;
+esac
+echo "$1 $own" >> "$STUB_STATE/calls"
+case "$1" in
+  create | reset) echo '{"ok":true,"names":["'$own'"]}' ;;
+  env) echo '{"ok":true,"env":{"NAME":"'$own'"}}' ;;
+  snapshot)
+    if [ -e "$WORK/snapshot-fails" ] && [ "$(field data)" = monolith-db ]; then
+      echo '{"ok":false,"error":"the disk is full"}'
+    else
+      echo '{"ok":true,"objects":["'$(field data)_$(field snapshot)'"]}'
+    fi ;;
+  *) echo '{"ok":true}' ;;
+esac
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 1
+
+[lanes.data.monolith-db]
+provider = "external"
+command = 'sh "$WORK/provider"'
+projects = ["monolith"]
+
+[lanes.data.files]
+provider = "external"
+command = 'sh "$WORK/provider"'
+projects = ["tools"]
+
+[projects.monolith]
+
+[projects.tools]

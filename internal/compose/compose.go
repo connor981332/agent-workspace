@@ -225,6 +225,13 @@ func laneData(c *config.Config) string {
 			}
 			item += ")"
 		}
+		if len(d.Projects) > 0 {
+			when := ", for "
+			if c.Lanes.Setup != "eager" {
+				when = ", set up on the first use of "
+			}
+			item += when + strings.Join(d.Projects, " or ")
+		}
 		items = append(items, item)
 	}
 	if len(items) == 0 {

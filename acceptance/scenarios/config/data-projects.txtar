@@ -1,0 +1,59 @@
+# The projects a data entry names are checked where they are written: an empty list, a name that is no
+# project, a repeat and a project lanes do not set up are each an error at the element's own place.
+# req: R9 R33
+# source: #192
+# milestone: M12
+
+workspace shop
+owner-may-change
+
+cp $WORK/head.toml workspace.toml
+exec sh $WORK/with.sh 'projects = ["web", "api"]'
+exec aw config validate
+exec aw config get lanes.data.db.projects
+stdout 'web'
+stdout 'api'
+exec aw config explain lanes.data.db.projects
+stdout 'workspace.toml:18'
+
+exec sh $WORK/with.sh 'projects = []'
+! exec aw config validate
+stdout 'workspace.toml:18:1: lanes.data.db.projects: names no project, so nothing would ever activate this data → name the projects that use it, or remove projects so that every lane gets it'
+
+exec sh $WORK/with.sh 'projects = ["web", "mobile"]'
+! exec aw config validate
+stdout 'workspace.toml:18:20: lanes.data.db.projects\[1\]: there is no project named "mobile" → known projects: api, shared-tools, web'
+
+exec sh $WORK/with.sh 'projects = ["web", "web"]'
+! exec aw config validate
+stdout 'workspace.toml:18:20: lanes.data.db.projects\[1\]: names web again → remove the repeat'
+
+exec sh $WORK/with.sh 'projects = ["shared-tools"]'
+! exec aw config validate
+stdout 'workspace.toml:18:13: lanes.data.db.projects\[0\]: project shared-tools is shared, so lanes do not set it up'
+
+exec sh $WORK/with.sh 'projects = "web"'
+! exec aw config validate
+stdout 'workspace.toml:18:1: lanes.data.db.projects: must be an array of strings'
+
+-- with.sh --
+# The configuration with one more line in [lanes.data.db], its last table.
+{ cat "$WORK/head.toml"; printf '%s\n' "$1"; } > workspace.toml
+-- head.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[projects.web]
+
+[projects.api]
+
+[projects.shared-tools]
+lanes = "shared"
+
+[lanes.data.db]
+provider = "external"
+command = "sh provider"
+# The projects that use it follow.
+

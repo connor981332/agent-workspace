@@ -114,9 +114,9 @@ type Data struct {
 	Service       string            `json:"service"`
 	Env           map[string]string `json:"env"`
 	// Projects are the projects whose use activates this data, rather than the lane's claim (#192).
-	// nil means every lane gets it when it is claimed. It is internal until the key is released, so
-	// no file can set it yet; lifecycle.SelectData says what it selects.
-	Projects []string `json:"-"`
+	// nil means every lane gets it when it is claimed; lifecycle.SelectData says what it selects. It
+	// is left out when unset, so that an external provider's request is what it was without the key.
+	Projects []string `json:"projects,omitempty"`
 }
 
 // Role is a team role's permissions (R65).
@@ -1164,7 +1164,7 @@ func (c *Config) checkEager(fail func(Path, string, string)) {
 }
 
 // checkDataProjects checks the projects that activate each data block: a list that is there names
-// at least one, each once, and only projects the workspace has.
+// at least one, each once, and only projects the workspace has and lanes set up.
 func (c *Config) checkDataProjects(fail func(Path, string, string)) {
 	for _, name := range sortedMap(c.Lanes.Data) {
 		d := c.Lanes.Data[name]
@@ -1178,11 +1178,14 @@ func (c *Config) checkDataProjects(fail func(Path, string, string)) {
 		}
 		seen := map[string]bool{}
 		for i, project := range d.Projects {
-			switch _, ok := c.Projects[project]; {
+			switch pr, ok := c.Projects[project]; {
 			case !ok:
 				fail(p.index(i), fmt.Sprintf("there is no project named %q", project), "known projects: "+strings.Join(sortedMap(c.Projects), ", "))
 			case seen[project]:
 				fail(p.index(i), fmt.Sprintf("names %s again", project), "remove the repeat")
+			case pr != nil && pr.Lanes == "shared":
+				// Lanes never check a shared project out, so its use would never activate the data.
+				fail(p.index(i), fmt.Sprintf("project %s is shared, so lanes do not set it up and its use would never activate this data", project), "remove it, or remove projects so that every lane gets the data")
 			}
 			seen[project] = true
 		}

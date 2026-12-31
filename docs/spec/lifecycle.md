@@ -60,7 +60,8 @@ A lane belongs to work. Sessions hold it and release it, crash or end, and the l
    commits no remote has refuses the claim, because it holds the hooks and configuration the lane
    would run. A lane's own work is what its head has beyond both its starting commit and the base.
 3. Return to the caller. Everything below runs in the background, and its progress is visible in `aw`.
-4. Providers create or reset the lane's data.
+4. Providers create or reset the lane's data. Data that names its `projects` waits for one of them
+   ([below](#data-that-only-some-projects-use)).
 5. Lifecycle steps run in order: `prepare`, each project's `install` (skipped when its stamp is
    unchanged), `setup` (or `reset` for a recycled lane). Independent projects run in parallel.
    With `[lanes] setup = "lazy"`, the default, only the data and the `prepare` steps run here: a
@@ -148,7 +149,7 @@ setup = { run = "npm run build:assets", needs = ["build-slot"] }
 
 | Hook | When | Working directory |
 |---|---|---|
-| `prepare` | After data is provisioned, before installs | lane root or project worktree |
+| `prepare` | After the data it can use is provisioned, before installs | lane root or project worktree |
 | `install` | Per project, when its stamp changed | project worktree |
 | `setup` | After installs, for a newly created lane | project worktree |
 | `reset` | Instead of `setup`, for a lane recycled from the pool | project worktree |
@@ -232,6 +233,64 @@ optional termination of connections before restore and drop) and **redis** (a da
 lane, flushed on reset and drop). Others, such as an object-store bucket per lane, use the extension
 protocol ([architecture.md](architecture.md#extension-protocol)).
 
+### Data that only some projects use
+
+A data entry belongs to every lane, and is provisioned when the lane is claimed, unless it names the
+projects that use it:
+
+```toml
+[lanes.data.monolith-db]
+provider = "external"
+command = "scripts/mysql-provider"
+projects = ["monolith"]
+```
+
+- **When.** The lane gets the data on the first command, server or setup of a project named, or of one
+  that `depends_on` it. Checking a project out does not count. Commands that start together share one
+  activation and its result. With `setup = "eager"` every project is set up at claim time, and so is
+  its data.
+- **Order.** The project's prerequisites are checked, the data is provisioned, then the project's
+  `prepare`, `install` and `setup` run. That project's `prepare` therefore waits for first use too,
+  and can read the data's variables. The workspace's `prepare` still runs at claim time, without them.
+- **Who receives it.** Only commands of those projects get its variables.
+- **Failure.** It holds back only those projects. Later commands are told, and only `aw setup <lane>`
+  tries again.
+- **Unused.** Its provider is never called: not by claiming, status, `aw finish`, snapshots, returning
+  the lane to the pool or removing it. A lane from the pool resets data it kept on the next first use.
+
+An empty list, a name that is no project, a repeat, and a project whose lanes are `shared` are
+configuration errors.
+
+**Moving an application's setup out of the claim.** A workspace whose own `prepare` reads one
+application's files needs that application checked out in every lane, through `[lanes] eager`. To let
+a lane work without it, change these together:
+
+1. Add `projects` to the application's data.
+2. Move what reads its checkout, such as a runtime pin, from `[lifecycle] prepare` to
+   `[projects.<name>.lifecycle] prepare`, which writes `$AW_LANE_STATE/<name>.env`.
+3. Leave in `[lifecycle] prepare` only what every lane needs and what every machine can do. What the
+   application needs of the machine, such as a VPN, goes in its `prerequisites`.
+4. Remove it from `[lanes] eager`.
+
+```toml
+# Before
+[lanes]
+eager = ["monolith"]
+[lifecycle]
+prepare = "scripts/lane-env"          # reads monolith/.ruby-version
+
+# After
+[lifecycle]
+prepare = "scripts/lane-env"          # what every lane needs
+[projects.monolith]
+prerequisites = ["vpn"]
+[projects.monolith.lifecycle]
+prepare = '"$AW_OWNER/scripts/monolith-env"'   # reads .ruby-version, writes $AW_LANE_STATE/monolith.env
+```
+
+Lanes that exist keep data they already have. One that the provider's failure had left `incomplete`
+runs other projects' commands at once, and `aw setup <lane>` completes it.
+
 Rules for every provider: drop by exact recorded name, never through project code; never connect to
 the template; refuse to act on data not recorded as belonging to the lane.
 
@@ -253,7 +312,14 @@ out, without contacting their providers. A restore replaces only the data the sn
 first that the lane has each of it set up, and leaves the rest as it is, saying so. A snapshot taken
 before aw recorded what it leaves out is restored the same way, with a note that what it lacks may
 not have existed then. If taking a snapshot fails part-way, the copies it made are dropped; one that
-cannot be stays listed as incomplete in `aw snapshots`, keeps its name, and is never restored.
+cannot be stays listed as incomplete in `aw snapshots`, keeps its name, and is never restored. aw knows
+only the copies a provider named: one that fails part-way through its own `snapshot` returns no names,
+so what it had copied by then is for the provider to remove.
+
+`aw snapshots` lists the data each snapshot holds. `aw snapshots --json` also lists what it left out,
+with a `membership` for each data entry: `member` (copied), `absent` (left out: unused in that lane, or
+its provider takes no snapshots), `pending` (being taken, or left incomplete by a failure) or `legacy`
+(taken before aw recorded this).
 
 Dropping a lane's data tries every recorded object, even after one fails, and keeps the record of each
 it could not drop, so that a retry acts on exactly those. A lane taken from the pool resets its data

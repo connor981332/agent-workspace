@@ -276,6 +276,9 @@ extension protocol:
   the lane, its paths and the configuration block for that extension.
 - The executable writes one JSON object to standard output: `{"ok": true, ...}` or
   `{"ok": false, "error": "...", "fix": "..."}`. Standard error goes to the lane's log.
+- A provider's `drop` names one object, which may be a lane's or a snapshot's: when a snapshot fails,
+  aw drops, by the names in their `objects`, the copies other providers had already made for it. A
+  provider whose own `snapshot` fails returns no names, so it must remove its partial copies itself.
 - A non-zero exit, unparseable output or a timeout is a failure. The protocol version lets old
   extensions keep working when the protocol grows.
 

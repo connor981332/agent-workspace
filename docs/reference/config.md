@@ -66,6 +66,7 @@ Per-lane data, owned by a provider. The key names the data, e.g. db.
 | `url` | string | — | postgres or redis: where the server is, e.g. postgres://postgres@localhost:5432. Keep a password out of the team layer: put this key in the individual layer, or use PGPASSWORD or REDISCLI_AUTH. |
 | `terminate` | boolean | `false` | postgres: end other connections to a database before dropping or restoring it. |
 | `service` | string | — | Run the provider's client (psql, redis-cli) in this container instead of on the host: a Compose service with one running container, or a container's exact name. |
+| `projects` | array of strings | — | The projects that use this data. A lane then gets it on the first command, server or setup of one of them, or of a project that depends_on one, before that project's prepare, install and setup; checking a project out does not count. Only those projects' commands receive its variables. Without this key, every lane gets the data when it is claimed. |
 | `env` | table of string | — | Variables the lane's commands receive, e.g. DATABASE_URL = "{url:shop_development}". {lane} and {name} are the lane's number and name. |
 
 ## `[lifecycle]`

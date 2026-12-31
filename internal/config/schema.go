@@ -195,6 +195,9 @@ var schema = table("",
 				"terminate", boolean("postgres: end other connections to a database before dropping or restoring it.").withDefault(false),
 				"service", str("Run the provider's client (psql, redis-cli) in this container instead of on the host: a Compose service "+
 					"with one running container, or a container's exact name."),
+				"projects", strList("The projects that use this data. A lane then gets it on the first command, server or setup of one of them, or of "+
+					"a project that depends_on one, before that project's prepare, install and setup; checking a project out does not "+
+					"count. Only those projects' commands receive its variables. Without this key, every lane gets the data when it is claimed."),
 				"env", mapOf("Variables the lane's commands receive, e.g. DATABASE_URL = \"{url:shop_development}\". "+
 					"{lane} and {name} are the lane's number and name.",
 					envRE, envFix, str("")),

@@ -20,14 +20,14 @@ aw adapts to the projects as they are. A project change is an option you offer, 
 3. For each project, decide these, and ask the human the question beside each where the answer is theirs:
    - whether lanes get a worktree, or run the owner's checkout with lane settings;
    - which servers exist, which are scarce, and how they group into resources: how many lanes may run them at once, and may the owner cut in line?
-   - which data needs a provider, and what it starts from;
+   - which data needs a provider, and what it starts from, and whether every lane needs it: data that one application uses names it in `projects`, so that lanes for other work start without its database, network or credentials;
    - which lifecycle hooks are needed: write them, safe to rerun;
    - which team commands exist, and what each holds while it runs;
    - which token resources exist, such as emulators or simulators;
    - which gitignored files a lane needs, from what aw inspect lists: `secrets` for anything an agent must not read, `local_files` for the rest, and nothing that is not needed;
    - what builds, tests and setup leave behind (logs, test reports, `tmp/`, caches), in `generated`, so that it does not keep a merged lane from being recycled;
    - how merged work is recognized: does the team squash-merge or rebase? A squash-merged lane is proven merged only through the forge, so set `[workspace] forge` when `bin/aw doctor` says `auto` does not recognize a remote's host;
-   - which projects most tasks touch, for `[lanes] eager`, and which project's build reads another's files, for `depends_on`. The workspace's own `prepare` and data providers run before other projects are checked out: one that reads a project's directory needs that project in `eager`;
+   - which projects most tasks touch, for `[lanes] eager`, and which project's build reads another's files, for `depends_on`. The workspace's own `prepare` and data providers run before other projects are checked out: one that reads a project's directory needs that project in `eager`. Where only that project needs the result, such as its runtime version, prefer the project's own `prepare`, and keep in the workspace's only what every lane needs;
    - which repositories have their own post-checkout hook (aw inspect lists them): do lanes need it, given that `bin/aw rehearse` says how long it takes?
    - what the machine must have before a project's setup can work, such as a VPN, a signed-in cloud CLI or a running Docker: a `[prerequisites.<name>]` for each, listed under the project's `prerequisites`. When a setup failed, ask whether its cause is one of these before changing the hook;
    - which settings the project's hooks read, in `[projects.<name>.env]`.
