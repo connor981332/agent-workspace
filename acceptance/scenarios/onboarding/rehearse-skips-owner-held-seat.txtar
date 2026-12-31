@@ -9,13 +9,13 @@ owner-may-change
 workspace shop --init
 exec sh $WORK/start.sh
 exec aw rehearse
-stdout 'Skipped resource stack: your own server on port 41733 holds 1 of its 2 seats'
+stdout 'Skipped resource stack: your own server on port 12133 holds 1 of its 2 seats'
 stdout 'The rehearsal passed'
 ! stderr 'collision'
 exec sh $WORK/stop.sh
 
 -- start.sh --
-awtest-server -port 41733 -started "$WORK/up" >/dev/null 2>&1 &
+awtest-server -port 12133 -started "$WORK/up" >/dev/null 2>&1 &
 echo $! > "$WORK/server.pid"
 i=0
 while [ ! -f "$WORK/up" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
@@ -36,8 +36,8 @@ directory = "web"
 
 [projects.web.servers.app]
 command = "exec awtest-server -port {port}"
-port = 41330
-owner_port = 41733
+port = 12100
+owner_port = 12133
 
 [projects.api]
 directory = "api"

@@ -10,6 +10,11 @@ workflow refuses a tag whose milestone has no Linux laptop result:
 cd acceptance && AW_BENCH_HOST="<machine>" go run ./bench
 ```
 
+Each report names the CPU, the core count and the load average before and after. When it compares with
+master, or measures an operation again after a failure, it also lists every measurement, with
+master's p50, p95, p99 and maximum from the same run. These figures are for telling a slow runner from
+a regression. They do not change a verdict.
+
 ## M1
 
 ### Linux laptop, 2026-11-07

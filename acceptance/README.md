@@ -93,6 +93,16 @@ root, which can write where the scenario expects a permission error.
 | Tool | Does |
 |---|---|
 | `awtest-sqlite <file> <sql>…` | Runs SQL against a SQLite file, for state aw would not write itself, such as a database from a newer release. It knows nothing of aw's tables. |
+| `awtest-server -port <n> [-started file] [-sigrec file]` | Listens on 127.0.0.1 and answers HTTP. It writes to `-started` once it listens. |
+
+### Ports
+
+Scenarios run in parallel, so give each one that runs a real server its own ports, counting every
+seat (`port + port_stride × seat`). Stay below 32768: from there Linux gives ports to outbound
+connections, and one it has given out cannot be listened on, though nothing appears to listen there.
+`aw rehearse` in a lane adds 20000, so a rehearsed port starts below 12768. `TestScenarioPorts`
+checks all of this. A script that starts a server itself waits for `-started`, and fails if it never
+comes.
 
 ## Stubs
 

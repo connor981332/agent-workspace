@@ -14,25 +14,40 @@ stderr 'its log is .*web.app.log'
 stderr 'boom'
 exec aw queue --json
 ! stdout 'lane_name'
-! exec awtest-http 127.0.0.1:47735
+! exec awtest-http 127.0.0.1:12635
 
 # Something else holds the app's port: aw refuses before starting app, stops db, and leaves the
 # foreign listener running.
 exec sh $WORK/start.sh
 ! exec aw serve held
-stderr 'port 47742 is already in use'
+stderr 'port 12642 is already in use'
 ! exists $WORK/app-started
-! exec awtest-http 127.0.0.1:47745
-exec awtest-http 127.0.0.1:47742
+! exec awtest-http 127.0.0.1:12645
+exec awtest-http 127.0.0.1:12642
 exec aw queue --json
 ! stdout 'lane_name'
 exec sh $WORK/stop.sh
 
 -- start.sh --
-awtest-server -port 47742 -started "$WORK/up" >/dev/null 2>&1 &
-echo $! > "$WORK/foreign.pid"
+# Without the foreign listener the rest of the scenario tests nothing, so its absence fails here.
+awtest-server -port 12642 -started "$WORK/up" >"$WORK/foreign.log" 2>&1 &
+pid=$!
+echo "$pid" > "$WORK/foreign.pid"
 i=0
-while [ ! -f "$WORK/up" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+while [ ! -f "$WORK/up" ]; do
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "start.sh: the foreign listener exited before listening on port 12642:" >&2
+    cat "$WORK/foreign.log" >&2
+    exit 1
+  fi
+  if [ "$i" -ge 600 ]; then
+    echo "start.sh: the foreign listener was not listening on port 12642 after 30 seconds" >&2
+    kill "$pid"
+    exit 1
+  fi
+  sleep 0.05
+  i=$((i + 1))
+done
 -- stop.sh --
 kill "$(cat "$WORK/foreign.pid")"
 -- workspace.toml --
@@ -50,20 +65,20 @@ directory = "web"
 
 [projects.web.servers.db]
 command = "exec awtest-server -port {port}"
-port = 47635
+port = 12535
 
 [projects.web.servers.app]
 command = "echo boom; sleep 1; exit 2"
-port = 47632
+port = 12532
 after = ["db"]
 
 [projects.web.servers.db2]
 command = "exec awtest-server -port {port}"
-port = 47645
+port = 12545
 
 [projects.web.servers.app2]
 command = "touch $WORK/app-started; exec awtest-server -port {port}"
-port = 47642
+port = 12542
 after = ["db2"]
 
 [resources.stack]
