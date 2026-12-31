@@ -49,6 +49,23 @@ func TestShippedChangelogParses(t *testing.T) {
 	}
 }
 
+// An upgrade from 0.9 to 1.0 lists what changed, and calls out each change that needs an action.
+func TestShippedChangelogCoversOneDotZero(t *testing.T) {
+	notes, breaking := Changes("0.9.0", "1.0.0")
+	for _, want := range []string{
+		"`wait_for_port = false`", "`install` stamp", "`PATH`", "schema 17 to 19", "`state.db.bak-17`", "`Stop` hook",
+		"`[lanes.data.<name>]`", "`aw finish` now keeps the seats", "`aw doctor git <project>`", "`aw-file-issue`",
+		"`aw-session-review`", "`aw rehearse`",
+	} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("the 1.0.0 notes do not mention %s", want)
+		}
+	}
+	if len(breaking) != 3 {
+		t.Errorf("breaking changes: got %d, want 3: %q", len(breaking), breaking)
+	}
+}
+
 func TestEntriesBetween(t *testing.T) {
 	text := "# Changelog\n\nIntro.\n\n## 0.3.0\n\n- **Breaking:** one\n  continued\n- two\n\n## 0.2.0\n\n- three\n\n## 0.1.0\n\n- four\n"
 	got := EntriesBetween(text, "0.1.0", "")

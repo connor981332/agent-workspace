@@ -2,6 +2,26 @@
 
 Newest first. A line starting with **Breaking:** is called out by `aw upgrade`.
 
+## 1.0.0
+
+- **Breaking:** a server with no `ready` command counts as started once it accepts connections on its seat's port, within 2 minutes, instead of once it has stayed up for 100 ms, and aw refuses to start it on a port something else already uses. One that binds another port, never listens or binds later now fails to start: give it a `ready` command, or set `wait_for_port = false` to keep the old behavior, which reports it as not verified.
+- **Breaking:** `aw serve` in the owner checkout checks each server project's `install` stamp before it takes a seat, and refuses when the stamp is missing or out of date. Run `bin/aw setup` (with `--containers` for a container install), then serve again.
+- **Breaking:** `aw run` finds a command through the `PATH` the command will run with, and a path such as `./script` from the project's directory. Where the project's environment sets `PATH`, aw's own no longer fills in. A command found through a relative `PATH` entry is refused: make the entry absolute, or name the executable's path.
+- The state moves from schema 17 to 19 at the first command, which first copies it to `state.db.bak-17`. An older aw then only reads the state, and its guards refuse. `docs/upgrading.md` says how to go back.
+- Codex gets a `Stop` hook, so that a lane stops showing as waiting on you when a turn ends without the approval it asked for. Codex runs a new hook only once you trust it: restart Codex after the upgrade, and review aw's hooks in `/hooks`. A lane reads as waiting only when Codex really asks, and an approved command runs in the directory it was written for.
+- Data that only some projects use can say so: `projects` in `[lanes.data.<name>]` defers it to the first command, server or setup of one of them, so a lane for other work needs neither the provider nor the project's checkout. Only those projects' commands receive its variables. Without the key nothing changes. `docs/spec/lifecycle.md` shows how to move an application's setup out of the workspace's `prepare`.
+- A snapshot records which data it holds and which it left out, and `aw restore` replaces only what the snapshot holds. A recycled lane whose data waits for first use resets it instead of handing on the last lane's, and dropping a lane's data keeps the record of anything it could not drop, so that a retry finishes it.
+- `aw finish`, `aw detach` and `aw park` give back only the seats the lane held when they decided. `aw finish` now keeps the seats, and their servers, while another session still holds the lane, as `aw detach` did: they go back when the last session leaves, or with `aw stop <resource>`.
+- `aw doctor git <project>` checks that a project's remote answers, with no prompts and within `--timeout` (20 seconds by default), and names the fix when it does not. Plain `aw doctor` never uses the network.
+- Two new skills: `aw-file-issue` reports a bug or a request to aw's repository once you approve the draft, and `aw-session-review` gathers the friction a session met before it ends.
+- `aw rehearse` no longer commits the owner's files in a workspace repository that has no commit yet.
+- Claiming a lane where a directory aw does not know already exists stops and leaves it alone. 0.9 deleted the directory when it undid the claim.
+- `aw attach` says on stderr what it is doing when a step takes longer than two seconds.
+- A shell `aw new --shell` opens in a multiplexer tab releases its lane when it exits. A lane held by a shell aw cannot see says so, and names the `aw detach` to run.
+- A pairing you grant while an attach is under way stands, and its cleanup no longer gives back seats a later session took. On Linux, a command in another PID namespace, such as a sandbox, no longer takes a running session's hold for an abandoned one.
+- `aw whoami` shows the session that `aw attach` uses, and Codex's sandbox settings list the state directory when it is `.aw/state`.
+- Fewer read-only commands are questions, such as `git symbolic-ref HEAD`, and an unquoted `$(pwd)` in a directory whose name the shell would split is no longer read as one path.
+
 ## 0.9.0
 
 - **Breaking:** a session started in the owner checkout is now a pair session, working there with the human, instead of being sent to a lane at its first write. `owner_sessions = "lane"` under `[user]` brings the old behavior back. `"normal"` is read as pair, and `aw upgrade` removes it from `workspace.toml`. A pair session may take a lane with `aw attach` and comes back when it releases it, and it is told when other sessions or lanes change the files it changes.
