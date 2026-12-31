@@ -1,0 +1,74 @@
+# A team adds projects to data its lanes already have. A lane whose data is ready keeps it, and only
+# the projects named receive it from then on. A lane the unreachable provider left incomplete works
+# again for everything else, and aw setup completes it, neither with a call to the provider. Its first
+# use of the project then provisions the data.
+# req: R31 R33
+# source: #192
+# milestone: M12
+
+owner-may-change
+workspace shop --repos monolith,tools --init
+exec touch $WORK/online
+exec aw attach 'ready'
+exec sh $WORK/wait-setup.sh
+exec rm $WORK/online
+exec aw attach 'stuck'
+exec sh $WORK/wait-setup.sh
+cd .worktrees/02
+! exec aw run tools true
+stderr 'data.monolith-db failed'
+cd ../..
+
+exec sh -c 'sed "s/^# projects/projects/" workspace.toml > new && mv new workspace.toml'
+exec aw config validate
+exec rm $STUB_STATE/calls
+cd .worktrees/02
+exec aw run tools sh -c 'echo "name=$AW_MONOLITH_DB_NAME"'
+stdout '^name=$'
+exec aw setup stuck
+exec aw lanes --json
+! stdout 'incomplete'
+! exists $STUB_STATE/calls
+cd ../01
+exec aw run tools sh -c 'echo "name=$AW_MONOLITH_DB_NAME"'
+stdout '^name=$'
+exec aw run monolith sh -c 'echo "name=$AW_MONOLITH_DB_NAME"'
+stdout '^name=db_01$'
+! exists $STUB_STATE/calls
+
+exec touch $WORK/online
+cd ../02
+exec aw run monolith sh -c 'echo "name=$AW_MONOLITH_DB_NAME"'
+stdout '^name=db_02$'
+exec cat $STUB_STATE/calls
+cmp stdout $WORK/want-calls
+
+-- want-calls --
+create 02
+env 02
+-- wait-setup.sh --
+i=0
+while aw lanes --json | grep -q setting-up; do i=$((i + 1)); [ $i -lt 400 ] || { aw lanes; exit 1; }; sleep 0.05; done
+-- provider --
+#!/bin/sh
+lane=$(sed 's/.*"lane":"\([0-9]*\)".*/\1/')
+echo "$1 $lane" >> "$STUB_STATE/calls"
+[ -e "$WORK/online" ] || { echo '{"ok":false,"error":"the database server cannot be reached"}'; exit 0; }
+echo '{"ok":true,"names":["db_'$lane'"],"env":{"NAME":"db_'$lane'"}}'
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+
+[lanes.data.monolith-db]
+provider = "external"
+command = 'sh "$WORK/provider"'
+# projects = ["monolith"]
+
+[projects.monolith]
+
+[projects.tools]

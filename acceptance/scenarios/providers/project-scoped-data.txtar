@@ -1,0 +1,177 @@
+# Data that names its projects waits for one of them. A lane for the workspace's own documents, or for
+# another repository, is claimed, used and handed off with that project's provider and package registry
+# unreachable, and calls neither. The project's first command sets it up, once however many commands
+# start together: its data, then its prepare, which reads the runtime its checkout pins, its install
+# and its setup. A failure is told to every later command until aw setup retries it.
+# req: R5 R29 R30 R31 R33 R34
+# source: #192
+# milestone: M12
+
+workspace shop --repos monolith,tools --init
+exec sh -c 'cd monolith && echo 3.3.1 > .runtime-version && git add . && git commit -qm "Pin the runtime" && git push -q'
+owner-snapshot
+
+# Nothing the monolith needs can be reached. A lane for a document in the workspace repository runs
+# the workspace's own prepare, which needs neither the monolith's checkout nor its data.
+exec aw attach 'docs'
+exec sh $WORK/wait-setup.sh
+exec cat $STUB_STATE/order
+cmp stdout $WORK/want-claim
+! exists .worktrees/01/monolith
+lane-commit 01 guide.md 'Explain the release'
+cd .worktrees/01
+exec aw
+exec aw lanes
+exec aw recap
+exec aw doctor
+exec aw sweep
+exec aw snapshots
+exec aw finish --summary 'Explains the release'
+! stderr 'setup'
+! stdout 'setup'
+cd ../..
+exec aw sweep
+! exists $STUB_STATE/calls
+
+# Another repository, checked out and used, sets up only itself. Its commands get no monolith data.
+exec aw attach 'tidy tools'
+cd .worktrees/02
+exec aw run tools sh -c 'echo "url=$DATABASE_URL"'
+stdout '^url=$'
+# Checking the monolith out is not using it.
+exec aw use monolith
+exists monolith/.runtime-version
+exec aw snapshots
+! exec aw snapshot early
+stderr 'none of this lane''s data is ready'
+! exists $STUB_STATE/calls
+exec cat $STUB_STATE/order
+cmp stdout $WORK/want-tools
+
+# The first command that uses the monolith tries its data, and says how to retry. Nothing after the
+# data runs, a later command asks nobody again, and the other repository still works.
+! exec aw run monolith true
+stderr 'data.monolith-db failed.*the database server cannot be reached'
+stderr 'aw setup tidy-tools'
+! exec aw run monolith true
+stderr 'aw setup tidy-tools'
+exec aw run tools true
+exec cat $STUB_STATE/calls
+cmp stdout $WORK/want-refused
+
+# With both back, the explicit retry sets the monolith up, in order.
+exec touch $WORK/online
+exec rm $STUB_STATE/calls $STUB_STATE/order
+exec aw setup tidy-tools
+exec cat $STUB_STATE/order
+cmp stdout $WORK/want-retry
+exec aw run monolith sh -c 'echo "$RUNTIME $DATABASE_URL $TEST_DATABASE_URL"'
+stdout '^3.3.1 mysql://db/dev_02 mysql://db/test_02$'
+
+# Two commands that start together in a new lane share one setup, and both get what it made.
+cd ../..
+exec rm $STUB_STATE/calls $STUB_STATE/order
+exec aw attach 'checkout tax'
+cd .worktrees/03
+exec sh $WORK/together.sh
+cmp $WORK/one.out $WORK/want-lane-03
+cmp $WORK/two.out $WORK/want-lane-03
+exec cat $STUB_STATE/calls
+cmp stdout $WORK/want-first-use
+exec grep -c monolith $STUB_STATE/order
+stdout '^3$'
+# What was set up is used again as it is.
+exec aw run monolith true
+! stderr 'setting up'
+exec cat $STUB_STATE/calls
+cmp stdout $WORK/want-first-use
+
+# Each lane drops its own data by name, and a lane that never used it drops none.
+cd ../..
+exec rm $STUB_STATE/calls
+exec aw discard docs --yes
+! exists $STUB_STATE/calls
+exec aw discard checkout-tax --yes
+exec cat $STUB_STATE/calls
+cmp stdout $WORK/want-drop
+cd .worktrees/02
+exec aw run monolith sh -c 'echo "$DATABASE_URL"'
+stdout '^mysql://db/dev_02$'
+
+-- want-claim --
+prepare
+-- want-tools --
+prepare
+prepare
+tools.setup
+-- want-refused --
+create 02
+-- want-retry --
+prepare
+monolith.prepare 3.3.1 mysql://db/dev_02
+monolith.install 3.3.1 mysql://db/dev_02
+monolith.setup 3.3.1 mysql://db/dev_02
+-- want-lane-03 --
+3.3.1 mysql://db/dev_03
+-- want-first-use --
+create 03
+env 03
+registry
+-- want-drop --
+drop test_03
+drop dev_03
+-- wait-setup.sh --
+i=0
+while aw lanes --json | grep -q setting-up; do i=$((i + 1)); [ $i -lt 400 ] || { aw lanes; exit 1; }; sleep 0.05; done
+-- together.sh --
+aw run monolith sh -c 'echo "$RUNTIME $DATABASE_URL"' > "$WORK/one.out" 2> "$WORK/one.err" &
+one=$!
+aw run monolith sh -c 'echo "$RUNTIME $DATABASE_URL"' > "$WORK/two.out" 2> "$WORK/two.err" &
+two=$!
+wait $one || { cat "$WORK/one.err" >&2; exit 1; }
+wait $two || { cat "$WORK/two.err" >&2; exit 1; }
+-- provider --
+#!/bin/sh
+# A database server that every call to is written down, and that answers only while $WORK/online exists.
+input=$(cat)
+lane=$(printf '%s' "$input" | sed 's/.*"lane":"\([0-9]*\)".*/\1/')
+name=$(printf '%s' "$input" | sed -n 's/.*"name":"\([a-z]*_[0-9]*\)".*/\1/p')
+echo "$1 ${name:-$lane}" >> "$STUB_STATE/calls"
+[ -e "$WORK/online" ] || { echo '{"ok":false,"error":"the database server cannot be reached","fix":"connect the VPN"}'; exit 0; }
+case "$1" in
+  create | reset) echo '{"ok":true,"names":["dev_'$lane'","test_'$lane'"]}' ;;
+  env) echo '{"ok":true,"env":{"{url:dev}":"mysql://db/dev_'$lane'","{url:test}":"mysql://db/test_'$lane'"}}' ;;
+  *) echo '{"ok":true}' ;;
+esac
+-- registry --
+#!/bin/sh
+# A package registry, reached only while $WORK/online exists.
+echo registry >> "$STUB_STATE/calls"
+[ -e "$WORK/online" ] || { echo 'the registry cannot be reached' >&2; exit 1; }
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+
+[lanes.data.monolith-db]
+provider = "external"
+command = 'sh "$WORK/provider"'
+projects = ["monolith"]
+env = { DATABASE_URL = "{url:dev}", TEST_DATABASE_URL = "{url:test}" }
+
+[lifecycle]
+prepare = 'echo prepare >> "$STUB_STATE/order"'
+
+[projects.monolith]
+install = 'sh "$WORK/registry" && echo "monolith.install $RUNTIME $DATABASE_URL" >> "$STUB_STATE/order"'
+
+[projects.monolith.lifecycle]
+prepare = 'read -r v < .runtime-version && echo "RUNTIME=$v" > "$AW_LANE_STATE/monolith.env" && echo "monolith.prepare $v $DATABASE_URL" >> "$STUB_STATE/order"'
+setup = 'echo "monolith.setup $RUNTIME $DATABASE_URL" >> "$STUB_STATE/order"'
+
+[projects.tools.lifecycle]
+setup = 'echo tools.setup >> "$STUB_STATE/order"'

@@ -1,0 +1,69 @@
+# What counts as using a project's data: a team command in the project, and a command in a project that
+# depends on it. In a lane that sets up eagerly, every project is used when the lane is claimed.
+# req: R33
+# source: #192
+# milestone: M12
+
+owner-may-change
+workspace shop --repos monolith,web,tools --init
+exec aw attach 'a team command'
+cd .worktrees/01
+exec aw run tools true
+! exists $STUB_STATE/calls
+exec aw check
+stdout '^check db_01$'
+cd ../..
+
+exec aw attach 'a dependent'
+cd .worktrees/02
+exec aw run web sh -c 'echo "web $AW_DB_NAME"'
+stdout '^web db_02$'
+cd ../..
+
+exec sh -c 'sed "s/^pool = 0/&\nsetup = \"eager\"/" workspace.toml > new && mv new workspace.toml'
+exec aw config get lanes.setup
+stdout 'eager'
+exec aw attach 'eager'
+exec sh $WORK/wait-setup.sh
+exec cat $STUB_STATE/calls
+cmp stdout $WORK/want-calls
+
+-- want-calls --
+create 01
+env 01
+create 02
+env 02
+create 03
+env 03
+-- wait-setup.sh --
+i=0
+while aw lanes --json | grep -q setting-up; do i=$((i + 1)); [ $i -lt 400 ] || { aw lanes; exit 1; }; sleep 0.05; done
+-- provider --
+#!/bin/sh
+lane=$(sed 's/.*"lane":"\([0-9]*\)".*/\1/')
+echo "$1 $lane" >> "$STUB_STATE/calls"
+echo '{"ok":true,"names":["db_'$lane'"],"env":{"NAME":"db_'$lane'"}}'
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+
+[lanes.data.db]
+provider = "external"
+command = 'sh "$WORK/provider"'
+projects = ["monolith"]
+
+[projects.monolith]
+
+[projects.web]
+depends_on = ["monolith"]
+
+[projects.tools]
+
+[commands.check]
+project = "monolith"
+run = 'echo "check $AW_DB_NAME"'

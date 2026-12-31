@@ -1,9 +1,11 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,9 @@ schema = 1
 
 [projects.web]
 `
+
+// dataBlock is a data entry that is valid as it stands, for a test to add keys to.
+const dataBlock = "[lanes.data.db]\nprovider = \"external\"\ncommand = \"x\"\n"
 
 func loadString(t *testing.T, team string) (*Config, error) {
 	t.Helper()
@@ -94,8 +99,11 @@ func TestMistakesAreErrors(t *testing.T) {
 		{"bad project name", minimal + "[projects.Web]\n", `"Web" is not a valid name`, 7},
 		{"bad audited_with", strings.Replace(minimal, "schema = 1", "schema = 1\naudited_with = \"v0.2\"", 1), "workspace.audited_with: is not a version", 5},
 		{"bad declined id", minimal + "[audit.declined]\n\"Bad Id\" = \"x\"\n", `use the suggestion's id`, 8},
-		// Not released yet (#192): the key stays unknown until project-scoped data is.
-		{"data projects unreleased", minimal + "[lanes.data.db]\nprovider = \"postgres\"\nprojects = [\"web\"]\n", "lanes.data.db.projects: unknown key", 9},
+		{"data projects empty", minimal + dataBlock + "projects = []\n", "lanes.data.db.projects: names no project", 10},
+		{"data projects unknown", minimal + dataBlock + "projects = [\"web\", \"mobile\"]\n", `lanes.data.db.projects[1]: there is no project named "mobile"`, 10},
+		{"data projects repeated", minimal + dataBlock + "projects = [\n  \"web\",\n  \"web\",\n]\n", "lanes.data.db.projects[1]: names web again", 12},
+		{"data projects shared", minimal + "lanes = \"shared\"\n" + dataBlock + "projects = [\"web\"]\n", "lanes.data.db.projects[0]: project web is shared", 11},
+		{"data projects not a list", minimal + dataBlock + "projects = \"web\"\n", "lanes.data.db.projects: must be an array of strings", 10},
 		{"step", minimal + "[commands.e2e]\nproject = \"web\"\nrun = \"x\"\nafter = [\"web.deploy\"]\n", "is not a lifecycle step", 10},
 	}
 	for _, tc := range cases {
@@ -371,38 +379,54 @@ func TestAuditKeys(t *testing.T) {
 	}
 }
 
-// The projects that activate a data block are internal until the key is released (#192), so a
-// file cannot set them: these are the rules decoding will be held to.
+// The projects that activate a data block are read as written, in every layer and through the
+// compiled cache (#192). A block without the key has none, and says nothing of it to an external
+// provider, whose request carries the block.
 func TestDataProjects(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		projects []string
-		want     []string // key: message
-	}{
-		{"absent", nil, nil},
-		{"valid", []string{"web", "api"}, nil},
-		{"empty", []string{}, []string{"lanes.data.db.projects: names no project"}},
-		{"unknown", []string{"web", "mobile"}, []string{`lanes.data.db.projects[1]: there is no project named "mobile"`}},
-		{"duplicate", []string{"web", "api", "web"}, []string{"lanes.data.db.projects[2]: names web again"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := &Config{Projects: map[string]*Project{"web": {}, "api": {}}}
-			c.Lanes.Data = map[string]*Data{"db": {Provider: "postgres", Projects: tc.projects}, "cache": {Provider: "redis"}}
-			var got []string
-			c.checkDataProjects(func(p Path, msg, fix string) {
-				if fix == "" {
-					t.Errorf("%s: no fix", p)
-				}
-				got = append(got, p.String()+": "+msg)
-			})
-			if len(got) != len(tc.want) {
-				t.Fatalf("got %q, want %q", got, tc.want)
-			}
-			for i := range got {
-				if !strings.HasPrefix(got[i], tc.want[i]) {
-					t.Errorf("got %q, want %q", got[i], tc.want[i])
-				}
-			}
-		})
+	team := minimal + "[projects.api]\n" + dataBlock + `projects = ["web", "api"]
+[lanes.data.cache]
+provider = "redis"
+url = "redis://localhost:6379"
+
+[options.store]
+default = "shared"
+[options.store.choices.shared]
+[options.store.choices.scoped.lanes.data.cache]
+projects = ["api"]
+`
+	c := mustLoad(t, team)
+	if got := c.Lanes.Data["db"].Projects; !slices.Equal(got, []string{"web", "api"}) {
+		t.Errorf("db's projects = %q", got)
+	}
+	if got := c.Lanes.Data["cache"].Projects; got != nil {
+		t.Errorf("cache's projects = %q, want none", got)
+	}
+	for name, want := range map[string]bool{"db": true, "cache": false} {
+		block, err := json.Marshal(c.Lanes.Data[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(block), `"projects"`); got != want {
+			t.Errorf("%s as a provider gets it says projects: %v, want %v: %s", name, got, want, block)
+		}
+	}
+
+	scoped := mustLoad(t, strings.Replace(team, `default = "shared"`, `default = "scoped"`, 1))
+	if got := scoped.Lanes.Data["cache"].Projects; !slices.Equal(got, []string{"api"}) {
+		t.Errorf("with the option, cache's projects = %q", got)
+	}
+
+	// The cache keeps them: hooks read it instead of the files.
+	path := filepath.Join(t.TempDir(), "config.cache")
+	c.Sources = nil
+	if err := WriteCache(path, "v", c); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := ReadCache(path, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cached.Lanes.Data["db"].Projects; !slices.Equal(got, []string{"web", "api"}) {
+		t.Errorf("cached, db's projects = %q", got)
 	}
 }

@@ -19,6 +19,8 @@ url = "postgres://postgres@localhost:5432"
 template = "shop_template"
 databases = ["shop_development", "shop_test"]
 env = { DATABASE_URL = "{url:shop_development}" }
+# Only the monolith, and what depends on it, uses this: other lanes start without it.
+projects = ["monolith"]
 
 [lanes.data.cache]
 provider = "redis"
