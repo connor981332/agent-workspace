@@ -55,7 +55,7 @@ smoke = "true"
 
 [projects.web.servers.app]
 command = "exec awtest-server -port {port}"
-port = 44300
+port = 11700
 ready = "awtest-http 127.0.0.1:{port}"
 
 [projects.api]
@@ -63,7 +63,7 @@ directory = "api"
 
 [projects.api.servers.main]
 command = "exec awtest-server -port {port}"
-port = 44500
+port = 11710
 
 [resources.stack]
 kind = "process"
