@@ -21,6 +21,7 @@ Newest first. A line starting with **Breaking:** is called out by `aw upgrade`.
 - A pairing you grant while an attach is under way stands, and its cleanup no longer gives back seats a later session took. On Linux, a command in another PID namespace, such as a sandbox, no longer takes a running session's hold for an abandoned one.
 - `aw whoami` shows the session that `aw attach` uses, and Codex's sandbox settings list the state directory when it is `.aw/state`.
 - Fewer read-only commands are questions, such as `git symbolic-ref HEAD`, and an unquoted `$(pwd)` in a directory whose name the shell would split is no longer read as one path.
+- An unusable `url` in `[lanes.data]` is no longer printed in the error, because it may hold a password.
 
 ## 0.9.0
 

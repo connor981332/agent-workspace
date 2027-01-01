@@ -232,10 +232,11 @@ var schema = table("",
 			"publication", strList("Actions pre-authorized in this project, as in [publication] allow.").checked(oneOfEach(publicationActions...)),
 			"generated_contracts", strList("Files generated from a contract, from the project root (** matches directories). Agents may not edit them (R70)."),
 			"secrets", strList("Files that are not in Git, such as .env, linked read-only into every lane from the owner "+
-				"checkout, relative to the project."),
+				"checkout, relative to the project. aw asks you before an agent in a lane changes one. Agents can read them unless "+
+				"[safeguards] enable includes \"secrets\", which asks you first."),
 			"local_files", strList("Gitignored files that are not secrets, such as a local properties file or a large generated "+
 				"schema, copied into every new lane from the owner checkout, relative to the project. Only the files named here are "+
-				"copied, as a clone where the file system can. Use secrets for anything an agent should not read."),
+				"copied, as a clone where the file system can. Use secrets for anything sensitive, and turn on the secrets safeguard to be asked before an agent reads it."),
 			"accepted_findings", mapOf("Readiness findings a person has reviewed, by file: the key is a path relative to the project, "+
 				"matched as in .gitignore (** spans any number of directories, a key without a slash matches at any depth, "+
 				"a leading / anchors it, and dir/** matches a directory), and the value says why it is fine. aw rehearse and aw doctor --projects skip them; rehearsal "+
@@ -360,7 +361,7 @@ var schema = table("",
 			"instructions", str("A file, from the workspace root, whose text a session in this role receives when it starts."),
 		)),
 	"safeguards", table("Optional rules. None is on by default: aw regulates only its own lanes, seats and state, and leaves the rest to the harness and the forge.",
-		"enable", strList("Groups to turn on: git-safety (destructive Git), publication (ask before anything outward-facing), secrets, processes (kill and the like), containers.").checked(oneOfEach(safeguardGroups...)).teamOnly(),
+		"enable", strList("Groups to turn on: git-safety (destructive Git), publication (ask before anything outward-facing), secrets (ask before an agent reads a secret file, and refuse printing the environment), processes (kill and the like), containers.").checked(oneOfEach(safeguardGroups...)).teamOnly(),
 	),
 	"publication", table("With the publication safeguard on, what agents may publish without asking (R72).",
 		"allow", strList("Pre-authorized actions: push (only the lane's own branch), open-merge-request, merge. Force pushes, deleting "+

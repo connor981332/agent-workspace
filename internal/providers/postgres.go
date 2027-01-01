@@ -36,20 +36,15 @@ type postgres struct {
 func newPostgres(d *config.Data, namespace string) (*postgres, error) {
 	u, err := url.Parse(d.URL)
 	if err != nil || u.Hostname() == "" {
-		return nil, fmt.Errorf("the postgres url %q is not usable → write postgres://user@host:5432", redactURL(d.URL))
+		return nil, unusableURL("postgres", "postgres://user@host:5432")
 	}
 	return &postgres{data: d, namespace: namespace, u: u}, nil
 }
 
-// redactURL hides a password, for messages.
-func redactURL(s string) string {
-	if u, err := url.Parse(s); err == nil && u.User != nil {
-		if _, ok := u.User.Password(); ok {
-			u.User = url.UserPassword(u.User.Username(), "xxxxx")
-			return u.String()
-		}
-	}
-	return s
+// unusableURL leaves the address out: one that does not parse has no password aw can find to hide.
+func unusableURL(provider, example string) error {
+	return problem.Errorf("the %s url in [lanes.data] is not usable, and is not shown because it may hold a password", provider).
+		WithFix("write " + example + ", with any special characters in the password percent-encoded")
 }
 
 func quote(id string) string { return `"` + id + `"` }
