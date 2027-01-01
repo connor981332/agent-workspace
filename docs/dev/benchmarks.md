@@ -2,9 +2,8 @@
 
 The budgets in [speed.md](../spec/speed.md) are defined on a developer laptop, and enforced here. CI
 looks for regressions against master.
-At each milestone exit and before each release, a maintainer runs the bench on a Linux laptop and on
-an Apple Silicon Mac, with the machine idle and on power, and records the results here. The release
-workflow refuses a tag whose milestone has no Linux laptop result:
+At each milestone exit and before each release, a maintainer runs the bench on a physical Linux
+laptop, with the machine idle and on power, and records the results here with the commit measured:
 
 ```sh
 cd acceptance && AW_BENCH_HOST="<machine>" go run ./bench
@@ -14,6 +13,16 @@ Each report names the CPU, the core count and the load average before and after.
 master, or measures an operation again after a failure, it also lists every measurement, with
 master's p50, p95, p99 and maximum from the same run. These figures are for telling a slow runner from
 a regression. They do not change a verdict.
+
+**Check the commit before a release.** The release workflow refuses a tag whose milestone has no
+passing Linux laptop result, but it accepts any result in the milestone's section, however old. A
+result says nothing about later commits. Before approving a release, check that the newest full
+absolute run is for the code being released, and repeat it if not.
+
+**macOS has no absolute results.** The "Apple Silicon laptop" entries below were never measured, and
+a release does not wait for them. CI compares medians with master's on a GitHub-hosted Apple Silicon
+runner (`macos-15`), which finds regressions but does not show that a budget is met on a Mac. Intel
+Macs are not benchmarked.
 
 ## M1
 
