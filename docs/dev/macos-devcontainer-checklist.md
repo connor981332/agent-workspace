@@ -1,8 +1,19 @@
 # macOS devcontainer checklist
 
-GitHub's macOS runners have no Docker, so this is run by hand on a Mac, on **Docker Desktop** and on
-**OrbStack**, at M6 and before each release (risk 4). Record the date, the engine and its version,
-the macOS version and any failure in the release's pull request.
+**Status: unverified.** No run of this checklist is recorded, on either engine:
+
+| Engine | Result |
+|---|---|
+| Docker Desktop | Unverified |
+| OrbStack | Unverified |
+
+GitHub's macOS runners have no Docker, so CI cannot run these checks: its macOS jobs use stubbed
+container tools, and the real-Docker suite runs on Linux only. Neither counts as a result here. A
+release does not wait for this checklist, but it must not claim that devcontainers were tested on
+macOS while a row above says "Unverified".
+
+Anyone with a Mac can run it by hand. Record the commit, the date, the engine and its version, the
+macOS version and any failure in a pull request that updates the table.
 
 Use a workspace with one devcontainer project and a server, kept under a path reached through a
 symlink if you can (for example `/tmp`, which is `/private/tmp`).

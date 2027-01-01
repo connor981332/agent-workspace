@@ -26,4 +26,19 @@ The real-Docker suite runs with `AW_E2E=1 go test -run TestE2E .` in `acceptance
 
 Run the benchmarks (`go run ./bench`, from `acceptance/`) on a quiet machine when you touch anything that a budget covers, and record the result in `docs/dev/benchmarks.md`.
 
+## Validating a release
+
+Record each result against the exact commit to be released, and repeat what a later change affects.
+
+| Check | Where | Required |
+|---|---|---|
+| Unit and acceptance suites | CI, on GitHub-hosted Linux and macOS runners, amd64 and arm64 | Yes |
+| Relative benchmark | CI, on `ubuntu-24.04` and `macos-15` (Apple Silicon) | Yes |
+| Real-Docker suite | The `e2e` workflow, on Linux | Yes |
+| Every absolute budget | By hand, on an idle physical Linux laptop, recorded in [docs/dev/benchmarks.md](docs/dev/benchmarks.md) | Yes |
+| Absolute budgets on macOS | Needs a physical Mac | No: unverified |
+| Devcontainers on macOS, with Docker Desktop and OrbStack | By hand, with the [checklist](docs/dev/macos-devcontainer-checklist.md) | No: unverified |
+
+No release needs a physical Mac or a self-hosted runner. List what is unverified as unverified: a passing CI job on macOS does not cover it. The release workflow checks that the milestone has a passing Linux laptop result, not which commit it measured, so check that before approving the release.
+
 Security issues: please open a private advisory on GitHub rather than a public issue. What the guards do and do not promise is in [docs/safety.md](docs/safety.md).

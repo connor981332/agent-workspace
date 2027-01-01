@@ -314,6 +314,9 @@ Starting, recreating and removing containers is yours: `aw containers up`, `recr
 which refuse while a lane or you are using the container. When the configuration changes, aw
 replaces an idle container on its next use, keeping named volumes.
 
+On macOS, devcontainers are unverified with both Docker Desktop and OrbStack: the tests that use real
+Docker run on Linux only ([what is left to check](docs/dev/macos-devcontainer-checklist.md)).
+
 ### Optional safeguards
 
 To have `aw` also guard things outside its own lanes, turn on groups in `workspace.toml`:

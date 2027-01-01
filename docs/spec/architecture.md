@@ -416,6 +416,7 @@ webhook forwarding, browser MCP, implementer role, plans.
   `devcontainer` executables. It is seeded from the earlier implementations' tests and findings, and
   it is the main definition of correct behavior.
 - The harness parity suite and recorded payload fixtures.
-- Latency benchmarks: regressions and the guard budgets enforced in CI, all budgets on a developer laptop before each release.
+- Latency benchmarks: regressions and the guard budgets enforced in CI, all budgets on a physical Linux laptop before each release.
 - An end-to-end suite with real Docker, run on Linux.
-- CI on Linux and macOS, amd64 and arm64.
+- CI on Linux and macOS, amd64 and arm64, on GitHub-hosted runners. The hosted Macs have no Docker, so
+  devcontainers on macOS are not tested there ([checklist](../dev/macos-devcontainer-checklist.md)).

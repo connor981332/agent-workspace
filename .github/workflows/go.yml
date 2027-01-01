@@ -193,10 +193,10 @@ jobs:
           su tester -c "cd acceptance && PATH='$PATH' GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomod go test -count=1 -run 'TestScenarios/^(policy|lanes|sweep)\$' ."
 
   # Speed on CI (§5.2): regressions against master, on the median, and the guard budgets on Linux.
-  # Absolute budgets are checked on a maintainer's laptop, because a shared machine's disk and
-  # neighbours decide the tail here. Master's binary is built in the same job and measured
-  # interleaved with this one, so that the noise affects both alike. Each run's results are kept
-  # as an artifact.
+  # Absolute budgets are checked on a physical Linux laptop, because a shared machine's disk and
+  # neighbours decide the tail here. On macOS this job is the only speed check, and a relative one.
+  # Master's binary is built in the same job and measured interleaved with this one, so that the
+  # noise affects both alike. Each run's results are kept as an artifact.
   bench:
     strategy:
       fail-fast: false

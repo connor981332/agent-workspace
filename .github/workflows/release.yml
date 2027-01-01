@@ -48,7 +48,8 @@ jobs:
             echo "::error::$GITHUB_REF_NAME is not on master"; exit 1; }
       - name: The milestone's budgets were measured on a laptop
         # CI only checks for regressions, so this is where the absolute budgets are enforced
-        # (speed.md, "Enforcement").
+        # (speed.md, "Enforcement"). It accepts any result in the milestone's section, however old:
+        # before approving the release, check that the newest one is for this code.
         run: |
           milestone=$(sed -n 's/^current = "\(.*\)"/\1/p' acceptance/requirements.toml)
           awk -v m="## $milestone" '$0 == m { on = 1; next } /^## / { on = 0 } on' docs/dev/benchmarks.md > "$RUNNER_TEMP/section"

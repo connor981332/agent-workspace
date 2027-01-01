@@ -76,14 +76,19 @@ recognizable.
 ## Enforcement
 
 - A benchmark suite runs each budgeted operation against a fixture workspace.
-- **The budgets are enforced on a developer laptop,** where they are defined. A maintainer measures
-  every budget on a Linux laptop and on an Apple Silicon laptop at each milestone exit and before each
-  release, and records the result in `docs/dev/benchmarks.md`. The release workflow refuses a tag
-  whose milestone has no Linux laptop result.
+- **The budgets are enforced on a physical Linux laptop.** A maintainer measures every budget on one
+  at each milestone exit and before each release, and records the result, with the commit measured, in
+  `docs/dev/benchmarks.md`. The release workflow refuses a tag whose milestone has no Linux laptop
+  result. It does not compare commits, so whoever approves the release checks that the result is for
+  the code being released.
+- **No absolute budget is verified on macOS.** GitHub's hosted Macs are virtual machines whose tails
+  are too long for one ([spikes.md](../dev/spikes.md)), and a release does not wait for a measurement
+  on a physical Mac. On macOS, CI checks only for regressions.
 - **CI checks for regressions.** On every pull request, on `ubuntu-24.04` and `macos-15`, the main
   branch's binary is measured in the same run, interleaved, and an operation fails when its median
   grows more than 25 %. The median is used because the tail on a shared runner comes mostly from the
   runner: a claim that takes 45 ms can take 200 ms when SQLite's sync on close meets a slow disk.
+  `macos-15` is Apple Silicon. Intel Macs run the unit and acceptance suites, not the benchmark.
 - Two budgets also hold absolutely on `ubuntu-24.04`, because they barely touch the disk:
   absolute on CI: Guard decision for one tool call; absolute on CI: `reference-transaction` hook,
   deciding one ref update from a lane. (Decided at the M3 exit, replacing absolute budgets for every
