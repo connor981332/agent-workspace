@@ -108,15 +108,21 @@ func TestGitRemoteKeepsUsersOwnSSHCommand(t *testing.T) {
 	}
 }
 
+// childPID is the process the hanging stub has logged as its background child, or 0 before that.
+func childPID(t *testing.T, log string) (pid int) {
+	t.Helper()
+	for _, l := range strings.SplitAfter(readLog(t, log), "\n") {
+		if v, ok := strings.CutPrefix(l, "child: "); ok && strings.HasSuffix(v, "\n") {
+			pid, _ = strconv.Atoi(strings.TrimSpace(v))
+		}
+	}
+	return pid
+}
+
 // childGone waits briefly for the stub's background child to be killed.
 func childGone(t *testing.T, log string) {
 	t.Helper()
-	var pid int
-	for _, l := range strings.Split(readLog(t, log), "\n") {
-		if v, ok := strings.CutPrefix(l, "child: "); ok {
-			pid, _ = strconv.Atoi(v)
-		}
-	}
+	pid := childPID(t, log)
 	if pid == 0 {
 		t.Fatalf("the stub did not start its child:\n%s", readLog(t, log))
 	}
@@ -146,9 +152,26 @@ func TestGitRemoteHangingChildIsBounded(t *testing.T) {
 func TestGitRemoteCancellation(t *testing.T) {
 	dir, log := remoteFixture(t, "ssh://git@example.invalid/team/api.git", "hang")
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(300*time.Millisecond, cancel)
+	defer cancel()
+	done := make(chan RemoteResult, 1)
+	go func() { done <- CheckGitRemote(ctx, "api", dir, time.Minute) }()
+	// Cancel only once the stub's child runs: on a loaded machine Git and the stub can take longer
+	// to start than any fixed delay.
+	for giveUp := time.Now().Add(20 * time.Second); childPID(t, log) == 0; {
+		select {
+		case r := <-done:
+			t.Fatalf("the check ended before it was cancelled: %+v\n%s", r, readLog(t, log))
+		case <-time.After(10 * time.Millisecond):
+		}
+		if time.Now().After(giveUp) {
+			cancel()
+			<-done
+			t.Fatalf("the stub did not start its child within 20s:\n%s", readLog(t, log))
+		}
+	}
 	start := time.Now()
-	r := CheckGitRemote(ctx, "api", dir, time.Minute)
+	cancel()
+	r := <-done
 	if took := time.Since(start); took > 3*time.Second {
 		t.Fatalf("cancelling took %s", took)
 	}
