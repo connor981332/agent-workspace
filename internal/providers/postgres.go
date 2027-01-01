@@ -331,19 +331,21 @@ func (p *postgres) snapshotDB(name, base string) string {
 	return p.namespace + "_snapshot_" + name + "_" + base
 }
 
-// Snapshot copies the lane's configured databases, not the copies project code made of them.
+// Snapshot copies the lane's configured databases, not the copies project code made of them. When one
+// fails it returns the copies made before it. One that Postgres refused to make is not among them, so
+// a database already there under that name is never taken for this snapshot's.
 func (p *postgres) Snapshot(ctx context.Context, l Lane, name string, owned []string) ([]string, error) {
 	var made []string
 	for _, base := range p.data.Databases {
 		src, dst := p.laneDB(base, l), p.snapshotDB(name, base)
 		if !slices.Contains(owned, src) {
-			return nil, fmt.Errorf("%s is not recorded as this lane's → run aw setup %s", src, l.Name)
+			return made, fmt.Errorf("%s is not recorded as this lane's → run aw setup %s", src, l.Name)
 		}
 		if err := checkLength(dst); err != nil {
-			return nil, err
+			return made, err
 		}
 		if err := p.create(ctx, dst, src); err != nil {
-			return nil, inUse(err)
+			return made, inUse(err)
 		}
 		made = append(made, dst)
 	}
