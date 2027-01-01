@@ -7,8 +7,11 @@ prompts their harness shows, and to review the result. Never ask them to copy a 
 terminal, or paste its output back to you.
 
 `aw` gives each piece of agent work a *lane*: a worktree of every project it touches, with its own
-ports, databases and containers, so several agents can work side by side. Its hooks keep each agent
-in its lane and ask the person before anything that cannot be taken back.
+ports, databases and containers, so several agents can work side by side. Its hooks refuse the edits
+and commands they can see would change another lane or, from a lane, the person's checkout, and send
+some decisions to the person. They are guardrails for cooperative agents, not a sandbox. Guards for
+destructive Git, publishing, secrets, processes and containers are off until the workspace turns them
+on.
 
 This guide is versioned with `aw`. It is for `aw` 0.9.0 and newer.
 

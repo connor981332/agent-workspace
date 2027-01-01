@@ -7,8 +7,9 @@ says what it protects you from, and what it does not.
 
 **The guards are for cooperative agents. They are not a security sandbox.** They stop an agent that
 is trying to do its job from stepping outside its lane: editing your checkout, or moving another
-lane's branch. With the optional safeguards on, they also stop it deleting history, killing your dev
-server or printing your secrets. They do not stop an agent that is trying to get around them.
+lane's branch. With the optional safeguards on, they also ask you before commands they recognize as
+deleting history, stopping processes or reading your secret files. They do not stop an agent that is
+trying to get around them.
 
 On the host runner, agents run as your user account and can do anything your account can do, unless
 something else prevents it. Do not run untrusted agents, or agents reading untrusted prompts, on the
@@ -22,7 +23,7 @@ that says what to do instead, or passed to you for approval.
 
 | Protected | How |
 |---|---|
-| Your checkout | A lane agent changes files only in its lane: file tools and shell commands that would change your checkout or another lane are refused. It may read anywhere, and is told when what it read is your copy of a file its lane has too. An agent that has not claimed a lane may read, but not change anything. |
+| Your checkout | A lane agent changes files only in its lane: file tools and shell commands that would change your checkout or another lane are refused. It may read anywhere, and is told when what it read is your copy of a file its lane has too. An agent you start in your own checkout works there with you and may change it (see *Pair sessions* below). With `owner_sessions = "lane"`, or once a session has lost its lane, it may read, and is refused or asked about before it changes anything in the workspace. |
 | Your branches and tags | Git's `reference-transaction` hook refuses ref updates from a lane outside that lane's own branches. It runs inside Git, so `--no-verify` does not skip it. |
 | Shared Git configuration | In a lane, `git config` writes go to you, and `-c core.hooksPath=…` is refused. `git worktree` commands are refused there too, because `aw` manages a lane's worktrees. |
 | Your servers | Configured servers are started through `aw serve`, so that they take a seat. |

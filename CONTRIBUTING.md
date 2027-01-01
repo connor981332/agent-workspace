@@ -18,7 +18,7 @@ The real-Docker suite runs with `AW_E2E=1 go test -run TestE2E .` in `acceptance
 ## Rules that are easy to break
 
 - **Hot path.** `aw hook` and `aw git-hook` run on every tool call of every agent, and must stay within the budgets in `docs/spec/speed.md`. The packages on that path may not import `os/exec` or `net`; `internal/archtest` enforces it. A pull request that adds work there says why.
-- **Guards fail closed.** If a guard cannot decide, the call is refused.
+- **Uncertainty goes to the human.** When a rule in force depends on something `aw` cannot read in a call, the human is asked, and the call is refused only where the harness cannot ask or the rule at stake would refuse anyway. A guard that cannot run at all, such as one with a missing binary or a payload it does not recognize, refuses. The tiers are in [docs/spec/trust.md](docs/spec/trust.md).
 - **Errors name the fix.** An error says what is wrong, then `→`, then what to do.
 - **A released migration is never edited.** A change to the state is a new migration, in `internal/state/migrate.go`.
 - **No product content.** The framework ships mechanism: nothing specific to one team or product.

@@ -1,8 +1,20 @@
 # Security review of the guards and the launcher
 
-Done at M12 by reading the code and sending about seventy attempted bypasses through the real hook. It is the implementer's own pass, so an independent review is still wanted before 1.0.
+The guards stop mistakes by cooperative agents. They are not a sandbox ([safety.md](../safety.md)), and the reviews here hold them to that. There have been two: the implementer's own pass, and a later independent review of the changes since 0.9.0. Neither is a third-party security audit or a certification.
 
-The guards stop mistakes by cooperative agents. They are not a sandbox ([safety.md](../safety.md)), and this review holds them to that.
+## Independent review, December 2026
+
+The reviewer was an AI agent (Claude Opus 5.6) in a session of its own, with no part in implementing the changes. "Independent" means that and no more: it was not a person or an outside firm.
+
+**What it covered.** The changes from v0.9.0 to commit `f81d66785a6846385db600013b912c04bfef8253`, comparing the documented guarantees with how sessions, approvals, the launcher and cleanup behave. On Linux, it ran lint, the architecture and acceptance coverage checks, the Go tests, targeted race tests and the acceptance suite, and upgraded a disposable workspace.
+
+**What it did not cover.** Code unchanged since 0.9.0 was not reviewed again. It did not run the real-Docker suite, benchmarks, anything on macOS, live harness sessions or a release build. Changes after that commit, including corrections to what it found, are outside it.
+
+It found defects in the code, the release configuration and the documentation, which are handled in separate changes. A pass here is not evidence for a later commit: a release needs its own checks.
+
+## The implementer's pass, November 2026
+
+Done by reading the code and sending about seventy attempted bypasses through the real hook. The three sections below are its results.
 
 ## Found and fixed
 
