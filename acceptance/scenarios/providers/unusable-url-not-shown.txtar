@@ -1,12 +1,16 @@
 # A database address aw cannot parse may hold a password, so the error says what to write and never
 # shows the address, in the command's output or in what aw records about the lane.
+# Each attach waits for the lane's own setup, so that aw setup never finds it still running.
 # req: R33
 # source: release review of provider errors
 # milestone: M5
 
 stubs redis-cli psql
 workspace solo --single --init
-exec aw attach 'one'
+! exec aw attach 'one' --wait
+stderr 'the redis url in \[lanes.data\] is not usable'
+! stderr 'synthetic'
+! stdout 'synthetic'
 ! exec aw setup one
 stderr 'the redis url in \[lanes.data\] is not usable'
 ! stderr 'synthetic'
@@ -17,7 +21,10 @@ exec aw lanes
 owner-may-change
 exec sh -c 'sed -e s,redis://,postgres://, -e s/\"redis\"/\"postgres\"/ -e s/^#// workspace.toml > w && mv w workspace.toml'
 exec git commit -qam 'use postgres'
-exec aw attach 'two'
+! exec aw attach 'two' --wait
+stderr 'the postgres url in \[lanes.data\] is not usable'
+! stderr 'synthetic'
+! stdout 'synthetic'
 ! exec aw setup two
 stderr 'the postgres url in \[lanes.data\] is not usable'
 ! stderr 'synthetic'
