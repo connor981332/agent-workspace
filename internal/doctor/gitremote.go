@@ -8,8 +8,10 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/connor981332/agent-workspace/internal/gitx/run"
 )
@@ -64,6 +66,9 @@ func CheckGitRemote(ctx context.Context, project, dir string, timeout time.Durat
 		return r
 	}
 	r.URL = RedactURL(raw)
+	// Git's errors name the address after url.<base>.insteadOf, which can hold a credential too.
+	// This reads configuration only.
+	rewritten, _ := g.Line(ctx, "ls-remote", "--get-url", remote)
 
 	// The user's own SSH setting, from core.sshCommand, GIT_SSH or GIT_SSH_COMMAND, is theirs and
 	// stays as it is. Otherwise SSH runs in batch mode, so that it fails instead of asking, with a
@@ -95,7 +100,7 @@ func CheckGitRemote(ctx context.Context, project, dir string, timeout time.Durat
 	if errors.As(err, &ge) {
 		stderr = ge.Stderr
 	}
-	r.Detail = lastLines(RedactText(stderr, raw), 4)
+	r.Detail = lastLines(RedactText(stderr, raw, rewritten), 4)
 	switch {
 	case ctx.Err() != nil:
 		r.Status = RemoteCancelled
@@ -134,35 +139,95 @@ func classify(stderr, shown, project string) (status, msg, fix string) {
 
 func envSet(name string) bool { return strings.TrimSpace(os.Getenv(name)) != "" }
 
-// RedactURL hides a password or token in a remote address. Addresses without one are unchanged.
+const hidden = "xxxxx"
+
+// RedactURL hides a password or token in a remote address, one that is malformed included.
+// Addresses without one are unchanged.
 func RedactURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.User == nil || u.Host == "" {
-		return raw
-	}
-	if _, has := u.User.Password(); has {
-		u.User = url.UserPassword(u.User.Username(), "xxxxx")
-	} else if strings.Contains(u.Scheme, "http") && u.User.Username() != "" {
-		// https://<token>@host puts the token where the user name goes.
-		u.User = url.User("xxxxx")
-	}
-	return u.String()
+	shown, _ := redact(raw)
+	return shown
 }
 
-var urlCredentials = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
+var addressScheme = regexp.MustCompile(`^\s*(?:[a-zA-Z][a-zA-Z0-9+.-]*::)?(?:([a-zA-Z][a-zA-Z0-9+.-]*):)?//`)
 
-// RedactText hides the remote's credentials, and any other URL's, in what Git printed.
-func RedactText(text, raw string) string {
-	if shown := RedactURL(raw); shown != raw {
-		text = strings.ReplaceAll(text, raw, shown)
+// redact returns the address as it may be shown, and the part of it that was hidden. It reads the
+// text itself, because the addresses most likely to leak are those that do not parse, or that parse
+// with part of an unescaped password in the host or the path. Where it cannot tell a credential
+// from a path with an @ in it, it hides both.
+func redact(raw string) (shown, secret string) {
+	prefix := addressScheme.FindString(raw)
+	web := false
+	if m := addressScheme.FindStringSubmatch(raw); m != nil {
+		web = strings.HasPrefix(strings.ToLower(m[1]), "http")
 	}
-	return urlCredentials.ReplaceAllStringFunc(text, func(m string) string {
-		scheme, _, _ := strings.Cut(m, "://")
-		if strings.Contains(strings.ToLower(scheme), "http") || strings.Contains(strings.TrimPrefix(m, scheme+"://"), ":") {
-			return scheme + "://xxxxx@"
+	rest := raw[len(prefix):]
+	authority := rest
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		authority = rest[:i]
+	}
+	u, err := url.Parse(raw)
+
+	last := strings.LastIndex(rest, "@")
+	if last < 0 {
+		// Without an @, what stands where the port goes may be a password whose host was left out.
+		if name, port, ok := strings.Cut(authority, ":"); ok && prefix != "" && err != nil {
+			return prefix + name + ":" + hidden + rest[len(authority):], port
 		}
-		return m
-	})
+		return raw, ""
+	}
+	user, _, _ := strings.Cut(authority, "@")
+	name, _, hasPassword := strings.Cut(user, ":")
+	// user@host/path, without a scheme, is no address Git knows: its scheme was left out, and the
+	// user may be a token. An absolute path has no authority, and is left alone.
+	schemeless := prefix == "" && authority != "" && !strings.Contains(rest, ":")
+	if !web && !hasPassword && !schemeless {
+		return raw, ""
+	}
+	secret = rest[:last]
+	if err == nil && u.User != nil && u.Host != "" && last < len(authority) {
+		// The user name helps to find the credential, unless it is the token itself.
+		if pw, has := u.User.Password(); has && pw != "" && pw != "x-oauth-basic" {
+			return prefix + name + ":" + hidden + rest[last:], secret[len(name)+1:]
+		}
+	}
+	return prefix + hidden + rest[last:], secret
+}
+
+var (
+	urlInText     = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://\S+`)
+	percentEscape = regexp.MustCompile(`%[0-9a-fA-F]{2}`)
+)
+
+// RedactText hides the credentials of the remote's addresses, and any other URL's, in what Git
+// printed. Git, curl and SSH also print parts of an address they misread, so the parts of a hidden
+// credential are hidden on their own too, both as written and percent-decoded.
+func RedactText(text string, addresses ...string) string {
+	var parts []string
+	for _, raw := range addresses {
+		shown, secret := redact(raw)
+		if secret == "" {
+			continue
+		}
+		text = strings.ReplaceAll(text, raw, shown)
+		decoded := percentEscape.ReplaceAllStringFunc(secret, func(e string) string {
+			b, _ := strconv.ParseUint(e[1:], 16, 8)
+			return string([]byte{byte(b)})
+		})
+		for _, s := range []string{secret, decoded} {
+			parts = append(parts, s)
+			parts = append(parts, strings.FieldsFunc(s, func(r rune) bool {
+				return unicode.IsSpace(r) || strings.ContainsRune(":/?#@", r)
+			})...)
+		}
+	}
+	slices.SortFunc(parts, func(a, b string) int { return len(b) - len(a) })
+	for _, part := range parts {
+		// Hiding one or two characters everywhere would only garble the message.
+		if len(part) > 2 {
+			text = strings.ReplaceAll(text, part, hidden)
+		}
+	}
+	return urlInText.ReplaceAllStringFunc(text, RedactURL)
 }
 
 // gitBoilerplate is what Git adds after every failed connection, which says nothing about why.

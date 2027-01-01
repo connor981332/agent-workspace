@@ -40,6 +40,7 @@ echo "args: $*" >> "` + log + `"
 if (: </dev/tty) 2>/dev/null; then echo "tty: available" >> "` + log + `"; fi
 case "` + mode + `" in
 auth) echo "git@example.invalid: Permission denied (publickey)." >&2; exit 255 ;;
+echo) echo "ssh: $*" >&2; exit 255 ;;
 hang) sleep 300 & echo "child: $!" >> "` + log + `"; wait ;;
 esac
 exit 1
@@ -176,6 +177,10 @@ func TestRedactURL(t *testing.T) {
 		"https://host/team/api.git":         "https://host/team/api.git",
 		"https://ghp_abc@host/team/api.git": "https://xxxxx@host/team/api.git",
 		"https://user:pw@host/team/api.git": "https://user:xxxxx@host/team/api.git",
+		"ssh://git@host:22/team/a@b.git":    "ssh://git@host:22/team/a@b.git",
+		"host:team/api.git":                 "host:team/api.git",
+		"/srv/git/a:b@c.git":                "/srv/git/a:b@c.git",
+		"https://host:8443/team/api.git":    "https://host:8443/team/api.git",
 	} {
 		if got := RedactURL(in); got != want {
 			t.Errorf("RedactURL(%q) = %q, want %q", in, got, want)
@@ -191,5 +196,85 @@ func TestRedactTextSecondaryURLs(t *testing.T) {
 		if got := RedactText("fatal: "+addr, "origin"); strings.Contains(got, "secret") {
 			t.Errorf("secondary URL leaked credentials in %q", got)
 		}
+	}
+}
+
+// Addresses that do not parse, or that parse with part of the credential in the host or the path.
+func TestRedactMalformedAddresses(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://bot:SYN%zzPW@host/t/a.git":    "https://xxxxx@host/t/a.git",
+		"https://SYN%zzPW@host/t/a.git":        "https://xxxxx@host/t/a.git",
+		"https://bot:SYN/PW@host/t/a.git":      "https://xxxxx@host/t/a.git",
+		"https://bot:12/SYNPW@host/t/a.git":    "https://xxxxx@host/t/a.git",
+		"https://SYN/PW@host/t/a.git":          "https://xxxxx@host/t/a.git",
+		"https://bot:SYN@PW@host/t/a.git":      "https://bot:xxxxx@host/t/a.git",
+		"https://bot:SYN@x/PW@host/t/a.git":    "https://xxxxx@host/t/a.git",
+		"https://bot:SYN#PW@host/t/a.git":      "https://xxxxx@host/t/a.git",
+		"https://bot:SYN?PW@host/t/a.git":      "https://xxxxx@host/t/a.git",
+		"https://bot:SYN PW@host/t/a.git":      "https://xxxxx@host/t/a.git",
+		"https://bot:SYNPW@host:bad/t/a.git":   "https://xxxxx@host:bad/t/a.git",
+		"https://bot:SYNPW/t/a.git":            "https://bot:xxxxx/t/a.git",
+		"https://SYNPW:@host/t/a.git":          "https://xxxxx@host/t/a.git",
+		"https://SYNPW:x-oauth-basic@host/t/a": "https://xxxxx@host/t/a",
+		"https:/bot:SYNPW@host/t/a.git":        "xxxxx@host/t/a.git",
+		"https:SYNPW@host/t/a.git":             "xxxxx@host/t/a.git",
+		"//bot:SYNPW@host/t/a.git":             "//bot:xxxxx@host/t/a.git",
+		"bot:SYNPW@host/t/a.git":               "xxxxx@host/t/a.git",
+		"SYNPW@host/t/a.git":                   "xxxxx@host/t/a.git",
+		"ssh://bot:SYN%zzPW@host/t/a.git":      "ssh://xxxxx@host/t/a.git",
+	} {
+		if got := RedactURL(in); got != want {
+			t.Errorf("RedactURL(%q) = %q, want %q", in, got, want)
+		}
+		// Known as the remote, and as an address Git mentions besides it.
+		for _, raw := range []string{in, "origin"} {
+			if raw == "origin" && (!strings.Contains(in, "://") || strings.Contains(in, " ")) {
+				continue
+			}
+			got := RedactText("fatal: unable to access '"+in+"/': refused", raw)
+			if strings.Contains(got, "SYN") || strings.Contains(got, "PW") || !strings.Contains(got, "refused") {
+				t.Errorf("RedactText with remote %q: %q", raw, got)
+			}
+		}
+	}
+}
+
+// Git, curl and ssh also print parts of a misread address on their own.
+func TestRedactTextCredentialParts(t *testing.T) {
+	for _, tc := range []struct{ raw, text string }{
+		{"https://SYN/PWD@host/t.git", "fatal: Could not resolve host: SYN"},
+		{"https://bot:SYN@PWD@host/t.git", "fatal: unable to access 'https://PWD@host/t.git/': URL rejected"},
+		{"bot:SYNPWD@host/t.git", "sh: SYNPWD@host/t.git: not found"},
+		{"ssh://bot:SYN%zz%50WD@host/t.git", "bot:SYN%zzPWD@host: Permission denied (publickey)."},
+	} {
+		got := RedactText(tc.text, tc.raw)
+		if strings.Contains(got, "SYN") || strings.Contains(got, "PWD") {
+			t.Errorf("RedactText(%q, %q) = %q", tc.text, tc.raw, got)
+		}
+	}
+}
+
+func TestGitRemoteRedactsMalformedCredentials(t *testing.T) {
+	for _, tc := range []struct{ name, url, insteadOf string }{
+		{"escape", "https://bot:SYN%zzPW@127.0.0.1:1/t/a.git", ""},
+		{"slash", "https://bot:SYN/PW@127.0.0.1:1/t/a.git", ""},
+		{"no scheme", "bot:SYNPW@127.0.0.1/t/a.git", ""},
+		{"ssh", "ssh://bot:SYN%zz%50W@127.0.0.1/t/a.git", ""},
+		{"rewritten", "short:t/a.git", "bot:SYNPW@127.0.0.1/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := remoteFixture(t, tc.url, "echo")
+			if tc.insteadOf != "" {
+				gitT(t, dir, "config", "url."+tc.insteadOf+".insteadOf", "short:")
+			}
+			r := CheckGitRemote(context.Background(), "api", dir, 5*time.Second)
+			data, _ := json.Marshal(r)
+			if r.OK || r.Detail == "" {
+				t.Fatalf("got %+v", r)
+			}
+			if strings.Contains(string(data), "SYN") || strings.Contains(string(data), "PW") {
+				t.Errorf("a credential is in the result: %s", data)
+			}
+		})
 	}
 }
