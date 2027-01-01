@@ -25,7 +25,7 @@ type redis struct {
 func newRedis(d *config.Data) (*redis, error) {
 	u, err := url.Parse(d.URL)
 	if err != nil || u.Hostname() == "" {
-		return nil, fmt.Errorf("the redis url %q is not usable → write redis://host:6379", redactURL(d.URL))
+		return nil, unusableURL("redis", "redis://host:6379")
 	}
 	return &redis{data: d, u: u}, nil
 }

@@ -208,8 +208,9 @@ expected but can follow.
 
 - **R66.** Personal plans, notes and skills stay out of the team repository.
 - **R67.** Dev secrets live in gitignored files. Lanes link to them read-only.
-- **R68.** Guards stop agents from reading or echoing secret files. Tools that need secrets read them
-  directly, so agents never need to print them.
+- **R68.** With the opt-in `secrets` safeguard on (R72), guards ask the human before an agent reads a
+  secret file, and refuse printing the environment. With it off, the default, agents can read secret
+  files. Tools that need secrets read them directly, so agents never need to print them.
 
 ## Change sets and forges (wishlist 12, 13)
 

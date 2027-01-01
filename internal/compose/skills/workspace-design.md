@@ -24,7 +24,7 @@ aw adapts to the projects as they are. A project change is an option you offer, 
    - which lifecycle hooks are needed: write them, safe to rerun;
    - which team commands exist, and what each holds while it runs;
    - which token resources exist, such as emulators or simulators;
-   - which gitignored files a lane needs, from what aw inspect lists: `secrets` for anything an agent must not read, `local_files` for the rest, and nothing that is not needed;
+   - which gitignored files a lane needs, from what aw inspect lists: `secrets` for anything sensitive, `local_files` for the rest, and nothing that is not needed. Listing a file in `secrets` does not stop agents reading it: ask the human whether aw should ask them before an agent reads one, which takes `"secrets"` in `[safeguards] enable` and is off by default;
    - what builds, tests and setup leave behind (logs, test reports, `tmp/`, caches), in `generated`, so that it does not keep a merged lane from being recycled;
    - how merged work is recognized: does the team squash-merge or rebase? A squash-merged lane is proven merged only through the forge, so set `[workspace] forge` when `bin/aw doctor` says `auto` does not recognize a remote's host;
    - which projects most tasks touch, for `[lanes] eager`, and which project's build reads another's files, for `depends_on`. The workspace's own `prepare` and data providers run before other projects are checked out: one that reads a project's directory needs that project in `eager`. Where only that project needs the result, such as its runtime version, prefer the project's own `prepare`, and keep in the workspace's only what every lane needs;

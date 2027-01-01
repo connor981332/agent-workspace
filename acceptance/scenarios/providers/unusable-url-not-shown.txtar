@@ -1,0 +1,42 @@
+# A database address aw cannot parse may hold a password, so the error says what to write and never
+# shows the address, in the command's output or in what aw records about the lane.
+# req: R33
+# source: release review of provider errors
+# milestone: M5
+
+stubs redis-cli psql
+workspace solo --single --init
+exec aw attach 'one'
+! exec aw setup one
+stderr 'the redis url in \[lanes.data\] is not usable'
+! stderr 'synthetic'
+! stdout 'synthetic'
+exec aw lanes
+! stdout 'synthetic'
+
+owner-may-change
+exec sh -c 'sed -e s,redis://,postgres://, -e s/\"redis\"/\"postgres\"/ -e s/^#// workspace.toml > w && mv w workspace.toml'
+exec git commit -qam 'use postgres'
+exec aw attach 'two'
+! exec aw setup two
+stderr 'the postgres url in \[lanes.data\] is not usable'
+! stderr 'synthetic'
+! stdout 'synthetic'
+! exec grep -r synthetic .git/aw/lanes
+
+-- workspace.toml --
+[workspace]
+name = "Shop"
+namespace = "shop"
+schema = 1
+
+[lanes]
+pool = 0
+
+[lanes.data.store]
+provider = "redis"
+url = "redis://synthetic-user:synthetic-%zz-pass@localhost:6390"
+#databases = ["shop"]
+
+[projects.solo]
+directory = "."

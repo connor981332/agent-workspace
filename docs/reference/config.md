@@ -100,8 +100,8 @@ The project repositories. The key is the project's name.
 | `depends_on` | array of strings | — | Projects this one consumes. A change set merges those first (R69), and a lane that checks this project out checks those out too. |
 | `publication` | array of strings | — | Actions pre-authorized in this project, as in [publication] allow. |
 | `generated_contracts` | array of strings | — | Files generated from a contract, from the project root (** matches directories). Agents may not edit them (R70). |
-| `secrets` | array of strings | — | Files that are not in Git, such as .env, linked read-only into every lane from the owner checkout, relative to the project. |
-| `local_files` | array of strings | — | Gitignored files that are not secrets, such as a local properties file or a large generated schema, copied into every new lane from the owner checkout, relative to the project. Only the files named here are copied, as a clone where the file system can. Use secrets for anything an agent should not read. |
+| `secrets` | array of strings | — | Files that are not in Git, such as .env, linked read-only into every lane from the owner checkout, relative to the project. aw asks you before an agent in a lane changes one. Agents can read them unless [safeguards] enable includes "secrets", which asks you first. |
+| `local_files` | array of strings | — | Gitignored files that are not secrets, such as a local properties file or a large generated schema, copied into every new lane from the owner checkout, relative to the project. Only the files named here are copied, as a clone where the file system can. Use secrets for anything sensitive, and turn on the secrets safeguard to be asked before an agent reads it. |
 | `accepted_findings` | table of string | — | Readiness findings a person has reviewed, by file: the key is a path relative to the project, matched as in .gitignore (** spans any number of directories, a key without a slash matches at any depth, a leading / anchors it, and dir/** matches a directory), and the value says why it is fine. aw rehearse and aw doctor --projects skip them; rehearsal still refuses a script that names the Compose project of an accepted Compose file, since starting it would reach the real one. For example: [projects.web.accepted_findings] followed by ".claude/settings.local.json" = "personal permissions, not server configuration". |
 | `post_checkout` | one of `"run"`, `"skip"` | `"run"` | run: the repository's own post-checkout hook runs as a setup step of each lane, which can be retried. skip: it does not run in lanes. |
 | `env` | table of string | — | Variables for this project's hooks and aw run commands, such as a switch one of its hooks reads. {lane} and {namespace} are filled in, as in lane_env, so a value such as "lane-{lane}" differs per lane. |
@@ -269,7 +269,7 @@ Optional rules. None is on by default: aw regulates only its own lanes, seats an
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `enable` | array of strings | — | Groups to turn on: git-safety (destructive Git), publication (ask before anything outward-facing), secrets, processes (kill and the like), containers. *Team only.* |
+| `enable` | array of strings | — | Groups to turn on: git-safety (destructive Git), publication (ask before anything outward-facing), secrets (ask before an agent reads a secret file, and refuse printing the environment), processes (kill and the like), containers. *Team only.* |
 
 ## `[publication]`
 
