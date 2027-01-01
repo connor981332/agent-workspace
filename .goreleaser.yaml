@@ -73,8 +73,8 @@ release:
   github:
     owner: connor981332
     name: agent-workspace
-  # Until 1.0, every release is a pre-release (§6, §7).
-  prerelease: "true"
+  # The tag decides: v1.0.0-rc.1 is a pre-release, and v1.0.0 a release (§6, §7).
+  prerelease: auto
   draft: false
   extra_files:
     - glob: ./install.sh
