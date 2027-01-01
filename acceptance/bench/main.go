@@ -4,10 +4,10 @@
 //
 // It builds a fixture workspace through aw init and the bin/aw launcher, with the binary cached, then
 // runs each budgeted operation as a new process, measuring from just before the process starts to
-// its exit (for aw new, to the moment the stub harness starts). Recording stubs for git, docker,
-// devcontainer, gh, glab, psql, curl and wget are first on PATH: any call to one of them from the
-// hot-path operations fails the run (§5.3). The lane operations read and change worktrees, so for
-// them Git is real and only the others are stubbed.
+// its exit, or to the signal of the process it starts or evicts (signals.go). Recording stubs for
+// git, docker, devcontainer, gh, glab, psql, curl and wget are first on PATH: any call to one of them
+// from the hot-path operations fails the run (§5.3). The lane operations read and change worktrees,
+// so for them Git is real and only the others are stubbed.
 //
 // In absolute mode, for a maintainer's laptop, an operation fails when its p99 exceeds its budget.
 // In relative mode, for CI, it fails when its median grows more than 25 % over the baseline's, and
@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -460,17 +461,7 @@ func newFixture(tmp, awBin string) (*fixture, error) {
 
 	home := filepath.Join(tmp, "home")
 	owner := filepath.Join(tmp, "bench workspace")
-	// Not this process's harness identity: run from inside a harness, every aw attach would be one
-	// session, and would get the same lane.
-	inherited := slices.DeleteFunc(os.Environ(), func(e string) bool {
-		for _, p := range []string{"AW_SESSION", "CLAUDE_CODE_SESSION_ID=", "CLAUDECODE=", "CODEX_THREAD_ID=", "GROK_SESSION_ID=", "OPENCODE_SESSION_ID="} {
-			if strings.HasPrefix(e, p) {
-				return true
-			}
-		}
-		return false
-	})
-	env := append(inherited,
+	env := append(withoutAW(os.Environ()),
 		"HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+filepath.Join(home, ".gitconfig"), "AW_MIRROR="+mirror,
 		"AW_ANCESTRY_STOP="+strconv.Itoa(os.Getpid())) // a harness above the bench is not a session's
@@ -629,7 +620,7 @@ const (
 
 // addResourceOps adds the operations of the resource queue (M4). A lane is claimed once for each
 // role, the first time it is needed.
-func (fx *fixture) addResourceOps(env []string, launcher string, signals *os.File) {
+func (fx *fixture) addResourceOps(env []string, launcher string, sig *signals) {
 	lane := func(purpose string) func() string {
 		root := ""
 		return func() string {
@@ -653,7 +644,7 @@ func (fx *fixture) addResourceOps(env []string, launcher string, signals *os.Fil
 		c.Dir, c.Env = dir, env
 		out, err := c.CombinedOutput()
 		if err != nil {
-			return fmt.Errorf("aw %s in %s: %v\n%s", strings.Join(args, " "), dir, err, out)
+			return fmt.Errorf("aw %s in %s: %w\n%s", strings.Join(args, " "), dir, err, out)
 		}
 		return nil
 	}
@@ -662,43 +653,31 @@ func (fx *fixture) addResourceOps(env []string, launcher string, signals *os.Fil
 			fatalf("%v", err)
 		}
 	}
-	// untilSignal times a command up to the byte its server writes to the FIFO.
-	untilSignal := func(dir string, args ...string) time.Duration {
-		c := exec.Command(launcher, args...)
-		c.Dir, c.Env = dir, env
-		var errOut bytes.Buffer
-		c.Stderr = &errOut
-		start := time.Now()
-		if err := c.Start(); err != nil {
-			fatalf("aw %v: %v", args, err)
-		}
-		got := make(chan time.Duration, 1)
-		go func() {
-			var b [1]byte
-			if _, err := io.ReadFull(signals, b[:]); err != nil {
-				fatalf("reading the server's signal: %v", err)
-			}
-			got <- time.Since(start)
-		}()
-		var d time.Duration
-		select {
-		case d = <-got:
-		case <-time.After(20 * time.Second):
-			fatalf("aw %v: no signal from the server\n%s", args, errOut.String())
-		}
-		if err := c.Wait(); err != nil {
-			fatalf("aw %v: %v\n%s", args, err, errOut.String())
+	// serveSignal serves a resource, whose server is to signal what.
+	serveSignal := func(dir, resource, what string) *exec.Cmd {
+		c := exec.Command(launcher, "serve", resource)
+		c.Dir, c.Env = dir, append(slices.Clone(env), "AW_BENCH_SIGNAL="+what)
+		return c
+	}
+	untilSignal := func(c *exec.Cmd, want string) time.Duration {
+		d, _, err := sig.until(c, want)
+		if err != nil {
+			fatalf("%v", err)
 		}
 		return d
 	}
 	serving := lane("bench serve")
 	fx.ops["serve-free-seat"] = &benchOp{run: func() time.Duration {
-		return untilSignal(serving(), "serve", "bench-serve")
+		started := sig.next("serve-free-seat")
+		return untilSignal(serveSignal(serving(), "bench-serve", started), started)
 	}, reset: func() { must(serving(), "stop", "bench-serve") }}
 
 	holder, next := lane("bench holder"), lane("bench next")
 	fx.ops["grant-next"] = &benchOp{prepare: func() { must(holder(), "serve", "bench-token") }, run: func() time.Duration {
-		_ = in(next(), "serve", "bench-token") // exits 3: it joins the queue
+		var exit *exec.ExitError
+		if err := in(next(), "serve", "bench-token"); !errors.As(err, &exit) || exit.ExitCode() != 3 {
+			fatalf("the next lane did not join the queue, so there is no grant to measure: %v", err)
+		}
 		c := exec.Command(launcher, "stop", "bench-token")
 		c.Dir, c.Env = holder(), append(slices.Clone(env), "AW_DEBUG=1")
 		start := time.Now()
@@ -717,11 +696,20 @@ func (fx *fixture) addResourceOps(env []string, launcher string, signals *os.Fil
 	}}
 
 	victim := lane("bench victim")
-	fx.ops["preempt"] = &benchOp{prepare: func() { must(victim(), "serve", "bench-evict") }, run: func() time.Duration {
-		return untilSignal(fx.owner, "serve", "bench-evict")
+	evicted := "" // what the victim now serving signals when it receives SIGTERM
+	serveVictim := func() {
+		evicted = sig.next("preempt")
+		if out, err := serveSignal(victim(), "bench-evict", evicted).CombinedOutput(); err != nil {
+			fatalf("aw serve bench-evict: %v\n%s", err, out)
+		}
+	}
+	fx.ops["preempt"] = &benchOp{prepare: serveVictim, run: func() time.Duration {
+		c := exec.Command(launcher, "serve", "bench-evict")
+		c.Dir, c.Env = fx.owner, env // without a signal: the owner's server is not the one evicted
+		return untilSignal(c, evicted)
 	}, reset: func() {
 		must(fx.owner, "stop", "bench-evict")
-		must(victim(), "serve", "bench-evict")
+		serveVictim()
 	}}
 }
 
@@ -751,7 +739,6 @@ func (fx *fixture) addLaneOps(tmp, launcher string) error {
 	if err != nil {
 		return err
 	}
-	// The servers signal a FIFO when they start, or when a lane's copy receives SIGTERM.
 	fifo := filepath.Join(tmp, "harness.fifo")
 	settings := fmt.Sprintf(`
 [lanes]
@@ -760,12 +747,12 @@ pool = %d
 eager = ["web", "api", "android", "ios"]
 
 [projects.web.servers.benchserve]
-command = "printf x > \"$AW_BENCH_FIFO\"; exec sleep 300"
+command = %q
 port = 43000
 ready = "true"
 
 [projects.web.servers.benchvictim]
-command = "trap '[ -n \"$AW_LANE\" ] && printf x > \"$AW_BENCH_FIFO\"; exit 0' TERM; sleep 300 & wait $!"
+command = %q
 port = 43500
 ready = "true"
 
@@ -785,7 +772,7 @@ evict_grace = "1s"
 [resources.bench-token]
 kind = "token"
 tokens = ["t"]
-`, laneCount+poolSize+8, poolSize)
+`, laneCount+poolSize+8, poolSize, serveCommand, victimCommand)
 	fx.laneEnv = append([]string{"AW_BENCH_FIFO=" + fifo}, fx.laneEnv...)
 	if strings.Contains(string(data), "\n[lanes]\n") {
 		return fmt.Errorf("aw init wrote a [lanes] table; the bench must merge into it")
@@ -831,15 +818,9 @@ tokens = ["t"]
 	refill := func() { fx.aw(env, nil, "sweep", "--apply") }
 	refill()
 
-	// aw new execs the harness. The stub harness writes one byte to a FIFO, so the time is taken
-	// when the harness starts, not when it exits.
-	if err := mkfifo(fifo); err != nil {
-		return err
-	}
-	// Held open for reading and writing for the whole run: the harness's open never blocks, and
-	// each iteration reads exactly its one byte, never waiting for end of file (which kqueue can
-	// miss on a FIFO on macOS).
-	signals, err := os.OpenFile(fifo, os.O_RDWR, 0)
+	// aw new execs the harness. The stub harness signals, so the time is taken when the harness starts,
+	// not when it exits.
+	sig, err := openSignals(fifo)
 	if err != nil {
 		return err
 	}
@@ -847,7 +828,7 @@ tokens = ["t"]
 	if err := os.MkdirAll(harnessDir, 0o755); err != nil {
 		return err
 	}
-	stub := fmt.Sprintf("#!/bin/sh\nprintf x > %q\n", fifo)
+	stub := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$AW_BENCH_SIGNAL\" > %q\n", fifo)
 	if err := os.WriteFile(filepath.Join(harnessDir, "benchharness"), []byte(stub), 0o755); err != nil {
 		return err
 	}
@@ -919,7 +900,7 @@ tokens = ["t"]
 		}}
 	}
 	if fx.try(env, nil, "queue", "--json") == nil {
-		fx.addResourceOps(env, launcher, signals)
+		fx.addResourceOps(env, launcher, sig)
 	}
 	fx.ops["attach-from-pool"] = &benchOp{run: func() time.Duration {
 		n++
@@ -937,44 +918,15 @@ tokens = ["t"]
 	}, reset: refill}
 	fx.ops["new-until-harness"] = &benchOp{run: func() time.Duration {
 		n++
+		started := sig.next("new-until-harness")
 		c := exec.Command(launcher, "new", fmt.Sprintf("bench new %d", n), "--harness", "benchharness")
-		c.Dir, c.Env = fx.owner, append(slices.Clone(newEnv), "AW_DEBUG=1")
-		var errOut bytes.Buffer
-		c.Stderr = &errOut
-		start := time.Now()
-		if err := c.Start(); err != nil {
-			fatalf("aw new: %v", err)
+		c.Dir, c.Env = fx.owner, append(slices.Clone(newEnv), "AW_DEBUG=1", "AW_BENCH_SIGNAL="+started)
+		d, stderr, err := sig.until(c, started)
+		if err != nil {
+			fatalf("%v", err)
 		}
-		done := make(chan error, 1)
-		go func() { done <- c.Wait() }()
-		started := make(chan time.Duration, 1)
-		go func() {
-			var b [1]byte
-			if _, err := io.ReadFull(signals, b[:]); err != nil {
-				fatalf("reading the harness's signal: %v", err)
-			}
-			started <- time.Since(start)
-		}()
-		select {
-		case d := <-started:
-			if err := <-done; err != nil {
-				fatalf("aw new: %v\n%s", err, errOut.String())
-			}
-			reportSlow("new-until-harness", d, errOut.String())
-			return d
-		case err := <-done:
-			// The harness writes and exits at once, so both may be ready together.
-			select {
-			case d := <-started:
-				if err == nil {
-					reportSlow("new-until-harness", d, errOut.String())
-					return d
-				}
-			case <-time.After(10 * time.Second):
-			}
-			fatalf("aw new exited before the harness started: %v\n%s", err, errOut.String())
-		}
-		return 0
+		reportSlow("new-until-harness", d, stderr)
+		return d
 	}, reset: refill}
 	return nil
 }
