@@ -478,3 +478,30 @@ master's own bench at half scale, the two were the same (p99 44.8 ms each).
 | serve-free-seat | 100 | 9.15 | 10.24 | 10.44 | 30.58 | 50.00 | pass |
 | grant-next | 100 | 28.12 | 44.57 | 44.87 | 44.94 | 50.00 | pass |
 | preempt | 100 | 8.00 | 10.67 | 17.78 | 35.89 | 50.00 | pass |
+
+### Linux laptop, 2027-01-01, v1.0.0 candidate
+
+A Linux amd64 laptop with the same CPU as M1 (Intel Core Ultra X7 358H), on btrfs, candidate code at `8b0d8b1a5ae2c6fb39c72ade3d3cdbac71e8ae73`. Full absolute run with
+`AW_BENCH_HOST="Linux laptop, Intel Core Ultra X7 358H" bin/aw bench`, the workspace's command for
+`go run ./bench` with `TMPDIR` and `GOTMPDIR` under `~/.cache/aw-tmp`.
+
+This run was on battery, not on power as the guidance above asks: the maintainer chose battery in
+performance mode for this candidate. The battery was discharging throughout, from 84 % to 83 %, with
+the power profile and platform profile "performance" and cpufreq governor powersave. No other aw
+tests or builds ran during measurement. The load average was 0.41 before and 2.42 after.
+
+Every absolute budget passes on its first measurement, with no retries. The bench at this commit
+fails on a signal from another iteration, so each `preempt` sample ended on its own server's signal.
+
+| Operation | n | p50 ms | p95 ms | p99 ms | max ms | limit ms | result |
+|---|---|---|---|---|---|---|---|
+| hook | 1000 | 5.29 | 6.04 | 6.83 | 7.96 | 8.00 | pass |
+| whoami | 500 | 4.84 | 5.50 | 5.81 | 6.12 | 10.00 | pass |
+| config-get | 500 | 4.17 | 4.67 | 4.89 | 5.16 | 10.00 | pass |
+| attach-from-pool | 100 | 67.26 | 79.09 | 86.59 | 94.97 | 100.00 | pass |
+| new-until-harness | 100 | 68.38 | 78.04 | 82.67 | 84.41 | 150.00 | pass |
+| dashboard | 200 | 56.98 | 62.17 | 63.29 | 65.22 | 100.00 | pass |
+| ref-hook | 1000 | 4.55 | 5.09 | 5.43 | 6.35 | 8.00 | pass |
+| serve-free-seat | 100 | 9.00 | 10.02 | 10.13 | 29.28 | 50.00 | pass |
+| grant-next | 100 | 27.75 | 43.98 | 44.34 | 44.47 | 50.00 | pass |
+| preempt | 100 | 7.49 | 8.56 | 27.05 | 27.29 | 50.00 | pass |
